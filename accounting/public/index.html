@@ -1,0 +1,1392 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>JournalBot Books</title>
+<style>
+  :root { --ink:#1d2433; --muted:#6b7280; --line:#e5e7eb; --accent:#1f6f5c; --bg:#f7f8f6; --card:#fff; --warn:#b45309; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--ink); background:var(--bg); }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:14px 20px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:18px; margin:0 12px 0 0; color:var(--accent); }
+  select, input { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  nav { display:flex; gap:4px; flex-wrap:wrap; }
+  nav button { font:inherit; border:1px solid transparent; background:none; padding:6px 10px; border-radius:8px; cursor:pointer; color:var(--muted); }
+  nav button.on { background:#e6f1ed; color:var(--accent); font-weight:600; }
+  main { padding:20px; max-width:1100px; margin:0 auto; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin-bottom:16px; }
+  h2 { font-size:16px; margin:0 0 4px; } .sub { color:var(--muted); margin:0 0 12px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { padding:6px 8px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+  th { font-size:12px; text-transform:uppercase; letter-spacing:.03em; color:var(--muted); }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  tr.total td { font-weight:700; border-top:2px solid var(--ink); }
+  .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; background:#eef0f3; }
+  .pill.posted, .pill.issued, .pill.paid { background:#e6f1ed; color:var(--accent); } .pill.draft, .pill.partlypaid { background:#fef3c7; color:var(--warn); } .pill.void { background:#f3f4f6; color:#9ca3af; text-decoration:line-through; }
+  .pill.unpaid { background:#fee2e2; color:#b91c1c; }
+  .summary { display:flex; flex-wrap:wrap; gap:12px; margin:0 0 14px; }
+  .summary div { flex:1 1 180px; border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .summary .lbl { color:var(--muted); font-size:12px; } .summary .val { font-size:18px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .hint { color:var(--muted); font-size:13px; }
+  tr.group td { background:#f3f5f4; font-weight:600; }
+  h3 { font-size:14px; margin:16px 0 6px; }
+  .ok { color:var(--accent); font-weight:600; } .bad { color:#b91c1c; font-weight:600; }
+  .empty { color:var(--muted); padding:20px 0; }
+  details summary { cursor:pointer; }
+
+  /* Left rail: floating pill (light theme), expanded with labels, collapsed to an icon-only pill. */
+  .app { display:flex; min-height:100vh; }
+  .rail {
+    --rail-w:264px; --rail-w-collapsed:76px; --rail-gap:14px;
+    --rail-ease:cubic-bezier(.2,.7,.2,1); --rail-dur:.34s;
+    width:var(--rail-w); flex:0 0 var(--rail-w);
+    margin:var(--rail-gap) 12px var(--rail-gap) var(--rail-gap);
+    background:#f4f5f7; border:1px solid var(--line); border-radius:38px;
+    box-shadow:0 1px 2px rgba(29,36,51,.04), 0 10px 28px -14px rgba(29,36,51,.18);
+    display:flex; flex-direction:column; padding:0 12px;
+    position:sticky; top:var(--rail-gap); height:calc(100vh - 2 * var(--rail-gap));
+    overflow-y:auto; overflow-x:hidden; scrollbar-width:none;
+    transition:width var(--rail-dur) var(--rail-ease), flex-basis var(--rail-dur) var(--rail-ease), padding var(--rail-dur) var(--rail-ease);
+  }
+  .rail::-webkit-scrollbar { display:none; }
+  .rail-head { display:flex; align-items:center; gap:10px; padding:18px 2px 16px; transition:padding var(--rail-dur) var(--rail-ease); }
+  .logo { width:36px; height:36px; flex:0 0 36px; border-radius:50%; background:var(--accent); color:#fff; display:grid; place-items:center; font-weight:700; font-size:13px; letter-spacing:.02em; transition:transform var(--rail-dur) var(--rail-ease); }
+  /* Labels fade + shrink instead of snapping away with display:none. */
+  .brand-text, .rail .label, .rail-foot-text {
+    white-space:nowrap; overflow:hidden; min-width:0; max-width:220px; opacity:1;
+    transition:max-width var(--rail-dur) var(--rail-ease), opacity var(--rail-dur) var(--rail-ease), transform var(--rail-dur) var(--rail-ease);
+  }
+  .brand-text { font-weight:700; font-size:16px; color:var(--ink); }
+  .rail nav { display:flex; flex-direction:column; gap:2px; flex-wrap:nowrap; }
+  .rail .group {
+    font-size:11px; line-height:16px; text-transform:uppercase; letter-spacing:.06em; color:#9ca3af;
+    height:34px; padding:14px 12px 4px; margin:0; white-space:nowrap; overflow:hidden; position:relative;
+    transition:height var(--rail-dur) var(--rail-ease), padding var(--rail-dur) var(--rail-ease), margin var(--rail-dur) var(--rail-ease), color .2s ease;
+  }
+  .rail .group::after { content:""; position:absolute; left:12px; right:12px; top:50%; height:1px; background:var(--line); opacity:0; transition:opacity .3s ease, left var(--rail-dur) var(--rail-ease), right var(--rail-dur) var(--rail-ease); }
+  .rail nav button { display:flex; align-items:center; gap:12px; width:100%; text-align:left; padding:10px 12px; border-radius:999px; color:#374151; font-size:15px; white-space:nowrap; transition:background-color .2s ease, color .2s ease, padding var(--rail-dur) var(--rail-ease), gap var(--rail-dur) var(--rail-ease); }
+  .rail nav button svg { width:22px; height:22px; flex:0 0 22px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .rail nav button:hover { background:#e9ebef; }
+  .rail nav button.on { background:#e6f1ed; color:var(--accent); font-weight:600; }
+  .rail-foot { margin-top:auto; display:flex; flex-direction:column; align-items:center; gap:10px; padding:14px 4px 18px; }
+  .profile-wrap { position:relative; width:100%; display:flex; justify-content:center; }
+  .profile-button { display:flex; align-items:center; gap:10px; width:100%; min-height:44px; padding:4px 8px; border:0; border-radius:999px; background:transparent; color:var(--ink); cursor:pointer; text-align:left; }
+  .profile-button:hover,.profile-button[aria-expanded="true"] { background:#e9ebef; }
+  .profile-avatar { display:grid; place-items:center; width:34px; height:34px; flex:0 0 34px; border-radius:50%; background:#dbe6fb; color:#2d477f; font-size:12px; font-weight:700; }
+  .profile-name { min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; font-size:13px; }
+  .profile-menu { position:absolute; z-index:10; left:0; bottom:calc(100% + 8px); width:220px; padding:8px; border:1px solid rgba(29,36,51,.08); border-radius:20px; background:#fff; box-shadow:0 16px 40px rgba(29,36,51,.16); }
+  .profile-menu[hidden] { display:none; }
+  .profile-menu a,.profile-menu button { display:flex; align-items:center; justify-content:space-between; width:100%; min-height:40px; padding:9px 11px; border:0; border-radius:12px; background:transparent; color:var(--ink); text-decoration:none; text-align:left; font:inherit; font-size:13px; cursor:pointer; }
+  .profile-menu a:hover,.profile-menu button:hover { background:#f1f3f6; }
+  .profile-menu .menu-divider { height:1px; margin:5px 4px; background:var(--line); }
+  .profile-menu-language { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 11px; font-size:13px; }
+  .language-options { display:flex; gap:3px; padding:3px; border-radius:999px; background:#eef0f3; }
+  .language-options button { width:auto; min-height:26px; padding:4px 8px; border-radius:999px; font-size:11px; }
+  .language-options button.active { background:#fff; box-shadow:0 1px 3px rgba(29,36,51,.12); }
+  .profile-notice { position:fixed; z-index:20; left:50%; bottom:24px; transform:translateX(-50%); padding:11px 16px; border-radius:999px; background:#20252c; color:#fff; box-shadow:0 8px 24px rgba(0,0,0,.18); font-size:13px; }
+  .profile-notice[hidden] { display:none; }
+  .rail-foot-text { max-width:100%; color:var(--muted); font-size:12px; text-align:center; white-space:normal; max-height:60px; transition:max-width var(--rail-dur) var(--rail-ease), max-height var(--rail-dur) var(--rail-ease), opacity var(--rail-dur) var(--rail-ease); }
+  .rail-toggle { flex:0 0 28px; width:28px; height:28px; margin-left:auto; border:1px solid var(--line); background:var(--card); cursor:pointer; color:#4b5563; padding:0; border-radius:50%; display:grid; place-items:center; transition:background-color .2s ease, color .2s ease; }
+  .rail-toggle:hover { background:#e8eaee; color:var(--ink); }
+  .rail-toggle svg { width:15px; height:15px; transition:transform var(--rail-dur) var(--rail-ease); }
+  .content { flex:1 1 auto; min-width:0; }
+  .toolbar-controls { display:flex; flex-direction:row; flex-wrap:wrap; align-items:center; gap:8px 16px; min-width:0; }
+  .client-picker { display:flex; align-items:center; justify-content:flex-start; gap:10px; font-size:12px; color:var(--muted); }
+  .client-picker select { width:230px; max-width:100%; font-size:13px; }
+  .date-pickers { display:flex; flex-wrap:wrap; justify-content:flex-start; gap:10px; }
+  .date-pickers label { display:flex; align-items:center; gap:7px; font-size:12px; color:var(--muted); }
+  .date-pickers input { width:142px; font-size:12px; }
+  .date-range-picker { position:relative; }
+  .date-range-trigger { display:flex; align-items:center; gap:9px; min-height:34px; padding:6px 12px; border:1px solid #cfe1da; border-radius:999px; background:transparent; color:var(--ink); font:inherit; font-size:12px; cursor:pointer; white-space:nowrap; }
+  .date-range-trigger:hover,.date-range-trigger[aria-expanded="true"] { background:#f1f6f4; }
+  .date-range-trigger svg { width:15px; height:15px; stroke:currentColor; fill:none; stroke-width:1.8; }
+  .date-range-popover { position:absolute; z-index:15; top:calc(100% + 8px); right:0; display:grid; gap:12px; min-width:300px; padding:16px; border:1px solid var(--line); border-radius:18px; background:#fff; box-shadow:0 12px 32px rgba(29,36,51,.16); }
+  .date-range-popover[hidden] { display:none; }
+  .date-range-fields { display:flex; flex-wrap:wrap; gap:12px; }
+  .date-range-fields label { display:grid; gap:5px; font-size:12px; color:var(--muted); }
+  .date-range-fields input { width:130px; font-size:12px; }
+  .date-range-actions { display:flex; justify-content:flex-end; }
+  #acctWrap[hidden], #bankWrap[hidden] { display:none; }
+  .rail-sections { display:flex; flex-direction:column; gap:4px; }
+  .rail-sections button { display:flex; align-items:center; gap:12px; width:100%; padding:11px 12px; border:0; border-radius:999px; background:transparent; color:#374151; text-align:left; font:inherit; cursor:pointer; white-space:nowrap; }
+  .rail-sections button:hover { background:#e9ebef; }
+  .rail-sections button.on { background:#e6f1ed; color:var(--accent); font-weight:600; }
+  .rail-sections svg { width:22px; height:22px; flex:0 0 22px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .rail-subnav { display:flex; flex-direction:column; gap:2px; overflow:hidden; max-height:0; opacity:0; transform:translateY(-5px); margin:0 4px 0 17px; padding-left:9px; border-left:1px solid transparent; transition:max-height .28s cubic-bezier(.2,.7,.2,1), opacity .2s ease, transform .28s ease, margin .28s ease, border-color .2s ease; }
+  .rail-subnav.open { max-height:260px; opacity:1; transform:translateY(0); margin-bottom:6px; border-left-color:var(--line); }
+  .rail-subnav button { display:block; width:100%; padding:8px 10px; border:0; border-radius:12px; background:transparent; color:#596273; text-align:left; font:inherit; font-size:13px; cursor:pointer; white-space:nowrap; }
+  .rail-subnav button:hover { background:#e9ebef; }
+  .rail-subnav button.on { background:#e6f1ed; color:var(--accent); font-weight:600; }
+  .content main { max-width:1200px; margin:0; }
+  /* Collapsed: narrow icon-only pill. Icons stay on the same vertical line (centre at 37px from the rail edge). */
+  .rail.collapsed { width:var(--rail-w-collapsed); flex-basis:var(--rail-w-collapsed); padding:0 10px; }
+  .rail.collapsed .rail-head { padding:18px 2px 16px; gap:2px; }
+  .rail.collapsed .rail-head .logo { width:24px; height:24px; flex-basis:24px; font-size:10px; }
+  .rail.collapsed .rail-head .rail-toggle { flex-basis:24px; width:24px; height:24px; margin-left:0; }
+  .rail.collapsed .rail-foot { padding-bottom:18px; }
+  .rail.collapsed .profile-name { max-width:0; opacity:0; }
+  .rail.collapsed .brand-text, .rail.collapsed .label { max-width:0; opacity:0; transform:translateX(-6px); }
+  .rail.collapsed .rail-foot-text { max-height:0; opacity:0; }
+  .rail.collapsed .rail-sections button { justify-content:center; padding:11px 13px; gap:0; }
+  .rail.collapsed .rail-sections .label { max-width:0; opacity:0; transform:translateX(-6px); }
+  .rail.collapsed .rail-toggle svg { transform:rotate(180deg); }
+  .dashboard { max-width:1380px; margin:0 auto; }
+  .dashboard-intro { display:flex; align-items:flex-end; justify-content:space-between; gap:16px; margin:4px 0 20px; }
+  .dashboard-kicker { margin:0 0 4px; color:var(--muted); font-size:13px; }
+  .dashboard-title { margin:0; font-size:clamp(26px,3vw,36px); line-height:1.08; letter-spacing:-.04em; }
+  .dashboard-subtitle { margin:8px 0 0; color:var(--muted); }
+  .dashboard-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin-bottom:16px; }
+  .metric-card { min-height:142px; padding:20px; border-radius:24px; color:#fff; box-shadow:0 8px 20px rgba(29,36,51,.08); }
+  /* Four shades of the theme green (#1f6f5c): deep, accent, soft, pale. */
+  .metric-card.green-deep { background:#123f34; color:#fff; }
+  .metric-card.green { background:#1f6f5c; color:#fff; }
+  .metric-card.green-soft { background:#dcebe5; color:#123f34; }
+  .metric-card.green-pale { background:#f1f7f4; color:#123f34; border:1px solid #cfe1da; }
+  .metric-card.green-soft .metric-label, .metric-card.green-pale .metric-label { opacity:.9; }
+  .metric-card.green-soft .metric-note, .metric-card.green-pale .metric-note { opacity:.85; }
+  .metric-label { margin:0; font-size:13px; opacity:.84; }
+  .metric-value { margin:18px 0 4px; font-size:clamp(22px,2.3vw,30px); font-weight:650; letter-spacing:-.04em; font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .metric-note { margin:0; font-size:12px; opacity:.78; }
+  .dashboard-panels { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(280px,.75fr); gap:16px; }
+  .dashboard-panel { min-width:0; padding:20px; border:1px solid rgba(255,255,255,.7); border-radius:24px; background:rgba(255,255,255,.68); box-shadow:0 10px 26px rgba(29,36,51,.05); }
+  .panel-heading { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:14px; }
+  .panel-heading h2 { font-size:16px; }
+  .panel-action { border:1px solid var(--line); background:rgba(255,255,255,.72); border-radius:999px; padding:7px 12px; color:var(--ink); cursor:pointer; }
+  .activity-list { display:grid; gap:4px; }
+  .activity-row { display:flex; align-items:center; gap:12px; padding:11px 2px; border-bottom:1px solid rgba(29,36,51,.08); }
+  .activity-row:last-child { border-bottom:0; }
+  .activity-dot { width:34px; height:34px; flex:0 0 34px; display:grid; place-items:center; border-radius:50%; background:#e6f1ed; color:var(--accent); }
+  .activity-dot svg { width:17px; height:17px; stroke:currentColor; fill:none; stroke-width:2.4; stroke-linecap:round; stroke-linejoin:round; }
+  .activity-dot.draft, .activity-dot.void { background:#eef0f3; color:var(--muted); }
+  .status-chip { flex:0 0 auto; display:inline-block; padding:3px 10px; border-radius:999px; background:#e6f1ed; color:var(--accent); font-size:12px; font-weight:600; white-space:nowrap; }
+  .status-chip.draft { background:#fef3c7; color:var(--warn); }
+  .status-chip.void { background:#f3f4f6; color:#9ca3af; }
+  .activity-end { display:flex; flex-direction:column; align-items:flex-end; gap:4px; }
+  .dashboard-lower { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; margin-top:16px; }
+  .mini-list { display:grid; }
+  .mini-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 0; border-bottom:1px solid rgba(29,36,51,.08); }
+  .mini-row:last-child { border-bottom:0; }
+  .mini-row .mini-label { min-width:0; color:var(--ink); font-size:13px; }
+  .mini-row .mini-label small { display:block; color:var(--muted); font-size:12px; }
+  .mini-row strong { font-size:16px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .panel-foot { margin:12px 0 0; color:var(--muted); font-size:12px; }
+  .shortcut-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  .shortcut { display:flex; align-items:center; gap:10px; min-height:64px; padding:12px 14px; border:1px solid var(--line); border-radius:16px; background:#fff; color:var(--ink); font:inherit; font-size:13px; font-weight:600; text-align:left; cursor:pointer; }
+  .shortcut:hover { border-color:rgba(31,111,92,.4); background:#f3f8f6; }
+  .shortcut svg { width:20px; height:20px; flex:0 0 20px; stroke:var(--accent); fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .books-overlay { position:fixed; inset:0; z-index:30; background:rgba(29,36,51,.28); }
+  .books-overlay[hidden] { display:none; }
+  .books-dialog { position:fixed; z-index:31; left:50%; top:50%; transform:translate(-50%,-50%); width:min(440px, calc(100vw - 32px)); max-height:calc(100vh - 40px); overflow:auto; padding:22px; border:1px solid var(--line); border-radius:24px; background:#fff; box-shadow:0 24px 60px rgba(29,36,51,.22); }
+  .books-dialog[hidden] { display:none; }
+  .books-dialog-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:6px; }
+  .books-dialog-head h2 { font-size:18px; margin:0; }
+  .books-dialog-close { width:32px; height:32px; border:0; border-radius:50%; background:#f1f3f6; color:var(--ink); font-size:18px; line-height:1; cursor:pointer; }
+  .books-dialog .dialog-sub { margin:0 0 14px; color:var(--muted); font-size:13px; }
+  .setting-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 0; border-top:1px solid var(--line); }
+  .setting-row .setting-label { font-weight:600; font-size:14px; }
+  .setting-row .setting-help { display:block; color:var(--muted); font-size:12px; font-weight:400; }
+  .setting-link { display:inline-flex; align-items:center; gap:6px; padding:8px 14px; border:1px solid var(--line); border-radius:999px; color:var(--accent); text-decoration:none; font-size:13px; font-weight:600; }
+  .setting-link:hover { background:#f3f8f6; }
+  .attention-list { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
+  .attention-item { display:flex; align-items:flex-start; gap:12px; width:100%; padding:12px 14px; border:1px solid var(--line); border-radius:16px; background:#fff; color:var(--ink); font:inherit; text-align:left; cursor:pointer; }
+  .attention-item:hover { border-color:rgba(31,111,92,.4); background:#f3f8f6; }
+  .attention-item .attention-icon { width:30px; height:30px; flex:0 0 30px; display:grid; place-items:center; border-radius:50%; background:#fef3c7; color:var(--warn); font-weight:700; }
+  .attention-item strong { display:block; font-size:13px; }
+  .attention-item span.attention-detail { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
+  .attention-clear { display:flex; align-items:center; gap:10px; padding:14px; border-radius:16px; background:#e6f1ed; color:var(--accent); font-weight:600; }
+  .activity-copy { min-width:0; flex:1; }
+  .activity-copy strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
+  .activity-copy span { color:var(--muted); font-size:12px; }
+  .activity-amount { font-variant-numeric:tabular-nums; font-weight:600; font-size:13px; white-space:nowrap; }
+  .balance-link { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; padding:16px 0; border:0; border-bottom:1px solid rgba(29,36,51,.08); background:none; text-align:left; cursor:pointer; color:inherit; }
+  .balance-link:last-child { border-bottom:0; }
+  .balance-link span { color:var(--muted); font-size:13px; }
+  .balance-link strong { flex:0 0 auto; font-size:19px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .balance-link > span { min-width:0; }
+  .balance-link small { display:block; margin-top:2px; color:var(--muted); font-size:12px; }
+  .panel-action { white-space:nowrap; }
+  /* In-page chrome: client + dates live with the page, not a top nav bar */
+  .page-chrome { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:12px 16px; padding:18px 20px 12px; border-bottom:1px solid var(--line); }
+  .page-chrome-controls { display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; margin-left:auto; }
+  .top-notifications { display:grid; place-items:center; width:36px; height:36px; flex:0 0 36px; padding:0; border:1px solid var(--line); border-radius:50%; background:transparent; color:#4b5563; cursor:pointer; }
+  .top-notifications:hover { background:#f1f3f6; color:var(--ink); }
+  .top-notifications svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+  .page-chrome .client-picker select, .page-chrome .date-pickers input, .page-chrome select { border-radius:999px; border-color:#cfe1da; }
+  .page-chrome .client-picker select { appearance:none; padding:6px 32px 6px 8px; border:1px solid #cfe1da; background-color:transparent; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%236b7280' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:right 11px center; background-size:13px 13px; box-shadow:none; }
+  .page-chrome .client-picker select:focus-visible { outline:2px solid rgba(31,111,92,.45); outline-offset:2px; }
+  .page-chrome .client-picker { color:var(--ink); font-weight:600; }
+  .page-actions { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 14px; }
+  .btn { font:inherit; border:1px solid var(--line); background:#fff; color:var(--ink); border-radius:999px; padding:8px 14px; cursor:pointer; }
+  .btn:hover { background:#f1f3f6; }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .btn.primary:hover { filter:brightness(1.05); }
+  .btn.danger { background:#fff5f5; border-color:#fecaca; color:#b91c1c; }
+  .btn.ghost { background:transparent; }
+  .btn.small { padding:5px 10px; font-size:12px; }
+  .form-grid { display:grid; gap:10px; }
+  .form-grid label { display:grid; gap:4px; font-size:12px; color:var(--muted); }
+  .form-grid input, .form-grid select, .form-grid textarea { width:100%; border-radius:10px; }
+  .form-grid textarea { min-height:72px; resize:vertical; }
+  .form-row { display:grid; grid-template-columns:1.2fr 1fr .7fr .7fr auto; gap:6px; align-items:end; }
+  .form-actions { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; margin-top:14px; }
+  .row-actions { display:flex; flex-wrap:wrap; gap:6px; }
+  .books-dialog.wide { width:min(720px, calc(100vw - 32px)); }
+  .toast-ok { color:var(--accent); font-weight:600; }
+  .client-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:14px; }
+  .client-card { display:flex; align-items:center; justify-content:space-between; gap:14px; padding:18px; border:1px solid rgba(29,36,51,.08); border-radius:22px; background:rgba(255,255,255,.76); box-shadow:0 8px 22px rgba(29,36,51,.05); text-align:left; color:var(--ink); cursor:pointer; }
+  .client-card:hover { border-color:rgba(31,111,92,.35); transform:translateY(-1px); }
+  .client-card.selected { border-color:var(--accent); box-shadow:0 0 0 2px rgba(31,111,92,.1); }
+  .client-card strong { display:block; font-size:15px; }
+  .client-card span { color:var(--muted); font-size:12px; }
+  .client-table-link { padding:0; border:0; background:transparent; color:var(--ink); font:inherit; font-weight:600; text-align:left; cursor:pointer; }
+  .client-table-link:hover { color:var(--accent); text-decoration:underline; }
+  .client-current { max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:8px 12px; border-radius:999px; background:rgba(255,255,255,.7); color:var(--ink); font-size:13px; font-weight:600; }
+  @media (max-width:900px) { .dashboard-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  @media (max-width:1000px) { .dashboard-lower { grid-template-columns:1fr; } }
+  @media (max-width:640px) { .dashboard-grid,.dashboard-panels { grid-template-columns:1fr; } .status-chip { padding:2px 8px; } .dashboard-intro { align-items:flex-start; flex-direction:column; } .metric-card { min-height:120px; } }
+  @media (prefers-reduced-motion: reduce) {
+    .rail, .rail *, .rail .group::after { transition:none !important; }
+    .rail .rail-subnav { transition:max-height .28s cubic-bezier(.2,.7,.2,1), opacity .2s ease, transform .28s ease, margin .28s ease, border-color .2s ease !important; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="rail" id="rail">
+  <div class="rail-head">
+    <div class="logo" title="JournalBot Books">JB</div>
+    <div class="brand-text">JournalBot Books</div>
+    <button class="rail-toggle" id="railToggle" type="button" aria-label="Collapse or expand the menu" title="Collapse or expand the menu" data-i18n-attr="aria-label:rail.toggle;title:rail.toggle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+  </div>
+  <nav id="tabs" class="rail-sections" aria-label="Books sections">
+    <button data-section="overview" title="Dashboard" data-i18n-attr="title:nav.dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 6-7"/></svg><span class="label" data-i18n="nav.dashboard">Dashboard</span></button>
+    <button data-section="sales" title="Sales" data-i18n-attr="title:nav.sales"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6"/><path d="M9 12h6"/></svg><span class="label" data-i18n="nav.sales">Sales</span></button>
+    <button data-section="purchases" title="Purchases" data-i18n-attr="title:nav.purchases"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6.5 12h.01"/><path d="M17.5 12h.01"/></svg><span class="label" data-i18n="nav.purchases">Purchases</span></button>
+    <button data-section="banking" title="Banking" data-i18n-attr="title:nav.banking"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10l9-6 9 6"/><path d="M5 10v8"/><path d="M9 10v8"/><path d="M15 10v8"/><path d="M19 10v8"/><path d="M3 21h18"/></svg><span class="label" data-i18n="nav.banking">Banking</span></button>
+    <button data-section="accounting" title="Accounting" data-i18n-attr="title:nav.accounting"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><path d="M9 8h6"/></svg><span class="label" data-i18n="nav.accounting">Accounting</span></button>
+    <button data-section="clients" title="Clients" data-i18n-attr="title:nav.clients"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-1a6 6 0 0 1 12 0v1z"/><path d="M16 5.5a3 3 0 0 1 0 5.8M18 14a5 5 0 0 1 3 4.5V20"/></svg><span class="label" data-i18n="nav.clients">Clients</span></button>
+    <button data-section="reports" title="Reports" data-i18n-attr="title:nav.reports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5"/><path d="M4 19h17"/><path d="M7 15l4-4 3 2 6-7"/></svg><span class="label" data-i18n="nav.reports">Reports</span></button>
+  </nav>
+  <nav id="old-tabs" hidden style="display:none">
+    <button data-tab="journal" title="Journal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><path d="M9 8h6"/></svg><span class="label">Journal</span></button>
+    <button data-tab="ledger" title="General ledger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19a2 2 0 0 0 2 2h13"/><path d="M9 3v16"/></svg><span class="label">General ledger</span></button>
+    <button data-tab="tb" title="Trial balance"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18"/><path d="M5 7h14"/><path d="M5 7l-3 6h6z"/><path d="M19 7l-3 6h6z"/><path d="M8 21h8"/></svg><span class="label">Trial balance</span></button>
+    <button data-tab="pl" title="Profit &amp; loss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg><span class="label">Profit &amp; loss</span></button>
+    <button data-tab="bs" title="Balance sheet"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/><path d="M3 10h18"/></svg><span class="label">Balance sheet</span></button>
+    <button data-tab="coa" title="Chart of accounts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3.5 6h.01"/><path d="M3.5 12h.01"/><path d="M3.5 18h.01"/></svg><span class="label">Chart of accounts</span></button>
+    <div class="group">Sales &amp; purchases</div>
+    <button data-tab="invoices" title="Invoices"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6"/><path d="M9 12h6"/></svg><span class="label">Invoices</span></button>
+    <button data-tab="bills" title="Bills"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6.5 12h.01"/><path d="M17.5 12h.01"/></svg><span class="label">Bills</span></button>
+    <div class="group">Ageing &amp; bank</div>
+    <button data-tab="ar" title="Receivables ageing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 21h16"/></svg><span class="label">Receivables ageing</span></button>
+    <button data-tab="ap" title="Payables ageing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3"/><path d="M7 8l5-5 5 5"/><path d="M4 21h16"/></svg><span class="label">Payables ageing</span></button>
+    <button data-tab="bank" title="Bank reconciliation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10l9-6 9 6"/><path d="M5 10v8"/><path d="M9.5 10v8"/><path d="M14.5 10v8"/><path d="M19 10v8"/><path d="M3 21h18"/></svg><span class="label">Bank reconciliation</span></button>
+  </nav>
+  <div class="rail-foot">
+    <div class="profile-wrap">
+      <div class="profile-menu" id="profileMenu" role="menu" hidden>
+        <a href="/change-password" role="menuitem" data-menu-label="profile">My Profile</a>
+        <button type="button" role="menuitem" data-books-panel="settings" data-menu-label="settings">Settings</button>
+        <button type="button" role="menuitem" data-books-panel="notifications" data-menu-label="notifications">Notification</button>
+        <div class="menu-divider"></div>
+        <div class="profile-menu-language" role="group" aria-label="Language"><span data-menu-label="language">Language</span><span class="language-options"><button type="button" data-language="en" class="active">EN</button><button type="button" data-language="tc">繁中</button></span></div>
+        <div class="menu-divider"></div>
+        <a href="/logout" role="menuitem" data-menu-label="logout">Log out</a>
+      </div>
+      <button class="profile-button" id="profileToggle" type="button" aria-expanded="false" aria-controls="profileMenu" aria-label="Open profile menu" data-i18n-attr="aria-label:account.openMenu">
+        <span class="profile-avatar">JB</span><span class="profile-name" data-menu-label="account">Account</span>
+      </button>
+    </div>
+  </div>
+</aside>
+<div class="content">
+<div id="pageChrome" class="page-chrome">
+  <div class="toolbar-controls page-chrome-controls">
+    <label class="client-picker"><span data-i18n="top.client">Client</span> <select id="client"></select></label>
+    <div class="date-pickers" id="datePickers">
+      <div class="date-range-picker" id="dateRangePicker">
+        <button class="date-range-trigger" id="dateRangeToggle" type="button" aria-expanded="false" aria-controls="dateRangePopover">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>
+          <span id="dateRangeLabel">Select date range</span>
+          <span aria-hidden="true">⌄</span>
+        </button>
+        <div class="date-range-popover" id="dateRangePopover" hidden>
+          <div class="date-range-fields">
+            <label id="fromWrap"><span data-i18n="top.from">From</span><input type="date" id="from" lang="en-CA" /></label>
+            <label id="toWrap"><span data-i18n="top.to">To / as of</span><input type="date" id="to" lang="en-CA" /></label>
+          </div>
+          <div class="date-range-actions"><button class="btn small" id="dateRangeDone" type="button">Done</button></div>
+        </div>
+      </div>
+      <label id="acctWrap" hidden><span data-i18n="top.account">Account</span> <select id="account"></select></label>
+      <label id="bankWrap" hidden><span data-i18n="top.bank">Bank account</span> <select id="bank"></select></label>
+    </div>
+  </div>
+  <button class="top-notifications" id="topNotifications" type="button" aria-label="Notifications" title="Notifications" data-i18n-attr="aria-label:menu.notifications;title:menu.notifications">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
+  </button>
+</div>
+<main id="main"><p class="empty" data-i18n="common.loading">Loading…</p></main>
+<div class="profile-notice" id="profileNotice" role="status" hidden></div>
+</div>
+</div>
+<div class="books-overlay" id="booksOverlay" hidden></div>
+<div class="books-dialog" id="booksDialog" role="dialog" aria-modal="true" aria-labelledby="booksDialogTitle" hidden>
+  <div class="books-dialog-head"><h2 id="booksDialogTitle"></h2><button type="button" class="books-dialog-close" id="booksDialogClose" aria-label="Close">&times;</button></div>
+  <div id="booksDialogBody"></div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+let tab = "dashboard";
+let activeSection = "overview";
+let expandedSection = null;
+let clientList = [];
+const sections = [
+  { id:"overview", directTab:"dashboard", tabs:[] },
+  { id:"clients", tabs:[["clients","nav.clientList"]] },
+  { id:"sales", tabs:[["invoices","nav.invoices"]] },
+  { id:"purchases", tabs:[["bills","nav.bills"]] },
+  { id:"banking", tabs:[["bank","nav.bank"]] },
+  { id:"accounting", tabs:[["journal","nav.journal"],["ledger","nav.ledger"],["coa","nav.coa"]] },
+  { id:"reports", tabs:[["pl","nav.pl"],["bs","nav.bs"],["tb","nav.tb"],["ar","nav.ar"],["ap","nav.ap"]] },
+];
+const api = async (tool, params = {}) => {
+  const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== "" && v !== null));
+  const r = await fetch("/books/api/" + tool + "?" + q);
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error || r.statusText);
+  return d;
+};
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmt = (n) => n === undefined || n === null ? "" : Number(n).toLocaleString("en-HK", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const range = () => ({ from: $("from").value, to: $("to").value });
+let openPanel = null;
+
+// ---------- Language (EN / 繁中), remembered in this browser ----------
+const I18N = {
+  en: {
+    "menu.account": "Account", "menu.profile": "My Profile", "menu.settings": "Settings", "menu.notifications": "Notification", "menu.language": "Language", "menu.logout": "Log out",
+    "account.openMenu": "Open profile menu", "rail.toggle": "Collapse or expand the menu", "common.close": "Close", "common.loading": "Loading…",
+    "nav.dashboard": "Dashboard", "nav.clients": "Clients", "nav.sales": "Sales", "nav.purchases": "Purchases", "nav.banking": "Banking", "nav.accounting": "Accounting", "nav.reports": "Reports",
+    "nav.clientList": "Client list", "nav.invoices": "Invoices", "nav.bills": "Bills", "nav.bank": "Bank reconciliation", "nav.journal": "Journal", "nav.ledger": "General ledger", "nav.coa": "Chart of accounts",
+    "nav.pl": "Profit & loss", "nav.bs": "Balance sheet", "nav.tb": "Trial balance", "nav.ar": "Receivables ageing", "nav.ap": "Payables ageing",
+    "top.client": "Client", "top.from": "From", "top.to": "To / as of", "top.account": "Account", "top.bank": "Bank account",
+    "period.start": "start", "period.today": "today",
+    "dash.morning": "Good morning", "dash.afternoon": "Good afternoon", "dash.evening": "Good evening",
+    "dash.subtitle": "Here is where the books stand for {client}.",
+    "dash.income": "Income", "dash.expenses": "Expenses", "dash.netProfit": "Net profit / (loss)", "dash.totalAssets": "Total assets",
+    "dash.recordedInPeriod": "Recorded in this period", "dash.afterExpenses": "After recorded expenses", "dash.asOf": "As of {date}",
+    "dash.recent": "Recent journal entries", "dash.viewJournal": "View journal", "dash.noEntries": "No journal entries in this period.",
+    "dash.entryNo": "Entry #{no}", "dash.journalEntryNo": "Journal entry #{no}",
+    "dash.openBalances": "Open balances", "dash.details": "Details", "dash.receivables": "Receivables", "dash.payables": "Payables", "dash.outstandingAsOf": "Outstanding as of {date}",
+    "dash.bankBalance": "Bank balance", "dash.balancePerBooks": "Balance per books", "dash.noBank": "No bank account yet.", "dash.bankUnavailable": "Bank balance is not available right now.",
+    "dash.unpaidTitle": "Unpaid invoices & bills", "dash.unpaidInvoices": "Unpaid invoices", "dash.unpaidBills": "Unpaid bills",
+    "dash.countInvoices": "{n} invoice(s)", "dash.countBills": "{n} bill(s)", "dash.draftInvoices": "Plus {n} draft invoice(s), not issued yet", "dash.draftBills": "Plus {n} draft bill(s), not recorded yet",
+    "dash.shortcuts": "Quick shortcuts",
+    "status.posted": "posted", "status.draft": "draft", "status.void": "void", "status.issued": "issued", "status.paid": "paid", "status.partlypaid": "partly paid", "status.unpaid": "unpaid",
+    "clients.kicker": "Your workspace", "clients.title": "Clients", "clients.subtitle": "Choose a client to view their books and reports.", "clients.books": "{currency} books", "clients.selected": "Selected", "clients.open": "Open",
+    "col.client": "Client", "col.currency": "Currency",
+    "clients.none": "No clients yet. Use New client to open a set of books.",
+    "journal.title": "Journal", "journal.all": "All journal entries", "journal.ref": "Ref {ref}", "journal.balanced": "Balanced", "journal.notBalanced": "Not balanced", "journal.reverses": "reverses #{no}",
+    "col.account": "Account", "col.description": "Description", "col.debit": "Debit", "col.credit": "Credit", "col.total": "Total", "col.date": "Date", "col.entry": "Entry", "col.memo": "Memo", "col.balance": "Balance",
+    "col.code": "Code", "col.type": "Type", "col.amount": "Amount", "col.number": "Number", "col.customer": "Customer", "col.supplier": "Supplier", "col.dueDate": "Due date", "col.status": "Status", "col.payment": "Payment",
+    "col.paid": "Paid", "col.stillOwed": "Still owed", "col.journalEntry": "Journal entry", "col.reference": "Reference", "col.moneyIn": "Money in", "col.moneyOut": "Money out", "col.line": "Line", "col.matchedTo": "Matched to", "col.statement": "Statement",
+    "ledger.title": "General ledger", "ledger.closing": "Closing balance:", "ledger.none": "No posted lines for this account.",
+    "tb.title": "Trial balance", "tb.asOf": "as of {date}", "tb.outOfBalance": "Out of balance",
+    "pl.title": "Profit & loss", "pl.income": "Income", "pl.expenses": "Expenses", "pl.totalIncome": "Total income", "pl.totalExpenses": "Total expenses", "pl.net": "Net profit / (loss):",
+    "bs.title": "Balance sheet", "bs.assets": "Assets", "bs.liabilities": "Liabilities", "bs.equity": "Equity", "bs.totalAssets": "Total assets", "bs.totalLiabilities": "Total liabilities", "bs.totalEquity": "Total equity",
+    "bs.totalLE": "Total liabilities and equity:", "bs.equalsAssets": "= total assets", "bs.notEqualsAssets": "≠ total assets",
+    "docs.invoicesTitle": "Sales invoices", "docs.billsTitle": "Supplier bills", "docs.countInvoices": "{n} invoice(s)", "docs.countBills": "{n} bill(s)",
+    "docs.hintInvoices": "Create drafts here, then issue and record payments. Issued invoices are voided, not deleted.",
+    "docs.hintBills": "Create drafts here, then issue and record payments. Issued bills are voided, not deleted.",
+    "docs.noneInvoices": "No invoices in this period.", "docs.noneBills": "No bills in this period.", "docs.voidedBy": "(voided by #{no})",
+    "age.arTitle": "Accounts receivable ageing", "age.apTitle": "Accounts payable ageing", "age.customerInvoice": "Customer / invoice", "age.supplierBill": "Supplier / bill",
+    "age.notYetDue": "Not yet due", "age.d1": "1-30 days", "age.d2": "31-60 days", "age.d3": "61-90 days", "age.d4": "Over 90 days", "age.totalOwed": "Total owed", "age.total": "Total",
+    "age.due": "due {date}", "age.overdue": "{n} days overdue", "age.none": "Nothing outstanding as of this date.",
+    "age.agrees": "Agrees with {account} in the ledger ({amount})", "age.differs": "{account} in the ledger is {amount}; difference {diff}",
+    "bank.title": "Bank reconciliation", "bank.books": "Balance per books", "bank.statement": "Balance per bank statement", "bank.difference": "Difference", "bank.result": "Result",
+    "bank.reconciled": "Reconciled", "bank.notReconciled": "Not reconciled", "bank.matchedItems": "Matched items: {n}.",
+    "bank.resultOk": "Reconciles: everything is matched.", "bank.resultNot": "Not fully reconciled: the difference is explained by the unmatched items listed below.",
+    "bank.booksNotStatement": "In the books but not on the statement", "bank.statementNotBooks": "On the statement but not in the books", "bank.none": "None.",
+    "bank.linesRecorded": "Statement lines recorded", "bank.noLines": "No bank statement lines recorded yet. Add them below, or paste rows from the bank statement.",
+    "bank.entryNo": "Entry #{no}", "bank.lineNo": "Line {no}", "bank.auto": "auto", "bank.notMatched": "Not matched",
+    "coa.title": "Chart of accounts", "coa.sub": "Accounts used in this client's books",
+    "type.asset": "asset", "type.liability": "liability", "type.equity": "equity", "type.income": "income", "type.expense": "expense",
+    "settings.title": "Settings", "settings.sub": "Settings for these books pages in this browser.",
+    "settings.language": "Language", "settings.languageHelp": "Choose English or Traditional Chinese.",
+    "settings.password": "Password", "settings.passwordHelp": "Change the password you use to sign in.", "settings.changePassword": "Change password",
+    "notif.title": "Notifications", "notif.sub": "Things in these books that need your attention.", "notif.none": "Nothing needs attention right now.",
+    "notif.loading": "Checking the books…", "notif.noClient": "Choose a client to see what needs attention.",
+    "notif.receivables": "Unpaid invoices from customers: {amount}", "notif.receivablesDetail": "{n} invoice(s) outstanding as of {date}.",
+    "notif.payables": "Unpaid bills from suppliers: {amount}", "notif.payablesDetail": "{n} bill(s) outstanding as of {date}.",
+    "notif.arMismatch": "Receivables do not agree with the ledger", "notif.apMismatch": "Payables do not agree with the ledger",
+    "notif.mismatchDetail": "Outstanding documents: {docs}. {account} in the ledger: {ledger}.",
+    "notif.bankUnmatched": "{n} unmatched bank item(s): {account}", "notif.bankUnmatchedDetail": "Books: {books}. Statement lines recorded: {statement}. Difference: {diff}.",
+    "act.add": "Add", "act.new": "New", "act.edit": "Edit", "act.save": "Save", "act.cancel": "Cancel", "act.delete": "Delete",
+    "act.post": "Post", "act.discard": "Discard draft", "act.reverse": "Reverse", "act.issue": "Issue", "act.void": "Void",
+    "act.pay": "Record payment", "act.rename": "Rename", "act.match": "Match", "act.unmatch": "Unmatch", "act.autoMatch": "Auto-match",
+    "act.addLines": "Add statement lines", "act.addAccount": "Add account", "act.addContact": "Add contact",
+    "act.newClient": "New client", "act.newInvoice": "New invoice", "act.newBill": "New bill", "act.newJournal": "New journal entry",
+    "crud.clientName": "Client name", "crud.currency": "Currency", "crud.contactName": "Name", "crud.contactType": "Type",
+    "crud.accountCode": "Code", "crud.accountName": "Account name", "crud.accountType": "Type",
+    "crud.date": "Date", "crud.dueDate": "Due date", "crud.memo": "Memo", "crud.reference": "Reference",
+    "crud.customer": "Customer", "crud.supplier": "Supplier", "crud.amount": "Amount", "crud.bankAccount": "Bank account",
+    "crud.lines": "Lines", "crud.addLine": "Add line", "crud.description": "Description", "crud.debit": "Debit", "crud.credit": "Credit",
+    "crud.incomeAccount": "Income account", "crud.expenseAccount": "Expense account", "crud.pasted": "Paste statement rows",
+    "crud.moneyIn": "Money in", "crud.moneyOut": "Money out", "crud.journalEntry": "Journal entry #", "crud.statementLine": "Statement line #",
+    "crud.confirmPost": "Post journal entry #{no}? Debits must equal credits. This will update the books.",
+    "crud.confirmIssueInv": "Issue invoice {number}? This posts Accounts receivable and income.",
+    "crud.confirmIssueBill": "Issue bill {number}? This posts the expense and Accounts payable.",
+    "crud.confirmVoidInv": "Void invoice {number}? Issued invoices are voided, not deleted.",
+    "crud.confirmVoidBill": "Void bill {number}? Issued bills are voided, not deleted.",
+    "crud.confirmReverse": "Reverse journal entry #{no}? A reversing entry will be posted; the original stays.",
+    "crud.confirmDiscard": "Discard draft journal entry #{no}? This cannot be undone.",
+    "crud.confirmDeleteClient": "Delete client \"{name}\"? Only allowed when it has no journal entries, invoices, bills or bank lines.",
+    "crud.deleteClientHelp": "Clients with records cannot be deleted.",
+    "crud.saved": "Saved.", "crud.posted": "Posted.", "crud.issued": "Issued.", "crud.voided": "Voided.", "crud.deleted": "Deleted.",
+    "crud.error": "Could not complete that action.", "crud.needClient": "Choose a client first.",
+  },
+  tc: {
+    "menu.account": "帳戶", "menu.profile": "我的個人資料", "menu.settings": "設定", "menu.notifications": "通知", "menu.language": "語言", "menu.logout": "登出",
+    "account.openMenu": "開啟帳戶選單", "rail.toggle": "收合或展開選單", "common.close": "關閉", "common.loading": "載入中…",
+    "nav.dashboard": "儀表板", "nav.clients": "客戶", "nav.sales": "銷售", "nav.purchases": "採購", "nav.banking": "銀行", "nav.accounting": "會計", "nav.reports": "報表",
+    "nav.clientList": "客戶列表", "nav.invoices": "發票", "nav.bills": "帳單", "nav.bank": "銀行對賬", "nav.journal": "日記賬", "nav.ledger": "總分類賬", "nav.coa": "會計科目表",
+    "nav.pl": "損益表", "nav.bs": "資產負債表", "nav.tb": "試算表", "nav.ar": "應收賬款賬齡", "nav.ap": "應付賬款賬齡",
+    "top.client": "客戶", "top.from": "由", "top.to": "至 / 截至", "top.account": "科目", "top.bank": "銀行帳戶",
+    "period.start": "開始", "period.today": "今日",
+    "dash.morning": "早晨", "dash.afternoon": "午安", "dash.evening": "晚安",
+    "dash.subtitle": "以下是 {client} 的賬目概況。",
+    "dash.income": "收入", "dash.expenses": "開支", "dash.netProfit": "淨利潤 /（虧損）", "dash.totalAssets": "資產總額",
+    "dash.recordedInPeriod": "本期已入賬", "dash.afterExpenses": "扣除已入賬開支", "dash.asOf": "截至 {date}",
+    "dash.recent": "最近日記賬分錄", "dash.viewJournal": "查看日記賬", "dash.noEntries": "本期沒有日記賬分錄。",
+    "dash.entryNo": "分錄 #{no}", "dash.journalEntryNo": "日記賬分錄 #{no}",
+    "dash.openBalances": "未結餘額", "dash.details": "詳情", "dash.receivables": "應收賬款", "dash.payables": "應付賬款", "dash.outstandingAsOf": "截至 {date} 的未清款項",
+    "dash.bankBalance": "銀行結餘", "dash.balancePerBooks": "賬簿結餘", "dash.noBank": "尚未設定銀行帳戶。", "dash.bankUnavailable": "暫時未能取得銀行結餘。",
+    "dash.unpaidTitle": "未付發票及帳單", "dash.unpaidInvoices": "未付發票", "dash.unpaidBills": "未付帳單",
+    "dash.countInvoices": "{n} 張發票", "dash.countBills": "{n} 張帳單", "dash.draftInvoices": "另有 {n} 張草稿發票，尚未發出", "dash.draftBills": "另有 {n} 張草稿帳單，尚未入賬",
+    "dash.shortcuts": "捷徑",
+    "status.posted": "已過賬", "status.draft": "草稿", "status.void": "已作廢", "status.issued": "已發出", "status.paid": "已付清", "status.partlypaid": "部分付款", "status.unpaid": "未付款",
+    "clients.kicker": "你的工作區", "clients.title": "客戶", "clients.subtitle": "選擇客戶以查看其賬簿及報表。", "clients.books": "{currency} 賬簿", "clients.selected": "已選擇", "clients.open": "開啟",
+    "col.client": "客戶", "col.currency": "貨幣",
+    "clients.none": "尚未有客戶。請用「新客戶」開立賬簿。",
+    "journal.title": "日記賬", "journal.all": "所有日記賬分錄", "journal.ref": "參考 {ref}", "journal.balanced": "平衡", "journal.notBalanced": "不平衡", "journal.reverses": "沖銷 #{no}",
+    "col.account": "科目", "col.description": "說明", "col.debit": "借方", "col.credit": "貸方", "col.total": "合計", "col.date": "日期", "col.entry": "分錄", "col.memo": "摘要", "col.balance": "結餘",
+    "col.code": "編號", "col.type": "類別", "col.amount": "金額", "col.number": "號碼", "col.customer": "客戶", "col.supplier": "供應商", "col.dueDate": "到期日", "col.status": "狀態", "col.payment": "付款",
+    "col.paid": "已付", "col.stillOwed": "尚欠", "col.journalEntry": "日記賬分錄", "col.reference": "參考", "col.moneyIn": "存入", "col.moneyOut": "支出", "col.line": "項目", "col.matchedTo": "配對至", "col.statement": "月結單",
+    "ledger.title": "總分類賬", "ledger.closing": "期末結餘：", "ledger.none": "此科目沒有已過賬的分錄。",
+    "tb.title": "試算表", "tb.asOf": "截至 {date}", "tb.outOfBalance": "不平衡",
+    "pl.title": "損益表", "pl.income": "收入", "pl.expenses": "開支", "pl.totalIncome": "收入總額", "pl.totalExpenses": "開支總額", "pl.net": "淨利潤 /（虧損）：",
+    "bs.title": "資產負債表", "bs.assets": "資產", "bs.liabilities": "負債", "bs.equity": "權益", "bs.totalAssets": "資產總額", "bs.totalLiabilities": "負債總額", "bs.totalEquity": "權益總額",
+    "bs.totalLE": "負債及權益總額：", "bs.equalsAssets": "= 資產總額", "bs.notEqualsAssets": "≠ 資產總額",
+    "docs.invoicesTitle": "銷售發票", "docs.billsTitle": "供應商帳單", "docs.countInvoices": "{n} 張發票", "docs.countBills": "{n} 張帳單",
+    "docs.hintInvoices": "可在此建立草稿，然後發出並記錄付款。已發出的發票只可作廢，不會刪除。",
+    "docs.hintBills": "可在此建立草稿，然後記錄並付款。已入賬的帳單只可作廢，不會刪除。",
+    "docs.noneInvoices": "本期沒有發票。", "docs.noneBills": "本期沒有帳單。", "docs.voidedBy": "（已由 #{no} 作廢）",
+    "age.arTitle": "應收賬款賬齡分析", "age.apTitle": "應付賬款賬齡分析", "age.customerInvoice": "客戶 / 發票", "age.supplierBill": "供應商 / 帳單",
+    "age.notYetDue": "未到期", "age.d1": "1-30 日", "age.d2": "31-60 日", "age.d3": "61-90 日", "age.d4": "90 日以上", "age.totalOwed": "尚欠總額", "age.total": "合計",
+    "age.due": "到期 {date}", "age.overdue": "逾期 {n} 日", "age.none": "截至此日沒有未清款項。",
+    "age.agrees": "與分類賬中的 {account} 相符（{amount}）", "age.differs": "分類賬中的 {account} 為 {amount}；差額 {diff}",
+    "bank.title": "銀行對賬", "bank.books": "賬簿結餘", "bank.statement": "銀行月結單結餘", "bank.difference": "差額", "bank.result": "結果",
+    "bank.reconciled": "已對賬", "bank.notReconciled": "未對賬", "bank.matchedItems": "已配對項目：{n}。",
+    "bank.resultOk": "對賬相符：所有項目已配對。", "bank.resultNot": "未完全對賬：差額可由下列未配對項目解釋。",
+    "bank.booksNotStatement": "已入賬但未見於月結單", "bank.statementNotBooks": "見於月結單但未入賬", "bank.none": "沒有。",
+    "bank.linesRecorded": "已記錄的月結單項目", "bank.noLines": "尚未記錄銀行月結單項目。可在下方加入，或貼上銀行月結單列。",
+    "bank.entryNo": "分錄 #{no}", "bank.lineNo": "項目 {no}", "bank.auto": "自動", "bank.notMatched": "未配對",
+    "coa.title": "會計科目表", "coa.sub": "此客戶賬簿使用的科目",
+    "type.asset": "資產", "type.liability": "負債", "type.equity": "權益", "type.income": "收入", "type.expense": "開支",
+    "settings.title": "設定", "settings.sub": "此瀏覽器中賬簿頁面的設定。",
+    "settings.language": "語言", "settings.languageHelp": "選擇英文或繁體中文。",
+    "settings.password": "密碼", "settings.passwordHelp": "更改你登入時使用的密碼。", "settings.changePassword": "更改密碼",
+    "notif.title": "通知", "notif.sub": "這些賬簿中需要你留意的事項。", "notif.none": "目前沒有需要留意的事項。",
+    "notif.loading": "正在檢查賬簿…", "notif.noClient": "請選擇客戶以查看需要留意的事項。",
+    "notif.receivables": "客戶未付發票：{amount}", "notif.receivablesDetail": "截至 {date}，共有 {n} 張發票未清。",
+    "notif.payables": "未付供應商帳單：{amount}", "notif.payablesDetail": "截至 {date}，共有 {n} 張帳單未清。",
+    "notif.arMismatch": "應收賬款與分類賬不符", "notif.apMismatch": "應付賬款與分類賬不符",
+    "notif.mismatchDetail": "未清單據：{docs}。分類賬中的 {account}：{ledger}。",
+    "notif.bankUnmatched": "{n} 項銀行項目未配對：{account}", "notif.bankUnmatchedDetail": "賬簿：{books}。已記錄的月結單項目：{statement}。差額：{diff}。",
+    "act.add": "新增", "act.new": "新增", "act.edit": "編輯", "act.save": "儲存", "act.cancel": "取消", "act.delete": "刪除",
+    "act.post": "過賬", "act.discard": "捨棄草稿", "act.reverse": "沖銷", "act.issue": "發出", "act.void": "作廢",
+    "act.pay": "記錄付款", "act.rename": "重新命名", "act.match": "配對", "act.unmatch": "取消配對", "act.autoMatch": "自動配對",
+    "act.addLines": "加入月結單項目", "act.addAccount": "新增科目", "act.addContact": "新增聯絡人",
+    "act.newClient": "新客戶", "act.newInvoice": "新發票", "act.newBill": "新帳單", "act.newJournal": "新日記賬分錄",
+    "crud.clientName": "客戶名稱", "crud.currency": "貨幣", "crud.contactName": "名稱", "crud.contactType": "類型",
+    "crud.accountCode": "編號", "crud.accountName": "科目名稱", "crud.accountType": "類別",
+    "crud.date": "日期", "crud.dueDate": "到期日", "crud.memo": "摘要", "crud.reference": "參考",
+    "crud.customer": "客戶", "crud.supplier": "供應商", "crud.amount": "金額", "crud.bankAccount": "銀行帳戶",
+    "crud.lines": "項目", "crud.addLine": "加一行", "crud.description": "說明", "crud.debit": "借方", "crud.credit": "貸方",
+    "crud.incomeAccount": "收入科目", "crud.expenseAccount": "開支科目", "crud.pasted": "貼上月結單列",
+    "crud.moneyIn": "存入", "crud.moneyOut": "支出", "crud.journalEntry": "日記賬分錄 #", "crud.statementLine": "月結單項目 #",
+    "crud.confirmPost": "將日記賬分錄 #{no} 過賬？借貸必須相等。過賬後會更新賬簿。",
+    "crud.confirmIssueInv": "發出發票 {number}？會過賬應收賬款及收入。",
+    "crud.confirmIssueBill": "記錄帳單 {number}？會過賬開支及應付賬款。",
+    "crud.confirmVoidInv": "作廢發票 {number}？已發出的發票會以沖銷分錄取消，不會刪除。",
+    "crud.confirmVoidBill": "作廢帳單 {number}？已入賬的帳單會以沖銷分錄取消，不會刪除。",
+    "crud.confirmReverse": "沖銷日記賬分錄 #{no}？會過賬一筆反向分錄；原分錄會保留。",
+    "crud.confirmDiscard": "捨棄草稿日記賬分錄 #{no}？此操作無法復原。",
+    "crud.confirmDeleteClient": "刪除客戶「{name}」？只限沒有日記賬、發票、帳單或銀行項目的客戶。",
+    "crud.deleteClientHelp": "已有記錄的客戶不能刪除。",
+    "crud.saved": "已儲存。", "crud.posted": "已過賬。", "crud.issued": "已發出。", "crud.voided": "已作廢。", "crud.deleted": "已刪除。",
+    "crud.error": "未能完成此操作。", "crud.needClient": "請先選擇客戶。",
+  },
+};
+let language = "en";
+try { language = localStorage.getItem("journalbot-books-language") === "tc" ? "tc" : "en"; } catch {}
+function t(key, vars) {
+  let s = I18N[language][key] ?? I18N.en[key] ?? key;
+  if (vars) for (const [k, v] of Object.entries(vars)) s = s.split("{" + k + "}").join(String(v));
+  return s;
+}
+const statusText = (s) => { const k = "status." + String(s || "").toLowerCase().replace(/\s+/g, ""); return I18N.en[k] ? t(k) : String(s ?? ""); };
+const typeText = (s) => { const k = "type." + String(s || "").toLowerCase(); return I18N.en[k] ? t(k) : String(s ?? ""); };
+const locale = () => (language === "tc" ? "zh-HK" : "en-HK");
+function todayHK() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Hong_Kong", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+}
+function hkHour() {
+  return Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Hong_Kong", hour: "numeric", hourCycle: "h23" }).format(new Date()));
+}
+// Server labels such as "start", "today" or "today (all posted entries)".
+function dateWord(v) {
+  const s = String(v ?? "");
+  if (s === "start") return t("period.start");
+  if (s.startsWith("today")) return t("period.today") + s.slice(5);
+  return s;
+}
+function periodText(from, to) {
+  return language === "tc" ? dateWord(from) + " 至 " + dateWord(to) : dateWord(from) + " to " + dateWord(to);
+}
+function applyStaticLanguage() {
+  document.documentElement.lang = language === "tc" ? "zh-Hant" : "en";
+  document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll("[data-menu-label]").forEach((el) => { el.textContent = t("menu." + el.dataset.menuLabel); });
+  document.querySelectorAll("[data-i18n-attr]").forEach((el) => {
+    el.dataset.i18nAttr.split(";").forEach((pair) => { const [attr, key] = pair.split(":"); if (attr && key) el.setAttribute(attr, t(key)); });
+  });
+  document.querySelectorAll("[data-language]").forEach((el) => el.classList.toggle("active", el.dataset.language === language));
+  // Native date fields follow the element's lang: en-CA shows YYYY-MM-DD, zh-HK shows YYYY/MM/DD.
+  ["from", "to"].forEach((id) => $(id).setAttribute("lang", language === "tc" ? "zh-HK" : "en-CA"));
+}
+function setLanguage(next) {
+  language = next === "tc" ? "tc" : "en";
+  try { localStorage.setItem("journalbot-books-language", language); } catch {}
+  applyStaticLanguage();
+  renderRailSubnav();
+  if (openPanel) renderPanel(openPanel);
+  render();
+}
+
+// ---------- Period dates: fill blank From / To with the real period ----------
+const earliestByClient = new Map();
+async function ensurePeriodDates(client) {
+  const fromEl = $("from"), toEl = $("to");
+  if (!toEl.value) toEl.value = todayHK();
+  if (fromEl.value || !client) return;
+  if (!earliestByClient.has(client)) {
+    const results = await Promise.allSettled([
+      api("list_journal_entries", { client, limit: 5000 }),
+      api("list_invoices", { client }),
+      api("list_bills", { client }),
+    ]);
+    const dates = [];
+    for (const res of results) {
+      if (res.status !== "fulfilled" || !Array.isArray(res.value)) continue;
+      for (const row of res.value) if (row && /^\d{4}-\d{2}-\d{2}/.test(String(row.date || ""))) dates.push(String(row.date).slice(0, 10));
+    }
+    dates.sort();
+    earliestByClient.set(client, dates[0] || todayHK().slice(0, 4) + "-01-01");
+  }
+  if (!fromEl.value) fromEl.value = earliestByClient.get(client);
+}
+function renderRailSubnav() {
+  document.querySelectorAll(".rail-subnav").forEach((nav) => nav.remove());
+  document.querySelectorAll("#tabs [data-section]").forEach((button) => button.classList.toggle("on", button.dataset.section === activeSection));
+  if (!expandedSection) return;
+  const parent = document.querySelector(`#tabs [data-section="${expandedSection}"]`);
+  const expanded = sections.find((item) => item.id === expandedSection);
+  if (!parent || !expanded || expanded.directTab || !expanded.tabs.length) return;
+  const nav = document.createElement("div");
+  nav.className = "rail-subnav";
+  nav.setAttribute("aria-label", expandedSection + " pages");
+  nav.replaceChildren(...expanded.tabs.map(([id, label]) => {
+    const button = document.createElement("button");
+    button.type = "button"; button.dataset.tab = id; button.textContent = t(label);
+    button.classList.toggle("on", id === tab);
+    return button;
+  }));
+  parent.insertAdjacentElement("afterend", nav);
+  requestAnimationFrame(() => nav.classList.add("open"));
+}
+function syncRailNav() {
+  document.querySelectorAll("#tabs [data-section]").forEach((button) => button.classList.toggle("on", button.dataset.section === activeSection));
+  document.querySelectorAll(".rail-subnav [data-tab]").forEach((button) => button.classList.toggle("on", button.dataset.tab === tab));
+}
+function selectTab(nextTab) {
+  const section = sections.find((item) => item.directTab === nextTab || item.tabs.some(([id]) => id === nextTab));
+  if (!section) return;
+  const sectionChanged = activeSection !== section.id;
+  activeSection = section.id;
+  tab = nextTab;
+  if (section.directTab) expandedSection = null;
+  else if (sectionChanged || expandedSection !== section.id) expandedSection = section.id;
+  if (sectionChanged || section.directTab || !document.querySelector(`.rail-subnav[aria-label="${section.id} pages"]`)) renderRailSubnav();
+  else syncRailNav();
+  render();
+}
+
+function table(cols, rows, totals = []) {
+  const head = cols.map((c) => `<th class="${c.num ? "num" : ""}">${esc(c.label)}</th>`).join("");
+  const body = rows.map((r) => `<tr>${cols.map((c) => `<td class="${c.num ? "num" : ""}">${c.html ? c.html(r) : esc(c.get(r))}</td>`).join("")}</tr>`).join("");
+  const foot = totals.map((t) => `<tr class="total">${cols.map((c, i) => `<td class="${c.num ? "num" : ""}">${i === 0 ? esc(t.label) : c.total ? fmt(t[c.total]) : ""}</td>`).join("")}</tr>`).join("");
+  return `<table><thead><tr>${head}</tr></thead><tbody>${body}${foot}</tbody></table>`;
+}
+const card = (title, sub, inner) => `<section class="card"><h2>${esc(title)}</h2><p class="sub">${esc(sub)}</p>${inner}</section>`;
+
+async function loadClients() {
+
+  const clients = await api("list_clients");
+
+  clientList = clients;
+
+  const sel = $("client");
+
+  const prev = sel.value || recalledClient();
+
+  sel.innerHTML = clients.map((c) => `<option value="${c.id}">${esc(c.name)} (${esc(c.currency)})</option>`).join("");
+
+  if (prev && clients.some((c) => String(c.id) === String(prev))) sel.value = prev;
+
+  if (sel.value) rememberClient(sel.value);
+
+  if (!clients.length) { await ensurePeriodDates(""); $("main").innerHTML = `<p class="empty">${esc(t("clients.none"))}</p>` + actionsBar([{act:"new-client", label:t("act.newClient"), cls:"primary"}]); return false; }
+
+  return true;
+
+}
+
+// ---------- Shared book checks: bank balances and items needing attention ----------
+async function loadBankBalances(client, asOf) {
+  const banks = await api("list_bank_accounts", { client });
+  return Promise.all(banks.map(async (b) => {
+    try { return { ...b, recon: await api("bank_reconciliation", { client, bank_account: b.code, as_of: asOf }) }; }
+    catch { return { ...b, recon: null }; }
+  }));
+}
+const countAgeingDocs = (groups) => (groups || []).reduce((n, g) => n + ((g.documents || []).length), 0);
+function attentionItems({ ar, ap, banks }) {
+  const items = [];
+  const money = (cur, n) => `${cur} ${fmt(n)}`;
+  if (Number(ar.totals.total) > 0) items.push({ jump: "ar", title: t("notif.receivables", { amount: money(ar.currency, ar.totals.total) }), detail: t("notif.receivablesDetail", { n: countAgeingDocs(ar.customers), date: dateWord(ar.as_of) }) });
+  if (ar.agrees_with_ledger === false) items.push({ jump: "ar", title: t("notif.arMismatch"), detail: t("notif.mismatchDetail", { docs: money(ar.currency, ar.totals.total), account: ar.control_account, ledger: money(ar.currency, ar.control_account_balance_in_ledger) }) });
+  if (Number(ap.totals.total) > 0) items.push({ jump: "ap", title: t("notif.payables", { amount: money(ap.currency, ap.totals.total) }), detail: t("notif.payablesDetail", { n: countAgeingDocs(ap.suppliers), date: dateWord(ap.as_of) }) });
+  if (ap.agrees_with_ledger === false) items.push({ jump: "ap", title: t("notif.apMismatch"), detail: t("notif.mismatchDetail", { docs: money(ap.currency, ap.totals.total), account: ap.control_account, ledger: money(ap.currency, ap.control_account_balance_in_ledger) }) });
+  for (const b of banks || []) {
+    const r = b.recon; if (!r) continue;
+    const n = (r.unmatched_book_items || []).length + (r.unmatched_statement_items || []).length;
+    if (n > 0) items.push({ jump: "bank", bank: b.code, title: t("notif.bankUnmatched", { n, account: r.bank_account }), detail: t("notif.bankUnmatchedDetail", { books: money(r.currency, r.balance_per_books), statement: money(r.currency, r.balance_per_bank_statement), diff: money(r.currency, r.difference_books_minus_statement) }) });
+  }
+  return items;
+}
+
+const CHECK_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
+const PENCIL_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>`;
+const CROSS_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>`;
+function statusDot(status) {
+  const st = String(status || "").toLowerCase();
+  const icon = st === "posted" ? CHECK_ICON : st === "void" ? CROSS_ICON : PENCIL_ICON;
+  return `<div class="activity-dot ${esc(st)}" aria-hidden="true">${icon}</div>`;
+}
+const SHORTCUT_ICONS = {
+  invoices: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6"/><path d="M9 12h6"/></svg>`,
+  bills: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6.5 12h.01"/><path d="M17.5 12h.01"/></svg>`,
+  journal: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><path d="M9 8h6"/></svg>`,
+  bank: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10l9-6 9 6"/><path d="M5 10v8"/><path d="M9.5 10v8"/><path d="M14.5 10v8"/><path d="M19 10v8"/><path d="M3 21h18"/></svg>`,
+};
+
+// ---------- Books page writes (reuse accounting tools via POST /books/api/<tool>) ----------
+const apiWrite = async (tool, body = {}) => {
+  const r = await fetch('/books/api/' + tool, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || r.statusText || t('crud.error'));
+  return d;
+};
+const clientId = () => $('client').value;
+const rememberClient = (id) => { try { if (id) localStorage.setItem('journalbot-books-client', String(id)); } catch {} };
+const recalledClient = () => { try { return localStorage.getItem('journalbot-books-client') || ''; } catch { return ''; } };
+function syncPageChrome() {
+  const dates = new Set(['dashboard','journal','ledger','pl','invoices','bills','bank']);
+  const asOfOnly = new Set(['tb','bs','ar','ap']);
+  const showFrom = dates.has(tab);
+  const showTo = dates.has(tab) || asOfOnly.has(tab);
+  if ($('fromWrap')) $('fromWrap').hidden = !showFrom;
+  if ($('toWrap')) $('toWrap').hidden = !showTo;
+  if ($('datePickers')) $('datePickers').style.display = (showFrom || showTo || tab === 'ledger' || tab === 'bank') ? '' : 'none';
+  // account/bank wraps still toggled in render()
+  if (tab === 'clients') { if ($('datePickers')) $('datePickers').style.display = 'none'; }
+}
+function syncDateRangeLabel() {
+  const pretty = (value) => {
+    if (!value) return '';
+    const date = new Date(value + 'T00:00:00');
+    return Number.isNaN(date.valueOf()) ? value : new Intl.DateTimeFormat('en-HK', { day:'numeric', month:'short', year:'numeric' }).format(date);
+  };
+  const from = pretty($('from').value), to = pretty($('to').value);
+  $('dateRangeLabel').textContent = $('fromWrap').hidden ? (to ? `As of ${to}` : 'Select date') : (from && to ? `${from} – ${to}` : to || from || 'Select date range');
+}
+function showNotice(msg, ok) {
+  const el = $('profileNotice'); if (!el) return;
+  el.hidden = false; el.textContent = msg; el.style.background = ok === false ? '#7f1d1d' : '#20252c';
+  clearTimeout(showNotice._t); showNotice._t = setTimeout(() => { el.hidden = true; }, 3200);
+}
+function openCrudDialog(title, bodyHtml, wide) {
+  const dialog = $('booksDialog'), overlay = $('booksOverlay'), body = $('booksDialogBody');
+  openPanel = 'crud';
+  dialog.classList.toggle('wide', !!wide);
+  $('booksDialogTitle').textContent = title;
+  body.innerHTML = bodyHtml;
+  dialog.hidden = false; overlay.hidden = false;
+  $('booksDialogClose').focus();
+}
+function closeCrudDialog() {
+  const dialog = $('booksDialog');
+  openPanel = null; dialog.hidden = true; $('booksOverlay').hidden = true; dialog.classList.remove('wide');
+}
+const field = (label, input) => '<label>' + esc(label) + input + '</label>';
+const textInput = (name, value, attrs) => '<input name="' + name + '" value="' + esc(value || '') + '" ' + (attrs || '') + ' />';
+const dateInput = (name, value) => textInput(name, value || todayHK(), 'type="date" lang="en-CA" required');
+function actionsBar(buttons) {
+  return '<div class="page-actions">' + buttons.map((b) => '<button type="button" class="btn ' + (b.cls || '') + '" data-crud="' + esc(b.act) + '"' + (b.extra || '') + '>' + esc(b.label) + '</button>').join('') + '</div>';
+}
+
+async function crudNewClient() {
+  openCrudDialog(t('act.newClient'), '<form id="crudForm" class="form-grid">' +
+    field(t('crud.clientName'), textInput('name', '', 'required')) +
+    field(t('crud.currency'), textInput('currency', 'HKD')) +
+    '<div class="form-actions"><button type="button" class="btn" data-crud-cancel="1">' + esc(t('act.cancel')) + '</button>' +
+    '<button type="submit" class="btn primary">' + esc(t('act.save')) + '</button></div></form>');
+  $('crudForm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    try {
+      const created = await apiWrite('create_client', { name: fd.get('name'), currency: fd.get('currency') || 'HKD' });
+      closeCrudDialog(); showNotice(t('crud.saved'), true);
+      await loadClients(); $('client').value = String(created.id); rememberClient(created.id); selectTab('dashboard');
+    } catch (e) { showNotice(e.message, false); }
+  };
+}
+async function crudRenameClient() {
+  const c = clientList.find((x) => String(x.id) === String(clientId()));
+  if (!c) return showNotice(t('crud.needClient'), false);
+  openCrudDialog(t('act.rename'), '<form id="crudForm" class="form-grid">' +
+    field(t('crud.clientName'), textInput('name', c.name, 'required')) +
+    '<div class="form-actions"><button type="button" class="btn" data-crud-cancel="1">' + esc(t('act.cancel')) + '</button>' +
+    '<button type="submit" class="btn primary">' + esc(t('act.save')) + '</button></div></form>');
+  $('crudForm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const name = new FormData(ev.target).get('name');
+    try {
+      await apiWrite('rename_client', { client: c.id, name });
+      closeCrudDialog(); showNotice(t('crud.saved'), true); await loadClients(); render();
+    } catch (e) { showNotice(e.message, false); }
+  };
+}
+async function crudDeleteClient() {
+  const c = clientList.find((x) => String(x.id) === String(clientId()));
+  if (!c) return showNotice(t('crud.needClient'), false);
+  if (!confirm(t('crud.confirmDeleteClient', { name: c.name }))) return;
+  try {
+    await apiWrite('delete_client', { client: c.id });
+    showNotice(t('crud.deleted'), true); await loadClients(); selectTab('clients');
+  } catch (e) { showNotice(e.message, false); }
+}
+
+function lineEditor(kind, rows) {
+  // kind: journal | invoice | bill
+  const head = kind === 'journal'
+    ? '<div class="form-row"><span>' + esc(t('col.account')) + '</span><span>' + esc(t('crud.description')) + '</span><span>' + esc(t('crud.debit')) + '</span><span>' + esc(t('crud.credit')) + '</span><span></span></div>'
+    : '<div class="form-row"><span>' + esc(t('crud.description')) + '</span><span>' + esc(kind === 'invoice' ? t('crud.incomeAccount') : t('crud.expenseAccount')) + '</span><span>' + esc(t('crud.amount')) + '</span><span></span><span></span></div>';
+  const rowHtml = (row) => kind === 'journal'
+    ? '<div class="form-row line-row">' +
+        textInput('account', row.account || '', 'required placeholder="1010"') +
+        textInput('description', row.description || '') +
+        textInput('debit', row.debit || '', 'type="number" step="0.01" min="0"') +
+        textInput('credit', row.credit || '', 'type="number" step="0.01" min="0"') +
+        '<button type="button" class="btn small" data-remove-line="1">×</button></div>'
+    : '<div class="form-row line-row">' +
+        textInput('description', row.description || '') +
+        textInput('account', row.account || '', 'required placeholder="' + (kind === 'invoice' ? '4000' : '5000') + '"') +
+        textInput('amount', row.amount || '', 'type="number" step="0.01" min="0" required') +
+        '<span></span><button type="button" class="btn small" data-remove-line="1">×</button></div>';
+  return '<div id="lineBox">' + head + (rows || [{}, {}]).map(rowHtml).join('') + '</div>' +
+    '<button type="button" class="btn small" id="addLineBtn" style="margin-top:8px">' + esc(t('crud.addLine')) + '</button>';
+}
+function wireLineEditor(kind) {
+  const box = $('lineBox');
+  $('addLineBtn').onclick = () => {
+    const wrap = document.createElement('div');
+    wrap.innerHTML = lineEditor(kind, [{}]).match(/<div class="form-row line-row">[\s\S]*?<\/div>/)[0];
+    box.appendChild(wrap.firstChild);
+  };
+  box.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-remove-line]'); if (!b) return;
+    const rows = box.querySelectorAll('.line-row');
+    if (rows.length <= 1) return; b.closest('.line-row').remove();
+  });
+}
+function readJournalLines(form) {
+  return [...form.querySelectorAll('.line-row')].map((row) => {
+    const [account, description, debit, credit] = [...row.querySelectorAll('input')].map((i) => i.value);
+    const o = { account, description };
+    if (debit) o.debit = Number(debit);
+    if (credit) o.credit = Number(credit);
+    return o;
+  });
+}
+function readDocLines(form) {
+  return [...form.querySelectorAll('.line-row')].map((row) => {
+    const [description, account, amount] = [...row.querySelectorAll('input')].map((i) => i.value);
+    return { description, account, amount: Number(amount) };
+  });
+}
+
+async function crudJournal(entry) {
+  const editing = entry && entry.status === 'draft';
+  const title = editing ? t('act.edit') + ' #' + entry.entry_no : t('act.newJournal');
+  const lines = editing ? entry.lines.map((l) => ({ account: String(l.account).split(' ')[0], description: l.description || '', debit: l.debit || '', credit: l.credit || '' })) : [{}, {}];
+  openCrudDialog(title, '<form id="crudForm" class="form-grid">' +
+    field(t('crud.date'), dateInput('date', editing ? entry.date : '')) +
+    field(t('crud.memo'), textInput('memo', editing ? entry.memo : '')) +
+    field(t('crud.reference'), textInput('reference', editing ? entry.reference : '')) +
+    '<div><div style="font-size:12px;color:var(--muted);margin-bottom:4px">' + esc(t('crud.lines')) + '</div>' + lineEditor('journal', lines) + '</div>' +
+    '<div class="form-actions"><button type="button" class="btn" data-crud-cancel="1">' + esc(t('act.cancel')) + '</button>' +
+    '<button type="submit" class="btn primary">' + esc(t('act.save')) + '</button></div></form>', true);
+  wireLineEditor('journal');
+  $('crudForm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    const payload = { client: clientId(), date: fd.get('date'), memo: fd.get('memo'), reference: fd.get('reference'), lines: readJournalLines(ev.target) };
+    try {
+      if (editing) await apiWrite('update_draft_entry', { ...payload, entry_no: entry.entry_no });
+      else await apiWrite('draft_journal_entry', payload);
+      closeCrudDialog(); showNotice(t('crud.saved'), true); render();
+    } catch (e) { showNotice(e.message, false); }
+  };
+}
+async function crudPostEntry(no) {
+  if (!confirm(t('crud.confirmPost', { no }))) return;
+  try { await apiWrite('post_journal_entry', { client: clientId(), entry_no: Number(no) }); showNotice(t('crud.posted'), true); render(); }
+  catch (e) { showNotice(e.message, false); }
+}
+async function crudDiscardEntry(no) {
+  if (!confirm(t('crud.confirmDiscard', { no }))) return;
+  try { await apiWrite('discard_draft_entry', { client: clientId(), entry_no: Number(no) }); showNotice(t('crud.deleted'), true); render(); }
+  catch (e) { showNotice(e.message, false); }
+}
+async function crudReverseEntry(no) {
+  if (!confirm(t('crud.confirmReverse', { no }))) return;
+  try { await apiWrite('reverse_journal_entry', { client: clientId(), entry_no: Number(no), date: todayHK() }); showNotice(t('crud.posted'), true); render(); }
+  catch (e) { showNotice(e.message, false); }
+}
+
+async function crudDocument(kind, doc) {
+  const isInv = kind === 'invoice';
+  const editing = doc && doc.status === 'draft';
+  const title = editing ? t('act.edit') + ' ' + doc.number : (isInv ? t('act.newInvoice') : t('act.newBill'));
+  const who = isInv ? (editing ? doc.customer : '') : (editing ? doc.supplier : '');
+  const lines = editing ? (doc.lines || []).map((l) => ({ description: l.description || '', account: String(l.account || '').split(' ')[0], amount: l.amount || '' })) : [{}];
+  // need lines on get - list may not include lines; fetch if editing
+  let full = doc;
+  if (editing) {
+    try { full = await api(isInv ? 'get_invoice' : 'get_bill', { client: clientId(), number: doc.number }); }
+    catch {}
+  }
+  const useLines = (full && full.lines && full.lines.length) ? full.lines.map((l) => ({ description: l.description || '', account: String(l.account || l.account_code || '').split(' ')[0], amount: l.amount || '' })) : lines;
+  openCrudDialog(title, '<form id="crudForm" class="form-grid">' +
+    field(isInv ? t('crud.customer') : t('crud.supplier'), textInput(isInv ? 'customer' : 'supplier', who, 'required')) +
+    field(t('crud.date'), dateInput('date', editing ? full.date : '')) +
+    field(t('crud.dueDate'), textInput('due_date', editing ? (full.due_date || '') : '', 'type="date" lang="en-CA"')) +
+    field(t('crud.memo'), textInput('memo', editing ? (full.memo || '') : '')) +
+    '<div><div style="font-size:12px;color:var(--muted);margin-bottom:4px">' + esc(t('crud.lines')) + '</div>' + lineEditor(isInv ? 'invoice' : 'bill', useLines) + '</div>' +
+    '<div class="form-actions"><button type="button" class="btn" data-crud-cancel="1">' + esc(t('act.cancel')) + '</button>' +
+    '<button type="submit" class="btn primary">' + esc(t('act.save')) + '</button></div></form>', true);
+  wireLineEditor(isInv ? 'invoice' : 'bill');
+  $('crudForm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    const payload = { client: clientId(), date: fd.get('date'), due_date: fd.get('due_date') || undefined, memo: fd.get('memo'), lines: readDocLines(ev.target) };
+    if (isInv) payload.customer = fd.get('customer'); else payload.supplier = fd.get('supplier');
+    try {
+      if (editing) await apiWrite(isInv ? 'update_draft_invoice' : 'update_draft_bill', { ...payload, number: doc.number });
+      else await apiWrite(isInv ? 'draft_invoice' : 'draft_bill', payload);
+      closeCrudDialog(); showNotice(t('crud.saved'), true); render();
+    } catch (e) { showNotice(e.message, false); }
+  };
+}
+async function crudIssueDoc(kind, number) {
+  const isInv = kind === 'invoice';
+  if (!confirm(t(isInv ? 'crud.confirmIssueInv' : 'crud.confirmIssueBill', { number }))) return;
+  try { await apiWrite(isInv ? 'issue_invoice' : 'issue_bill', { client: clientId(), number }); showNotice(t('crud.issued'), true); render(); }
+  catch (e) { showNotice(e.message, false); }
+}
+async function crudVoidDoc(kind, number) {
+  const isInv = kind === 'invoice';
+  if (!confirm(t(isInv ? 'crud.confirmVoidInv' : 'crud.confirmVoidBill', { number }))) return;
+  try { await apiWrite(isInv ? 'void_invoice' : 'void_bill', { client: clientId(), number, date: todayHK() }); showNotice(t('crud.voided'), true); render(); }
+  catch (e) { showNotice(e.message, false); }
+}
+async function crudPayDoc(kind, number, outstanding) {
+  const isInv = kind === 'invoice';
+  openCrudDialog(t('act.pay') + ' ' + number, '<form id="crudForm" class="form-grid">' +
+    field(t('crud.date'), dateInput('date', '')) +
+    field(t('crud.amount'), textInput('amount', outstanding || '', 'type="number" step="0.01" min="0.01" required')) +
+    field(t('crud.bankAccount'), textInput('bank_account', '1010')) +
+    field(t('crud.reference'), textInput('reference', '')) +
+    '<div class="form-actions"><button type="button" class="btn" data-crud-cancel="1">' + esc(t('act.cancel')) + '</button>' +
+    '<button type="submit" class="btn primary">' + esc(t('act.save')) + '</button></div></form>');
+  $('crudForm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    try {
+      await apiWrite(isInv ? 'record_invoice_payment' : 'record_bill_payment', {
+        client: clientId(), number, date: fd.get('date'), amount: Number(fd.get('amount')),
+        bank_account: fd.get('bank_account') || undefined, reference: fd.get('reference') || undefined
+      });
+      closeCrudDialog(); showNotice(t('crud.saved'), true); render();
+    } catch (e) { showNotice(e.message, false); }
+  };
+}
+
+async function crudAddAccount() {
+  openCrudDialog(t('act.addAccount'), '<form id="crudForm" class="form-grid">' +
+    field(t('crud.accountCode'), textInput('code', '', 'required')) +
+    field(t('crud.accountName'), textInput('name', '', 'required')) +
+    field(t('crud.accountType'), '<select name="type" required><option value="asset">asset</option><option value="liability">liability</option><option value="equity">equity</option><option value="income">income</option><option value="expense">expense</option></select>') +
+    '<div class="form-actions"><button type="button" class="btn" data-crud-cancel="1">' + esc(t('act.cancel')) + '</button>' +
+    '<button type="submit" class="btn primary">' + esc(t('act.save')) + '</button></div></form>');
+  $('crudForm').onsubmit = async (ev) => {
+    ev.preventDefault(); const fd = new FormData(ev.target);
+    try { await apiWrite('add_account', { client: clientId(), code: fd.get('code'), name: fd.get('name'), type: fd.get('type') }); closeCrudDialog(); showNotice(t('crud.saved'), true); render(); }
+    catch (e) { showNotice(e.message, false); }
+  };
+}
+async function crudAddContact(defaultType) {
+  openCrudDialog(t('act.addContact'), '<form id="crudForm" class="form-grid">' +
+    field(t('crud.contactName'), textInput('name', '', 'required')) +
+    field(t('crud.contactType'), '<select name="type"><option value="customer"' + (defaultType==='customer'?' selected':'') + '>customer</option><option value="supplier"' + (defaultType==='supplier'?' selected':'') + '>supplier</option><option value="both">both</option></select>') +
+    '<div class="form-actions"><button type="button" class="btn" data-crud-cancel="1">' + esc(t('act.cancel')) + '</button>' +
+    '<button type="submit" class="btn primary">' + esc(t('act.save')) + '</button></div></form>');
+  $('crudForm').onsubmit = async (ev) => {
+    ev.preventDefault(); const fd = new FormData(ev.target);
+    try { await apiWrite('add_contact', { client: clientId(), name: fd.get('name'), type: fd.get('type') }); closeCrudDialog(); showNotice(t('crud.saved'), true); }
+    catch (e) { showNotice(e.message, false); }
+  };
+}
+
+async function crudAddBankLines() {
+  openCrudDialog(t('act.addLines'), '<form id="crudForm" class="form-grid">' +
+    field(t('crud.bankAccount'), textInput('bank_account', $('bank').value || '1010')) +
+    field(t('crud.pasted'), '<textarea name="pasted" placeholder="2026-12-01\tSalary\t\t5000\tREF1"></textarea>') +
+    '<p class="hint">date, description, money in, money out, reference — tab or comma separated</p>' +
+    '<div class="form-actions"><button type="button" class="btn" data-crud-cancel="1">' + esc(t('act.cancel')) + '</button>' +
+    '<button type="submit" class="btn primary">' + esc(t('act.save')) + '</button></div></form>', true);
+  $('crudForm').onsubmit = async (ev) => {
+    ev.preventDefault(); const fd = new FormData(ev.target);
+    try { await apiWrite('add_bank_statement_lines', { client: clientId(), bank_account: fd.get('bank_account'), pasted: fd.get('pasted') }); closeCrudDialog(); showNotice(t('crud.saved'), true); render(); }
+    catch (e) { showNotice(e.message, false); }
+  };
+}
+async function crudMatchLine(statementLine) {
+  openCrudDialog(t('act.match'), '<form id="crudForm" class="form-grid">' +
+    field(t('crud.statementLine'), textInput('statement_line', statementLine || '', 'type="number" required')) +
+    field(t('crud.journalEntry'), textInput('journal_entry', '', 'type="number" required')) +
+    '<div class="form-actions"><button type="button" class="btn" data-crud-cancel="1">' + esc(t('act.cancel')) + '</button>' +
+    '<button type="submit" class="btn primary">' + esc(t('act.match')) + '</button></div></form>');
+  $('crudForm').onsubmit = async (ev) => {
+    ev.preventDefault(); const fd = new FormData(ev.target);
+    try { await apiWrite('match_bank_statement_line', { client: clientId(), bank_account: $('bank').value, statement_line: Number(fd.get('statement_line')), journal_entry: Number(fd.get('journal_entry')) }); closeCrudDialog(); showNotice(t('crud.saved'), true); render(); }
+    catch (e) { showNotice(e.message, false); }
+  };
+}
+async function crudUnmatchLine(statementLine) {
+  try { await apiWrite('unmatch_bank_statement_line', { client: clientId(), bank_account: $('bank').value, statement_line: Number(statementLine) }); showNotice(t('crud.saved'), true); render(); }
+  catch (e) { showNotice(e.message, false); }
+}
+async function crudAutoMatch() {
+  try { const r = await apiWrite('auto_match_bank_statement', { client: clientId(), bank_account: $('bank').value, as_of: $('to').value }); showNotice(t('crud.saved') + ' ' + JSON.stringify(r.matched || r).slice(0, 80), true); render(); }
+  catch (e) { showNotice(e.message, false); }
+}
+
+document.getElementById('booksDialogBody').addEventListener('click', (ev) => {
+  if (ev.target.closest('[data-crud-cancel]')) { closeCrudDialog(); }
+});
+document.getElementById('main').addEventListener('click', async (ev) => {
+  const b = ev.target.closest('[data-crud]'); if (!b) return;
+  const act = b.dataset.crud;
+  if (act === 'new-client') return crudNewClient();
+  if (act === 'rename-client') return crudRenameClient();
+  if (act === 'delete-client') return crudDeleteClient();
+  if (act === 'new-journal') return crudJournal(null);
+  if (act === 'edit-journal') {
+    try { const e = await api('get_journal_entry', { client: clientId(), entry_no: Number(b.dataset.no) }); return crudJournal(e); }
+    catch (e) { return showNotice(e.message, false); }
+  }
+  if (act === 'post-journal') return crudPostEntry(b.dataset.no);
+  if (act === 'discard-journal') return crudDiscardEntry(b.dataset.no);
+  if (act === 'reverse-journal') return crudReverseEntry(b.dataset.no);
+  if (act === 'new-invoice') return crudDocument('invoice', null);
+  if (act === 'new-bill') return crudDocument('bill', null);
+  if (act === 'edit-invoice' || act === 'edit-bill') return crudDocument(act === 'edit-invoice' ? 'invoice' : 'bill', { number: b.dataset.no, status: 'draft', customer: b.dataset.who, supplier: b.dataset.who });
+  if (act === 'issue-invoice') return crudIssueDoc('invoice', b.dataset.no);
+  if (act === 'issue-bill') return crudIssueDoc('bill', b.dataset.no);
+  if (act === 'void-invoice') return crudVoidDoc('invoice', b.dataset.no);
+  if (act === 'void-bill') return crudVoidDoc('bill', b.dataset.no);
+  if (act === 'pay-invoice') return crudPayDoc('invoice', b.dataset.no, b.dataset.amt);
+  if (act === 'pay-bill') return crudPayDoc('bill', b.dataset.no, b.dataset.amt);
+  if (act === 'add-account') return crudAddAccount();
+  if (act === 'add-contact') return crudAddContact(b.dataset.type || 'customer');
+  if (act === 'add-bank-lines') return crudAddBankLines();
+  if (act === 'match-line') return crudMatchLine(b.dataset.line);
+  if (act === 'unmatch-line') return crudUnmatchLine(b.dataset.line);
+  if (act === 'auto-match') return crudAutoMatch();
+});
+
+
+async function render() {
+  syncPageChrome();
+  const client = $("client").value;
+  if (client) rememberClient(client);
+  if (tab === "clients") {
+    await ensurePeriodDates(client);
+    syncDateRangeLabel();
+    const clientRows = clientList.map((item) => ({
+      name: item.name, currency: item.currency, id: item.id,
+      selected: String(item.id) === client,
+    }));
+    const emptyClients = clientList.length ? "" : `<p class="empty">${esc(t("clients.none"))}</p>`;
+    $("main").innerHTML = `<div class="dashboard"><div class="dashboard-intro"><div><p class="dashboard-kicker">${esc(t("clients.kicker"))}</p><h1 class="dashboard-title">${esc(t("clients.title"))}</h1><p class="dashboard-subtitle">${esc(t("clients.subtitle"))}</p></div></div>` +
+      actionsBar([{act:"new-client", label:t("act.newClient"), cls:"primary"}, {act:"rename-client", label:t("act.rename")}, {act:"delete-client", label:t("act.delete"), cls:"danger"}]) +
+      `<p class="hint">${esc(t("crud.deleteClientHelp"))}</p>${clientRows.length ? table([
+        { label:t("col.client"), html:(row) => `<button type="button" class="client-table-link" data-client-select="${esc(row.id)}">${esc(row.name)}</button>` },
+        { label:t("col.currency"), get:(row) => row.currency },
+        { label:t("col.status"), html:(row) => `<button type="button" class="btn small ${row.selected ? "primary" : "ghost"}" data-client-select="${esc(row.id)}">${esc(row.selected ? t("clients.selected") : t("clients.open"))}</button>` },
+      ], clientRows) : emptyClients}</div>`;
+    return;
+  }
+  if (!client) return;
+  $("acctWrap").hidden = tab !== "ledger";
+  $("bankWrap").hidden = tab !== "bank";
+  const main = $("main");
+  try {
+    await ensurePeriodDates(client);
+    syncDateRangeLabel();
+    if (tab === "dashboard") {
+      const asOf = $("to").value;
+      const [pl, bs, ar, ap, entries, invoices, bills, banks] = await Promise.all([
+        api("profit_and_loss", { client, ...range() }),
+        api("balance_sheet", { client, as_of: asOf }),
+        api("receivables_ageing", { client, as_of: asOf }),
+        api("payables_ageing", { client, as_of: asOf }),
+        api("list_journal_entries", { client, ...range(), limit: 5 }),
+        api("list_invoices", { client }).catch(() => []),
+        api("list_bills", { client }).catch(() => []),
+        loadBankBalances(client, asOf).catch(() => null),
+      ]);
+      const currency = esc(pl.currency);
+      const metric = (tone, label, value, note) => `<article class="metric-card ${tone}"><p class="metric-label">${esc(label)}</p><p class="metric-value">${currency} ${fmt(value)}</p><p class="metric-note">${esc(note)}</p></article>`;
+      const hour = hkHour();
+      const greeting = hour < 12 ? t("dash.morning") : hour < 18 ? t("dash.afternoon") : t("dash.evening");
+      const kicker = new Date().toLocaleDateString(locale(), { weekday: "long", month: "long", day: "numeric", timeZone: "Asia/Hong_Kong" });
+      const recent = entries.length ? entries.slice(0, 5).map((e) => {
+        const st = String(e.status || "").toLowerCase();
+        return `<div class="activity-row">${statusDot(e.status)}<div class="activity-copy"><strong>${esc(e.memo || t("dash.journalEntryNo", { no: e.entry_no }))}</strong><span>${esc(e.date)} · ${esc(t("dash.entryNo", { no: e.entry_no }))}</span></div><span class="status-chip ${esc(st)}">${esc(statusText(e.status))}</span><span class="activity-amount">${currency} ${fmt(e.total_debit)}</span></div>`;
+      }).join("") : `<p class="empty">${esc(t("dash.noEntries"))}</p>`;
+
+      let bankInner;
+      if (banks === null) bankInner = `<p class="panel-foot">${esc(t("dash.bankUnavailable"))}</p>`;
+      else if (!banks.length) bankInner = `<p class="empty">${esc(t("dash.noBank"))}</p>`;
+      else bankInner = `<div class="mini-list">${banks.map((b) => `<div class="mini-row"><span class="mini-label">${esc(b.code)} ${esc(b.name)}</span><strong>${b.recon ? currency + " " + fmt(b.recon.balance_per_books) : "—"}</strong></div>`).join("")}</div><p class="panel-foot">${esc(t("dash.balancePerBooks"))} · ${esc(t("dash.asOf", { date: dateWord(asOf) }))}</p>`;
+
+      const draftInv = invoices.filter((d) => d.status === "draft").length;
+      const draftBills = bills.filter((d) => d.status === "draft").length;
+      const unpaidRow = (label, n, countKey, total, cur, drafts, draftKey, jump) => `<button class="balance-link" data-jump="${jump}"><span>${esc(label)}<small>${esc(t(countKey, { n }))}</small>${drafts ? `<small>${esc(t(draftKey, { n: drafts }))}</small>` : ""}</span><strong>${esc(cur)} ${fmt(total)}</strong></button>`;
+      const unpaidInv = unpaidRow(t("dash.unpaidInvoices"), countAgeingDocs(ar.customers), "dash.countInvoices", ar.totals.total, ar.currency, draftInv, "dash.draftInvoices", "invoices");
+      const unpaidBill = unpaidRow(t("dash.unpaidBills"), countAgeingDocs(ap.suppliers), "dash.countBills", ap.totals.total, ap.currency, draftBills, "dash.draftBills", "bills");
+
+      const shortcut = (jump, key) => `<button type="button" class="shortcut" data-jump="${jump}">${SHORTCUT_ICONS[jump]}<span>${esc(t(key))}</span></button>`;
+
+      main.innerHTML = `<div class="dashboard">
+        <div class="dashboard-intro"><div><p class="dashboard-kicker">${esc(kicker)}</p><h1 class="dashboard-title">${esc(greeting)}</h1><p class="dashboard-subtitle">${esc(t("dash.subtitle", { client: pl.client }))}</p></div></div>
+        <div class="dashboard-grid">${metric("green-deep", t("dash.income"), pl.total_income, periodText(pl.period.from, pl.period.to))}${metric("green", t("dash.expenses"), pl.total_expenses, t("dash.recordedInPeriod"))}${metric("green-soft", t("dash.netProfit"), pl.net_profit, t("dash.afterExpenses"))}${metric("green-pale", t("dash.totalAssets"), bs.total_assets, t("dash.asOf", { date: dateWord(bs.as_of) }))}</div>
+        <div class="dashboard-panels"><section class="dashboard-panel"><div class="panel-heading"><h2>${esc(t("dash.recent"))}</h2><button class="panel-action" data-jump="journal">${esc(t("dash.viewJournal"))}</button></div><div class="activity-list">${recent}</div></section>
+        <section class="dashboard-panel"><div class="panel-heading"><h2>${esc(t("dash.openBalances"))}</h2><button class="panel-action" data-jump="ar">${esc(t("dash.details"))}</button></div><button class="balance-link" data-jump="ar"><span>${esc(t("dash.receivables"))}</span><strong>${currency} ${fmt(ar.totals.total)}</strong></button><button class="balance-link" data-jump="ap"><span>${esc(t("dash.payables"))}</span><strong>${currency} ${fmt(ap.totals.total)}</strong></button><p class="sub" style="margin:12px 0 0">${esc(t("dash.outstandingAsOf", { date: dateWord(ar.as_of) }))}</p></section></div>
+        <div class="dashboard-lower">
+          <section class="dashboard-panel"><div class="panel-heading"><h2>${esc(t("dash.bankBalance"))}</h2><button class="panel-action" data-jump="bank">${esc(t("nav.bank"))}</button></div>${bankInner}</section>
+          <section class="dashboard-panel"><div class="panel-heading"><h2>${esc(t("dash.unpaidTitle"))}</h2></div>${unpaidInv}${unpaidBill}<p class="panel-foot">${esc(t("dash.outstandingAsOf", { date: dateWord(ar.as_of) }))}</p></section>
+          <section class="dashboard-panel"><div class="panel-heading"><h2>${esc(t("dash.shortcuts"))}</h2></div><div class="shortcut-grid">${shortcut("invoices", "nav.invoices")}${shortcut("bills", "nav.bills")}${shortcut("journal", "nav.journal")}${shortcut("bank", "nav.bank")}</div></section>
+        </div>
+      </div>`;
+    } else if (tab === "journal") {
+      const entries = await api("list_journal_entries", { client, ...range(), limit: 500 });
+      const bar = actionsBar([{act:"new-journal", label:t("act.newJournal"), cls:"primary"}]);
+      if (!entries.length) return main.innerHTML = bar + card(t("journal.title"), t("journal.all"), `<p class="empty">${esc(t("dash.noEntries"))}</p>`);
+      main.innerHTML = bar + entries.map((e) => {
+        const st = String(e.status || "");
+        let acts = '<div class="row-actions">';
+        if (st === "draft") {
+          acts += `<button type="button" class="btn small" data-crud="edit-journal" data-no="${e.entry_no}">${esc(t("act.edit"))}</button>`;
+          acts += `<button type="button" class="btn small primary" data-crud="post-journal" data-no="${e.entry_no}">${esc(t("act.post"))}</button>`;
+          acts += `<button type="button" class="btn small danger" data-crud="discard-journal" data-no="${e.entry_no}">${esc(t("act.discard"))}</button>`;
+        } else if (st === "posted") {
+          acts += `<button type="button" class="btn small" data-crud="reverse-journal" data-no="${e.entry_no}">${esc(t("act.reverse"))}</button>`;
+        }
+        acts += "</div>";
+        return card(`${t("dash.journalEntryNo", { no: e.entry_no })} · ${e.date}`, `${e.memo || ""}${e.reference ? " · " + t("journal.ref", { ref: e.reference }) : ""}`,
+        `<p><span class="pill ${esc(e.status)}">${esc(statusText(e.status))}</span> ${e.balanced ? `<span class="ok">${esc(t("journal.balanced"))}</span>` : `<span class="bad">${esc(t("journal.notBalanced"))}</span>`}${e.reverses_entry ? " · " + esc(t("journal.reverses", { no: e.reverses_entry })) : ""}</p>` + acts +
+        table([{ label: t("col.account"), get: (l) => l.account }, { label: t("col.description"), get: (l) => l.description },
+          { label: t("col.debit"), num: 1, total: "debit", get: (l) => fmt(l.debit) }, { label: t("col.credit"), num: 1, total: "credit", get: (l) => fmt(l.credit) }], e.lines,
+          [{ label: t("col.total"), debit: e.total_debit, credit: e.total_credit }]));
+      }).join("");
+    } else if (tab === "ledger") {
+      const accounts = await api("list_accounts", { client });
+      const as = $("account"); const prev = as.value;
+      as.innerHTML = accounts.map((a) => `<option value="${esc(a.code)}">${esc(a.code)} ${esc(a.name)}</option>`).join("");
+      if (prev && accounts.some((a) => a.code === prev)) as.value = prev;
+      const gl = await api("general_ledger", { client, account: as.value, ...range() });
+      main.innerHTML = card(t("ledger.title") + " · " + gl.account, `${gl.client} · ${gl.currency}`, gl.rows.length ? table([
+        { label: t("col.date"), get: (r) => r.date }, { label: t("col.entry"), get: (r) => "#" + r.entry_no }, { label: t("col.memo"), get: (r) => r.memo },
+        { label: t("col.debit"), num: 1, get: (r) => fmt(r.debit) }, { label: t("col.credit"), num: 1, get: (r) => fmt(r.credit) }, { label: t("col.balance"), num: 1, get: (r) => fmt(r.balance) }], gl.rows)
+        + `<p class="sub" style="margin-top:10px">${esc(t("ledger.closing"))} <b>${fmt(gl.closing_balance)}</b></p>` : `<p class="empty">${esc(t("ledger.none"))}</p>`);
+    } else if (tab === "tb") {
+      const tb = await api("trial_balance", { client, as_of: $("to").value });
+      main.innerHTML = card(t("tb.title"), `${tb.client} · ${t("tb.asOf", { date: dateWord(tb.as_of) })} · ${tb.currency} · ` , table([
+        { label: t("col.code"), get: (r) => r.code }, { label: t("col.account"), get: (r) => r.account }, { label: t("col.type"), get: (r) => typeText(r.type) },
+        { label: t("col.debit"), num: 1, total: "debit", get: (r) => fmt(r.debit) }, { label: t("col.credit"), num: 1, total: "credit", get: (r) => fmt(r.credit) }], tb.rows,
+        [{ label: t("col.total"), debit: tb.total_debit, credit: tb.total_credit }])).replace("</p>", `${tb.balanced ? `<span class="ok">${esc(t("journal.balanced"))}</span>` : `<span class="bad">${esc(t("tb.outOfBalance"))}</span>`}</p>`);
+    } else if (tab === "pl") {
+      const pl = await api("profit_and_loss", { client, ...range() });
+      const cols = [{ label: t("col.code"), get: (r) => r.code }, { label: t("col.account"), get: (r) => r.account }, { label: t("col.amount"), num: 1, total: "amount", get: (r) => fmt(r.amount) }];
+      main.innerHTML = card(t("pl.title"), `${pl.client} · ${periodText(pl.period.from, pl.period.to)} · ${pl.currency}`,
+        `<h3>${esc(t("pl.income"))}</h3>` + table(cols, pl.income, [{ label: t("pl.totalIncome"), amount: pl.total_income }]) +
+        `<h3>${esc(t("pl.expenses"))}</h3>` + table(cols, pl.expenses, [{ label: t("pl.totalExpenses"), amount: pl.total_expenses }]) +
+        `<p style="font-size:16px;margin-top:14px"><b>${esc(t("pl.net"))} ${esc(pl.currency)} ${fmt(pl.net_profit)}</b></p>`);
+    } else if (tab === "bs") {
+      const bs = await api("balance_sheet", { client, as_of: $("to").value });
+      const cols = [{ label: t("col.code"), get: (r) => r.code }, { label: t("col.account"), get: (r) => r.account }, { label: t("col.amount"), num: 1, total: "amount", get: (r) => fmt(r.amount) }];
+      main.innerHTML = card(t("bs.title"), `${bs.client} · ${t("tb.asOf", { date: dateWord(bs.as_of) })} · ${bs.currency} · ${bs.balanced ? t("journal.balanced") : t("tb.outOfBalance")}`,
+        `<h3>${esc(t("bs.assets"))}</h3>` + table(cols, bs.assets, [{ label: t("bs.totalAssets"), amount: bs.total_assets }]) +
+        `<h3>${esc(t("bs.liabilities"))}</h3>` + table(cols, bs.liabilities, [{ label: t("bs.totalLiabilities"), amount: bs.total_liabilities }]) +
+        `<h3>${esc(t("bs.equity"))}</h3>` + table(cols, bs.equity, [{ label: t("bs.totalEquity"), amount: bs.total_equity }]) +
+        `<p style="margin-top:14px"><b>${esc(t("bs.totalLE"))} ${esc(bs.currency)} ${fmt(bs.total_liabilities_and_equity)}</b> ${bs.balanced ? `<span class="ok">${esc(t("bs.equalsAssets"))}</span>` : `<span class="bad">${esc(t("bs.notEqualsAssets"))}</span>`}</p>`);
+    } else if (tab === "invoices" || tab === "bills") {
+      const isInv = tab === "invoices";
+      const docs = await api(isInv ? "list_invoices" : "list_bills", { client, ...range() });
+      const title = isInv ? t("docs.invoicesTitle") : t("docs.billsTitle");
+      const who = isInv ? "customer" : "supplier";
+      const hint = `<p class="hint">${esc(isInv ? t("docs.hintInvoices") : t("docs.hintBills"))}</p>`;
+      const bar = actionsBar([
+        {act: isInv ? "new-invoice" : "new-bill", label: isInv ? t("act.newInvoice") : t("act.newBill"), cls:"primary"},
+        {act: "add-contact", label: t("act.addContact"), extra: ' data-type="' + (isInv ? 'customer' : 'supplier') + '"'}
+      ]);
+      const docActions = (d) => {
+        let a = '<div class="row-actions">';
+        if (d.status === "draft") {
+          a += `<button type="button" class="btn small" data-crud="${isInv ? "edit-invoice" : "edit-bill"}" data-no="${esc(d.number)}" data-who="${esc(d[who] || "")}">${esc(t("act.edit"))}</button>`;
+          a += `<button type="button" class="btn small primary" data-crud="${isInv ? "issue-invoice" : "issue-bill"}" data-no="${esc(d.number)}">${esc(t("act.issue"))}</button>`;
+          a += `<button type="button" class="btn small danger" data-crud="${isInv ? "void-invoice" : "void-bill"}" data-no="${esc(d.number)}">${esc(t("act.void"))}</button>`;
+        } else if (d.status === "issued") {
+          if (Number(d.outstanding) > 0) a += `<button type="button" class="btn small primary" data-crud="${isInv ? "pay-invoice" : "pay-bill"}" data-no="${esc(d.number)}" data-amt="${esc(d.outstanding)}">${esc(t("act.pay"))}</button>`;
+          a += `<button type="button" class="btn small danger" data-crud="${isInv ? "void-invoice" : "void-bill"}" data-no="${esc(d.number)}">${esc(t("act.void"))}</button>`;
+        }
+        a += "</div>";
+        return a;
+      };
+      if (!docs.length) { main.innerHTML = bar + card(title, "", `<p class="empty">${esc(isInv ? t("docs.noneInvoices") : t("docs.noneBills"))}</p>` + hint); }
+      else {
+        const pill = (s) => `<span class="pill ${String(s || "").replace(/\s/g, "")}">${esc(statusText(s))}</span>`;
+        main.innerHTML = bar + card(title, t(isInv ? "docs.countInvoices" : "docs.countBills", { n: docs.length }), table([
+          { label: t("col.number"), get: (d) => d.number }, { label: isInv ? t("col.customer") : t("col.supplier"), get: (d) => d[who] },
+          { label: t("col.date"), get: (d) => d.date }, { label: t("col.dueDate"), get: (d) => d.due_date },
+          { label: t("col.status"), html: (d) => pill(d.status) }, { label: t("col.payment"), html: (d) => d.payment_status ? pill(d.payment_status) : "" },
+          { label: t("col.total"), num: 1, get: (d) => fmt(d.total) }, { label: t("col.paid"), num: 1, get: (d) => d.status === "issued" ? fmt(d.paid) : "" }, { label: t("col.stillOwed"), num: 1, get: (d) => d.status === "issued" ? fmt(d.outstanding) : "" },
+          { label: t("col.journalEntry"), get: (d) => d.journal_entry ? "#" + d.journal_entry + (d.void_journal_entry ? " " + t("docs.voidedBy", { no: d.void_journal_entry }) : "") : "" },
+          { label: "", html: (d) => docActions(d) }], docs)) + hint;
+      }
+    } else if (tab === "ar" || tab === "ap") {
+      const isAR = tab === "ar";
+      const a = await api(isAR ? "receivables_ageing" : "payables_ageing", { client, as_of: $("to").value });
+      const groups = isAR ? a.customers : a.suppliers;
+      const who = isAR ? "customer" : "supplier";
+      const bucketCols = [["not_yet_due", "Not yet due", "age.notYetDue"], ["days_1_30", "1-30 days", "age.d1"], ["days_31_60", "31-60 days", "age.d2"], ["days_61_90", "61-90 days", "age.d3"], ["over_90", "Over 90 days", "age.d4"]];
+      const rows = [];
+      for (const g of groups) {
+        rows.push({ group: true, name: g[who], ...Object.fromEntries(bucketCols.map(([k]) => [k, g[k]])), total: g.total });
+        for (const d of g.documents) {
+          const r = { name: `\u00a0\u00a0\u00a0${d.number} · ${d.date}${d.due_date ? " · " + t("age.due", { date: d.due_date }) : ""}${d.days_overdue ? " · " + t("age.overdue", { n: d.days_overdue }) : ""}` };
+          const key = (bucketCols.find(([, label]) => label === d.bucket) || bucketCols[0])[0];
+          r[key] = d.outstanding; r.total = d.outstanding;
+          rows.push(r);
+        }
+      }
+      const head = `<tr><th>${esc(isAR ? t("age.customerInvoice") : t("age.supplierBill"))}</th>${bucketCols.map(([, , k]) => `<th class="num">${esc(t(k))}</th>`).join("")}<th class="num">${esc(t("age.totalOwed"))}</th></tr>`;
+      const body = rows.map((r) => `<tr class="${r.group ? "group" : ""}"><td>${esc(r.name)}</td>${bucketCols.map(([k]) => `<td class="num">${r[k] ? fmt(r[k]) : ""}</td>`).join("")}<td class="num">${fmt(r.total)}</td></tr>`).join("");
+      const foot = `<tr class="total"><td>${esc(t("age.total"))}</td>${bucketCols.map(([k]) => `<td class="num">${fmt(a.totals[k])}</td>`).join("")}<td class="num">${fmt(a.totals.total)}</td></tr>`;
+      const agree = a.agrees_with_ledger === undefined ? "" : a.agrees_with_ledger
+        ? ` · <span class="ok">${esc(t("age.agrees", { account: a.control_account, amount: fmt(a.control_account_balance_in_ledger) }))}</span>`
+        : ` · <span class="bad">${esc(t("age.differs", { account: a.control_account, amount: fmt(a.control_account_balance_in_ledger), diff: fmt(Math.round((a.control_account_balance_in_ledger - a.totals.total) * 100) / 100) }))}</span>`;
+      main.innerHTML = `<section class="card"><h2>${esc(isAR ? t("age.arTitle") : t("age.apTitle"))}</h2><p class="sub">${esc(a.client)} · ${esc(t("tb.asOf", { date: dateWord(a.as_of) }))} · ${esc(a.currency)}${agree}</p>`
+        + (rows.length ? `<table><thead>${head}</thead><tbody>${body}${foot}</tbody></table>` : `<p class="empty">${esc(t("age.none"))}</p>`) + `</section>`;
+    } else if (tab === "bank") {
+      const banks = await api("list_bank_accounts", { client });
+      const bs = $("bank"); const prev = bs.value;
+      bs.innerHTML = banks.map((b) => `<option value="${esc(b.code)}">${esc(b.code)} ${esc(b.name)}</option>`).join("");
+      if (prev && banks.some((b) => b.code === prev)) bs.value = prev;
+      else if (banks.some((b) => b.code === "1010")) bs.value = "1010";
+      const r = await api("bank_reconciliation", { client, bank_account: bs.value, as_of: $("to").value });
+      const st = await api("list_bank_statement_lines", { client, bank_account: bs.value, to: $("to").value });
+      const itemCols = (label) => [{ label: t("col.date"), get: (x) => x.date }, { label, get: (x) => x.journal_entry ? "#" + x.journal_entry : t("bank.lineNo", { no: x.statement_line }) },
+        { label: t("col.description"), get: (x) => x.description }, { label: t("col.reference"), get: (x) => x.reference },
+        { label: t("col.moneyIn"), num: 1, get: (x) => fmt(x.money_in) }, { label: t("col.moneyOut"), num: 1, get: (x) => fmt(x.money_out) }];
+      const resultText = r.result === I18N.en["bank.resultOk"] ? t("bank.resultOk") : r.result === I18N.en["bank.resultNot"] ? t("bank.resultNot") : r.result;
+      const bar = actionsBar([{act:"add-bank-lines", label:t("act.addLines"), cls:"primary"}, {act:"auto-match", label:t("act.autoMatch")}, {act:"match-line", label:t("act.match")}]);
+      const summary = `<div class="summary">
+        <div><div class="lbl">${esc(t("bank.books"))}</div><div class="val">${fmt(r.balance_per_books)}</div></div>
+        <div><div class="lbl">${esc(t("bank.statement"))}</div><div class="val">${fmt(r.balance_per_bank_statement)}</div></div>
+        <div><div class="lbl">${esc(t("bank.difference"))}</div><div class="val">${fmt(r.difference_books_minus_statement)}</div></div>
+        <div><div class="lbl">${esc(t("bank.result"))}</div><div class="val ${r.reconciles ? 'ok' : 'bad'}">${esc(r.reconciles ? t("bank.reconciled") : t("bank.notReconciled"))}</div></div></div>
+        <p class="sub">${esc(resultText)} ${esc(t("bank.matchedItems", { n: r.matched_items }))}</p>`;
+      const unmatched = `<h3>${esc(t("bank.booksNotStatement"))}</h3>` + (r.unmatched_book_items.length ? table(itemCols(t("col.entry")), r.unmatched_book_items) : `<p class="empty">${esc(t("bank.none"))}</p>`)
+        + `<h3>${esc(t("bank.statementNotBooks"))}</h3>` + (r.unmatched_statement_items.length ? table(itemCols(t("col.statement")), r.unmatched_statement_items) : `<p class="empty">${esc(t("bank.none"))}</p>`);
+      const allLines = st.statement_lines.length ? `<h3>${esc(t("bank.linesRecorded"))}</h3>` + table([
+        { label: t("col.line"), get: (x) => x.statement_line }, { label: t("col.date"), get: (x) => x.date }, { label: t("col.description"), get: (x) => x.description }, { label: t("col.reference"), get: (x) => x.reference },
+        { label: t("col.moneyIn"), num: 1, get: (x) => fmt(x.money_in) }, { label: t("col.moneyOut"), num: 1, get: (x) => fmt(x.money_out) },
+        { label: t("col.matchedTo"), html: (x) => x.matched_to ? `<span class="pill posted">${esc(t("bank.entryNo", { no: x.matched_to.journal_entry }))}</span>${x.match_method === "auto" ? ` <span class="hint">${esc(t("bank.auto"))}</span>` : ""} <button type="button" class="btn small" data-crud="unmatch-line" data-line="${x.statement_line}">${esc(t("act.unmatch"))}</button>` : `<span class="pill unpaid">${esc(t("bank.notMatched"))}</span> <button type="button" class="btn small" data-crud="match-line" data-line="${x.statement_line}">${esc(t("act.match"))}</button>` }], st.statement_lines)
+        : `<p class="empty">${esc(t("bank.noLines"))}</p>`;
+      main.innerHTML = bar + card(t("bank.title") + " · " + r.bank_account, `${r.client} · ${t("tb.asOf", { date: dateWord(r.as_of) })} · ${r.currency}`, summary + unmatched + allLines);
+    } else if (tab === "coa") {
+      const acc = await api("list_accounts", { client });
+      main.innerHTML = actionsBar([{act:"add-account", label:t("act.addAccount"), cls:"primary"}]) + card(t("coa.title"), t("coa.sub"), table([
+        { label: t("col.code"), get: (r) => r.code }, { label: t("col.account"), get: (r) => r.name }, { label: t("col.type"), get: (r) => typeText(r.type) }], acc));
+    }
+  } catch (e) { main.innerHTML = `<p class="bad">${esc(e.message)}</p>`; }
+}
+
+// Journal totals: make sure total row shows debit/credit by column label.
+const dateRangeToggle = $("dateRangeToggle"), dateRangePopover = $("dateRangePopover");
+const closeDateRange = () => { dateRangePopover.hidden = true; dateRangeToggle.setAttribute("aria-expanded", "false"); };
+dateRangeToggle.addEventListener("click", (ev) => { ev.stopPropagation(); dateRangePopover.hidden = !dateRangePopover.hidden; dateRangeToggle.setAttribute("aria-expanded", String(!dateRangePopover.hidden)); });
+dateRangePopover.addEventListener("click", (ev) => ev.stopPropagation());
+$("dateRangeDone").addEventListener("click", closeDateRange);
+document.addEventListener("click", (ev) => { if (!$("dateRangePicker").contains(ev.target)) closeDateRange(); });
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeDateRange(); });
+document.getElementById("tabs").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-section]"); if (!b) return;
+  const section = sections.find((item) => item.id === b.dataset.section);
+  if (!section) return;
+  if ($("rail").classList.contains("collapsed")) {
+    $("rail").classList.remove("collapsed");
+    try { localStorage.setItem("journalbot-books-rail", "expanded"); } catch {}
+  }
+  if (section.directTab) {
+    activeSection = section.id; expandedSection = null; tab = section.directTab; renderRailSubnav(); render(); return;
+  }
+  if (expandedSection === section.id) {
+    expandedSection = null; activeSection = section.id; renderRailSubnav();
+  } else selectTab(section.tabs[0][0]);
+});
+document.getElementById("tabs").addEventListener("click", (ev) => {
+  const b = ev.target.closest(".rail-subnav [data-tab]"); if (b) selectTab(b.dataset.tab);
+});
+document.getElementById("main").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-jump]"); if (!b) return;
+  selectTab(b.dataset.jump);
+});
+document.getElementById("main").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-client-select]"); if (!b) return;
+  $("client").value = b.dataset.clientSelect;
+  selectTab("dashboard");
+});
+["client", "from", "to", "account", "bank"].forEach((id) => $(id).addEventListener("change", () => { if (id === "client") rememberClient($("client").value); render(); }));
+applyStaticLanguage();
+renderRailSubnav();
+loadClients().then((ok) => ok && render());
+
+// Left rail collapse / expand, remembered in this browser.
+(() => {
+  const rail = $("rail");
+  try { if (localStorage.getItem("journalbot-books-rail") === "collapsed") rail.classList.add("collapsed"); } catch {}
+  $("railToggle").addEventListener("click", () => {
+    rail.classList.toggle("collapsed");
+    try { localStorage.setItem("journalbot-books-rail", rail.classList.contains("collapsed") ? "collapsed" : "expanded"); } catch {}
+  });
+})();
+
+// ---------- Account menu, Settings panel and Notifications panel ----------
+(() => {
+  const toggle = $("profileToggle"), menu = $("profileMenu");
+  const dialog = $("booksDialog"), overlay = $("booksOverlay"), body = $("booksDialogBody"), title = $("booksDialogTitle");
+  const closeMenu = () => { menu.hidden = true; toggle.setAttribute("aria-expanded", "false"); };
+  toggle.addEventListener("click", () => { menu.hidden = !menu.hidden; toggle.setAttribute("aria-expanded", String(!menu.hidden)); });
+  document.addEventListener("click", (event) => { if (!event.target.closest(".profile-wrap")) closeMenu(); });
+
+  const closePanel = () => { openPanel = null; dialog.hidden = true; overlay.hidden = true; dialog.classList.remove("wide"); };
+  const showPanel = (kind) => { openPanel = kind; dialog.hidden = false; overlay.hidden = false; closeMenu(); renderPanel(kind); $("booksDialogClose").focus(); };
+  window.closeBooksPanel = closePanel;
+  $("booksDialogClose").addEventListener("click", closePanel);
+  overlay.addEventListener("click", closePanel);
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape") { closeMenu(); if (openPanel) closePanel(); } });
+
+  menu.querySelectorAll("[data-books-panel]").forEach((el) => el.addEventListener("click", () => showPanel(el.dataset.booksPanel)));
+  $("topNotifications").addEventListener("click", () => showPanel("notifications"));
+
+  // Language buttons in the Account menu and in the Settings panel.
+  document.addEventListener("click", (event) => {
+    const b = event.target.closest("[data-language]");
+    if (!b) return;
+    event.stopPropagation();
+    setLanguage(b.dataset.language);
+  });
+
+  body.addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-jump]");
+    if (!b) return;
+    closePanel();
+    if (b.dataset.bank) $("bank").value = b.dataset.bank;
+    selectTab(b.dataset.jump);
+  });
+})();
+
+function renderPanel(kind) {
+  const title = $("booksDialogTitle"), body = $("booksDialogBody");
+  $("booksDialogClose").setAttribute("aria-label", t("common.close"));
+  if (kind === "settings") {
+    title.textContent = t("settings.title");
+    body.innerHTML = `<p class="dialog-sub">${esc(t("settings.sub"))}</p>
+      <div class="setting-row"><span class="setting-label">${esc(t("settings.language"))}<span class="setting-help">${esc(t("settings.languageHelp"))}</span></span>
+        <span class="language-options"><button type="button" data-language="en" class="${language === "en" ? "active" : ""}">EN</button><button type="button" data-language="tc" class="${language === "tc" ? "active" : ""}">繁中</button></span></div>
+      <div class="setting-row"><span class="setting-label">${esc(t("settings.password"))}<span class="setting-help">${esc(t("settings.passwordHelp"))}</span></span>
+        <a class="setting-link" href="/change-password">${esc(t("settings.changePassword"))} →</a></div>`;
+    return;
+  }
+  if (kind === "notifications") {
+    title.textContent = t("notif.title");
+    const client = $("client").value;
+    if (!client) { body.innerHTML = `<p class="dialog-sub">${esc(t("notif.noClient"))}</p>`; return; }
+    body.innerHTML = `<p class="dialog-sub">${esc(t("notif.loading"))}</p>`;
+    const asOf = $("to").value;
+    Promise.all([
+      api("receivables_ageing", { client, as_of: asOf }),
+      api("payables_ageing", { client, as_of: asOf }),
+      loadBankBalances(client, asOf).catch(() => []),
+    ]).then(([ar, ap, banks]) => {
+      if (openPanel !== "notifications") return;
+      const items = attentionItems({ ar, ap, banks });
+      const list = items.length
+        ? `<ul class="attention-list">${items.map((it) => `<li><button type="button" class="attention-item" data-jump="${esc(it.jump)}"${it.bank ? ` data-bank="${esc(it.bank)}"` : ""}><span class="attention-icon" aria-hidden="true">!</span><span><strong>${esc(it.title)}</strong><span class="attention-detail">${esc(it.detail)}</span></span></button></li>`).join("")}</ul>`
+        : `<div class="attention-clear">${CHECK_ICON}<span>${esc(t("notif.none"))}</span></div>`;
+      body.innerHTML = `<p class="dialog-sub">${esc(t("notif.sub"))}</p>${list}`;
+    }).catch((e) => { if (openPanel === "notifications") body.innerHTML = `<p class="bad">${esc(e.message)}</p>`; });
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,49 @@
+name: journalbot
+services:
+  journalbot:
+    build:
+      context: .
+      args:
+        BASE_IMAGE: ${JOURNALBOT_BASE_IMAGE:-ghcr.io/milind-soni/openmausbot:latest}
+        ENGINES: ${ENGINES-@anthropic-ai/claude-code @openai/codex}
+    image: journalbot:local
+    init: true
+    shm_size: 512m
+    restart: unless-stopped
+    ports:
+      # Only this computer can open it (127.0.0.1). Caddy shares this container's network.
+      - "127.0.0.1:${JOURNALBOT_HTTP_PORT:-8080}:80"
+    volumes:
+      - data:/data
+      - edge:/run/openmausbot
+      - ./accounting/public:/journalbot/accounting/public:ro
+    environment:
+      OMB_PORT: "8799"
+      OMB_WEBHOOK_PORT: "8800"
+      OMB_TUNNEL_SOCKET: /run/openmausbot/http.sock
+      OMB_WEBHOOK_SOCKET: /run/openmausbot/hooks.sock
+      OMB_SERVER_NAME: JournalBot
+      OMB_PUBLIC_URL: http://localhost:${JOURNALBOT_HTTP_PORT:-8080}
+      JOURNALBOT_DB: /data/journalbot/accounting.db
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    network_mode: "service:journalbot"
+    depends_on:
+      - journalbot
+    volumes:
+      - ./branding/Caddyfile:/etc/caddy/Caddyfile:ro
+      - edge:/run/openmausbot
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  data:
+  edge:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: mode=1777,size=1m
+  caddy_data:
+  caddy_config:

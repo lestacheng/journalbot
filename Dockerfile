@@ -1,0 +1,22 @@
+# JournalBot = OpenMausBot (Apache 2.0) + JournalBot name + core accounting module + sign-in gateway.
+ARG BASE_IMAGE=ghcr.io/milind-soni/openmausbot:latest
+FROM ${BASE_IMAGE}
+
+USER root
+ARG ENGINES="@anthropic-ai/claude-code @openai/codex"
+RUN if [ -n "$ENGINES" ]; then npm install -g $ENGINES; fi
+
+COPY branding/rebrand.mjs /journalbot/rebrand.mjs
+COPY accounting /journalbot/accounting
+COPY auth /journalbot/auth
+COPY whatsapp /journalbot/whatsapp
+COPY skills /journalbot/skills
+RUN cd /journalbot/whatsapp && npm install --omit=dev \
+ && node /journalbot/rebrand.mjs /app JournalBot \
+ && mkdir -p /data/journalbot
+COPY branding/start.sh /journalbot/start.sh
+RUN chmod +x /journalbot/start.sh && chown -R maus:maus /journalbot /data/journalbot
+
+USER maus
+ENTRYPOINT ["/usr/bin/tini", "-s", "--", "/journalbot/start.sh"]
+CMD ["node", "dist-server/server-launcher.js"]

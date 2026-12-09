@@ -1,0 +1,12 @@
+{
+  "name": "journalbot-whatsapp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Private WhatsApp bridge for JournalBot (Baileys linked-device session)",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "dependencies": {
+    "@whiskeysockets/baileys": "6.7.24",
+    "qrcode": "^1.5.4"
+  }
+}

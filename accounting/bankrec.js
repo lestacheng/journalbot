@@ -1,0 +1,305 @@
+// Bank reconciliation: copy the bank statement lines into JournalBot, match them to posted journal lines on the
+// same bank account, and report whether the books and the bank statement agree.
+//
+// Matching is one-to-one. A match must be the same amount and the same direction (money in = debit on the bank
+// account, money out = credit). Auto-match only matches when there is exactly one possible partner on each side.
+import { AccountingError, checkDate, fromCents, toCents } from "./ledger.js";
+import { today } from "./trade.js";
+
+const fail = (msg) => { throw new AccountingError(msg); };
+const dayNumber = (d) => Math.round(Date.parse(d + "T00:00:00Z") / 86400000);
+const daysApart = (a, b) => Math.abs(dayNumber(a) - dayNumber(b));
+
+/** Split one pasted row: tab, semicolon, pipe, or comma (commas inside quotes or in "1,234.50" are kept). */
+function splitRow(line) {
+  if (/\t/.test(line)) return line.split("\t");
+  if (/\|/.test(line)) return line.split("|");
+  const sep = /;/.test(line) && !/,/.test(line.replace(/\d,\d{3}(?!\d)/g, "")) ? ";" : ",";
+  const out = []; let cur = ""; let q = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') { q = !q; continue; }
+    // A comma between digits in a thousands group (1,234.50) is part of the amount.
+    const thousands = ch === sep && sep === "," && /\d/.test(line[i - 1] || "") && /^\d{3}(?!\d)/.test(line.slice(i + 1));
+    if (ch === sep && !q && !thousands) { out.push(cur); cur = ""; continue; }
+    cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+
+function parseAmount(v) {
+  if (v === undefined || v === null) return 0;
+  let s = String(v).trim().replace(/^(HKD|HK\$|\$)\s*/i, "").replace(/,/g, "").trim();
+  if (!s) return 0;
+  let sign = 1;
+  if (/^\(.*\)$/.test(s)) { sign = -1; s = s.slice(1, -1); }
+  if (s.startsWith("-")) { sign = -1; s = s.slice(1); }
+  if (s.startsWith("+")) s = s.slice(1);
+  return sign * toCents(s.trim());
+}
+
+function normaliseDate(v) {
+  const s = String(v || "").trim();
+  let m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(s);
+  if (m) return checkDate(`${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`);
+  m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(s); // day/month/year (Hong Kong style)
+  if (m) return checkDate(`${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`);
+  fail(`"${s}" is not a date. Use YYYY-MM-DD or DD/MM/YYYY.`);
+}
+
+const HEADER_WORDS = { date: /^(date|transaction date|value date|posting date)$/i, description: /^(description|details|narrative|particulars|transaction)$/i,
+  money_in: /^(money in|deposit|deposits|credit|credits|in|paid in)$/i, money_out: /^(money out|withdrawal|withdrawals|debit|debits|out|paid out)$/i,
+  amount: /^(amount|amount \(hkd\)|hkd)$/i, reference: /^(reference|ref|ref\.|cheque no\.?|cheque)$/i };
+
+/** Turn pasted bank statement text into rows {date, description, money_in, money_out, reference} (amounts in dollars). */
+export function parsePastedStatement(text) {
+  const rows = String(text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => splitRow(l).map((c) => c.trim()));
+  if (!rows.length) fail("No statement lines found in the pasted text");
+  let cols = null;
+  const first = rows[0];
+  if (!/\d/.test(first[0] || "") || Object.values(HEADER_WORDS).some((re) => first.some((c) => re.test(c)))) {
+    cols = {};
+    first.forEach((c, i) => { for (const [k, re] of Object.entries(HEADER_WORDS)) if (re.test(c) && cols[k] === undefined) cols[k] = i; });
+    if (cols.date === undefined) cols = null; else rows.shift();
+  }
+  return rows.map((r, idx) => {
+    const at = (k, fallback) => (cols && cols[k] !== undefined ? r[cols[k]] : cols ? undefined : r[fallback]);
+    const date = normaliseDate(at("date", 0));
+    const description = at("description", 1) || "";
+    let money_in = 0, money_out = 0;
+    // Signed single-amount column: when the header says "amount", or (no header) when the row has exactly 3 columns.
+    const signed = cols ? (cols.amount !== undefined && cols.money_in === undefined ? parseAmount(r[cols.amount]) : null) : (r.length === 3 ? parseAmount(r[2]) : null);
+    if (signed !== null && !(cols && cols.money_in !== undefined)) {
+      if (signed > 0) money_in = signed; else money_out = -signed;
+    } else {
+      money_in = Math.abs(parseAmount(at("money_in", 2)));
+      money_out = Math.abs(parseAmount(at("money_out", 3)));
+    }
+    const reference = (cols ? (cols.reference !== undefined ? r[cols.reference] : "") : r.length >= 5 ? r[4] : signed !== null && r.length === 4 ? r[3] : "") || "";
+    if ((money_in > 0) === (money_out > 0)) fail(`Row ${idx + 1} (${date} ${description}) needs either money in or money out, not both and not neither`);
+    return { date, description, money_in: fromCents(money_in), money_out: fromCents(money_out), reference };
+  });
+}
+
+export class BankRec {
+  constructor(ledger) { this.ledger = ledger; this.db = ledger.db; }
+
+  #bank(clientId, ref) {
+    const a = this.ledger.getAccount(clientId, ref || "1010");
+    if (a.type !== "asset") fail(`${a.code} ${a.name} is not a bank or cash (asset) account`);
+    return a;
+  }
+  bankAccounts(clientRef) {
+    const c = this.ledger.getClient(clientRef);
+    return this.ledger.listAccounts(c.id).filter((a) => a.type === "asset" && !/^(1100|1200|15\d\d)$/.test(a.code))
+      .map((a) => ({ code: a.code, name: a.name }));
+  }
+
+  /** Add statement lines. Give `lines` (array) or `pasted` (text copied from the statement). Duplicates are skipped unless allow_duplicates. */
+  addStatementLines(clientRef, { bank_account, lines, pasted, allow_duplicates = false }) {
+    const c = this.ledger.getClient(clientRef);
+    const bank = this.#bank(c.id, bank_account);
+    let rows = Array.isArray(lines) ? [...lines] : [];
+    if (pasted) rows = rows.concat(parsePastedStatement(pasted));
+    if (!rows.length) fail("No statement lines given. Give lines, or paste the statement rows as text.");
+    const prepared = rows.map((l, i) => {
+      const date = normaliseDate(l.date);
+      let money_in = parseAmount(l.money_in), money_out = parseAmount(l.money_out);
+      if (l.amount !== undefined && l.amount !== null && l.amount !== "" && !money_in && !money_out) {
+        const s = parseAmount(l.amount);
+        if (s > 0) money_in = s; else money_out = -s;
+      }
+      if ((money_in > 0) === (money_out > 0)) fail(`Line ${i + 1} (${date} ${l.description || ""}) needs either money in or money out, not both and not neither`);
+      return { date, description: String(l.description || ""), reference: String(l.reference || ""), money_in, money_out };
+    });
+    return this.ledger.transaction(() => {
+      const added = [], skipped = [];
+      const dup = this.db.prepare(`SELECT id FROM bank_statement_lines WHERE client_id=? AND bank_account_id=? AND date=? AND description=? AND reference=? AND money_in=? AND money_out=?`);
+      const ins = this.db.prepare("INSERT INTO bank_statement_lines (client_id, bank_account_id, date, description, reference, money_in, money_out) VALUES (?,?,?,?,?,?,?)");
+      const seenInBatch = new Set();
+      for (const p of prepared) {
+        const key = JSON.stringify(p);
+        const exists = dup.get(c.id, bank.id, p.date, p.description, p.reference, p.money_in, p.money_out);
+        if (!allow_duplicates && (exists || seenInBatch.has(key))) { skipped.push({ ...this.#fmtStmt(p), reason: "already recorded" }); continue; }
+        seenInBatch.add(key);
+        const { lastInsertRowid } = ins.run(c.id, bank.id, p.date, p.description, p.reference, p.money_in, p.money_out);
+        added.push(this.#fmtStmt(this.#stmtById(Number(lastInsertRowid))));
+      }
+      return { client: c.name, bank_account: `${bank.code} ${bank.name}`, added: added.length, skipped_duplicates: skipped.length,
+        statement_lines: added, skipped: skipped.length ? skipped : undefined };
+    });
+  }
+  #fmtStmt(s) {
+    return { statement_line: s.id, date: s.date, description: s.description || undefined, reference: s.reference || undefined,
+      money_in: s.money_in ? fromCents(s.money_in) : undefined, money_out: s.money_out ? fromCents(s.money_out) : undefined };
+  }
+  #stmtById(id) {
+    return this.db.prepare("SELECT * FROM bank_statement_lines WHERE id=?").get(id);
+  }
+  /** Posted journal lines on the bank account (book side). Net = debit - credit (money in positive). */
+  #bookLines(clientId, bankId, asOf) {
+    const where = ["l.account_id=?", "e.status='posted'"], args = [bankId];
+    if (asOf) { where.push("e.date<=?"); args.push(asOf); }
+    return this.db.prepare(`SELECT l.id AS journal_line_id, e.entry_no, l.line_no, e.date, COALESCE(NULLIF(l.description,''), e.memo) AS description, e.reference,
+        l.debit, l.credit, m.statement_line_id
+      FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
+      LEFT JOIN bank_matches m ON m.journal_line_id = l.id
+      WHERE ${where.join(" AND ")} ORDER BY e.date, e.entry_no, l.line_no`).all(...args);
+  }
+  #stmtLines(clientId, bankId, asOf) {
+    const where = ["s.client_id=?", "s.bank_account_id=?"], args = [clientId, bankId];
+    if (asOf) { where.push("s.date<=?"); args.push(asOf); }
+    return this.db.prepare(`SELECT s.*, m.journal_line_id, m.method FROM bank_statement_lines s LEFT JOIN bank_matches m ON m.statement_line_id = s.id
+      WHERE ${where.join(" AND ")} ORDER BY s.date, s.id`).all(...args);
+  }
+  #fmtBook(b) {
+    return { journal_entry: b.entry_no, journal_line: b.line_no, date: b.date, description: b.description || undefined, reference: b.reference || undefined,
+      money_in: b.debit ? fromCents(b.debit) : undefined, money_out: b.credit ? fromCents(b.credit) : undefined };
+  }
+
+  listStatementLines(clientRef, { bank_account, from, to, unmatched_only } = {}) {
+    const c = this.ledger.getClient(clientRef);
+    const bank = this.#bank(c.id, bank_account);
+    if (typeof unmatched_only === "string") unmatched_only = unmatched_only === "true" || unmatched_only === "1";
+    let rows = this.#stmtLines(c.id, bank.id);
+    if (from) rows = rows.filter((s) => s.date >= checkDate(from));
+    if (to) rows = rows.filter((s) => s.date <= checkDate(to));
+    if (unmatched_only) rows = rows.filter((s) => !s.journal_line_id);
+    const books = new Map(this.#bookLines(c.id, bank.id).map((b) => [b.journal_line_id, b]));
+    return { client: c.name, bank_account: `${bank.code} ${bank.name}`, statement_lines: rows.map((s) => ({ ...this.#fmtStmt(s),
+      matched_to: s.journal_line_id ? this.#fmtBook(books.get(s.journal_line_id)) : undefined, match_method: s.method || undefined })) };
+  }
+
+  #getStmt(clientId, bankId, id) {
+    const s = this.db.prepare(`SELECT s.*, m.journal_line_id FROM bank_statement_lines s LEFT JOIN bank_matches m ON m.statement_line_id=s.id WHERE s.id=?`).get(Number(id));
+    if (!s || s.client_id !== clientId) fail(`No bank statement line ${id} for this client`);
+    if (s.bank_account_id !== bankId) fail(`Bank statement line ${id} belongs to another bank account`);
+    return s;
+  }
+  /** Find the book line: by journal line id, or by entry number (and line number if the entry has several lines on this bank account). */
+  #findBook(clientId, bankId, { journal_line_id, journal_entry, journal_line }) {
+    const books = this.#bookLines(clientId, bankId);
+    if (journal_line_id) {
+      const b = books.find((x) => x.journal_line_id === Number(journal_line_id));
+      if (!b) fail(`Journal line ${journal_line_id} is not a posted line on this bank account`);
+      return b;
+    }
+    if (journal_entry === undefined || journal_entry === null) fail("Which book entry? Give the journal entry number.");
+    let cands = books.filter((x) => x.entry_no === Number(journal_entry));
+    if (journal_line) cands = cands.filter((x) => x.line_no === Number(journal_line));
+    if (!cands.length) fail(`Journal entry #${journal_entry} has no posted line on this bank account`);
+    if (cands.length > 1) fail(`Journal entry #${journal_entry} has ${cands.length} lines on this bank account; say which one with journal_line (${cands.map((x) => `${x.line_no}: ${money2(x)}`).join(", ")})`);
+    return cands[0];
+  }
+
+  match(clientRef, { bank_account, statement_line, journal_entry, journal_line, journal_line_id }, method = "manual") {
+    const c = this.ledger.getClient(clientRef);
+    const bank = this.#bank(c.id, bank_account);
+    const s = this.#getStmt(c.id, bank.id, statement_line);
+    if (s.journal_line_id) fail(`Bank statement line ${s.id} is already matched. Unmatch it first to change the match.`);
+    const b = this.#findBook(c.id, bank.id, { journal_line_id, journal_entry, journal_line });
+    if (b.statement_line_id) fail(`Journal entry #${b.entry_no} (line ${b.line_no}) is already matched to bank statement line ${b.statement_line_id}`);
+    if (s.money_in !== b.debit || s.money_out !== b.credit) {
+      fail(`The amounts do not agree: statement line ${s.id} is ${money2(s)}, book line (entry #${b.entry_no}) is ${money2(b)}. Only the same amount in the same direction can be matched.`);
+    }
+    this.db.prepare("INSERT INTO bank_matches (statement_line_id, journal_line_id, method) VALUES (?,?,?)").run(s.id, b.journal_line_id, method);
+    return { matched: true, method, statement_line: this.#fmtStmt(s), book_line: this.#fmtBook(b),
+      days_apart: daysApart(s.date, b.date) || undefined };
+  }
+
+  unmatch(clientRef, { bank_account, statement_line }) {
+    const c = this.ledger.getClient(clientRef);
+    const bank = this.#bank(c.id, bank_account);
+    const s = this.#getStmt(c.id, bank.id, statement_line);
+    if (!s.journal_line_id) fail(`Bank statement line ${s.id} is not matched`);
+    this.db.prepare("DELETE FROM bank_matches WHERE statement_line_id=?").run(s.id);
+    return { unmatched: true, statement_line: this.#fmtStmt(s) };
+  }
+
+  /** Auto-match: exact amount and direction, dates the same or within `days` days, and only when unambiguous on both sides. */
+  autoMatch(clientRef, { bank_account, days = 3, as_of } = {}) {
+    const c = this.ledger.getClient(clientRef);
+    const bank = this.#bank(c.id, bank_account);
+    days = Number(days);
+    if (!Number.isInteger(days) || days < 0 || days > 31) fail("days must be a whole number from 0 to 31");
+    if (as_of) checkDate(as_of);
+    return this.ledger.transaction(() => {
+      const stmts = this.#stmtLines(c.id, bank.id, as_of).filter((s) => !s.journal_line_id);
+      const books = this.#bookLines(c.id, bank.id, as_of).filter((b) => !b.statement_line_id);
+      const fits = (s, b) => s.money_in === b.debit && s.money_out === b.credit && daysApart(s.date, b.date) <= days;
+      const sCands = new Map(stmts.map((s) => [s.id, books.filter((b) => fits(s, b))]));
+      const bCount = new Map();
+      for (const list of sCands.values()) for (const b of list) bCount.set(b.journal_line_id, (bCount.get(b.journal_line_id) || 0) + 1);
+      const matched = [], ambiguous = [], none = [];
+      const ins = this.db.prepare("INSERT INTO bank_matches (statement_line_id, journal_line_id, method) VALUES (?,?,'auto')");
+      for (const s of stmts) {
+        const list = sCands.get(s.id);
+        if (list.length === 1 && bCount.get(list[0].journal_line_id) === 1) {
+          ins.run(s.id, list[0].journal_line_id);
+          matched.push({ statement_line: this.#fmtStmt(s), book_line: this.#fmtBook(list[0]) });
+        } else if (list.length >= 1) {
+          ambiguous.push({ statement_line: this.#fmtStmt(s), possible_book_lines: list.map((b) => this.#fmtBook(b)),
+            reason: list.length > 1 ? "more than one book line fits" : "that book line also fits another statement line" });
+        } else none.push(this.#fmtStmt(s));
+      }
+      return { client: c.name, bank_account: `${bank.code} ${bank.name}`, rule: `same amount and direction, dates within ${days} day(s), only when there is exactly one possible match`,
+        matched: matched.length, left_for_manual_match: ambiguous.length, no_match_found: none.length,
+        matches: matched, ambiguous: ambiguous.length ? ambiguous : undefined, unmatched_statement_lines: none.length ? none : undefined };
+    });
+  }
+
+  /** Reconciliation report as of a date. */
+  report(clientRef, { bank_account, as_of, statement_closing_balance } = {}) {
+    const c = this.ledger.getClient(clientRef);
+    const bank = this.#bank(c.id, bank_account);
+    const asOf = as_of ? checkDate(as_of) : today();
+    const books = this.#bookLines(c.id, bank.id, asOf);
+    const stmts = this.#stmtLines(c.id, bank.id, asOf);
+    const bookBal = books.reduce((s, b) => s + b.debit - b.credit, 0);
+    const stmtTotal = stmts.reduce((s, x) => s + x.money_in - x.money_out, 0);
+    const unmatchedBook = books.filter((b) => !b.statement_line_id);
+    const unmatchedStmt = stmts.filter((s) => !s.journal_line_id);
+    const ubNet = unmatchedBook.reduce((s, b) => s + b.debit - b.credit, 0);
+    const usNet = unmatchedStmt.reduce((s, x) => s + x.money_in - x.money_out, 0);
+    const matchedCount = stmts.filter((s) => s.journal_line_id).length;
+    // Statement balance adjusted for items in the books not yet on the statement, compared with book balance adjusted for
+    // statement items not yet in the books. Equal exactly when: book - statement = unmatched book - unmatched statement.
+    const difference = bookBal - stmtTotal;
+    const explained = ubNet - usNet;
+    const out = {
+      report: "Bank reconciliation",
+      client: c.name, currency: c.currency, bank_account: `${bank.code} ${bank.name}`, as_of: asOf,
+      balance_per_books: fromCents(bookBal),
+      balance_per_bank_statement: fromCents(stmtTotal),
+      difference_books_minus_statement: fromCents(difference),
+      matched_items: matchedCount,
+      unmatched_book_items: unmatchedBook.map((b) => this.#fmtBook(b)),
+      unmatched_book_items_net: fromCents(ubNet),
+      unmatched_statement_items: unmatchedStmt.map((s) => this.#fmtStmt(s)),
+      unmatched_statement_items_net: fromCents(usNet),
+      reconciles: unmatchedBook.length === 0 && unmatchedStmt.length === 0 && difference === 0,
+      note: "Balance per bank statement is the total of the statement lines recorded in JournalBot up to this date. "
+        + "It reconciles when every item is matched and the two balances are equal. Unmatched statement items are on the bank statement but not yet in the books; "
+        + "unmatched book items are in the books but not yet on the bank statement.",
+    };
+    if (statement_closing_balance !== undefined && statement_closing_balance !== null && statement_closing_balance !== "") {
+      const given = parseAmount(statement_closing_balance);
+      out.closing_balance_on_bank_statement = fromCents(given);
+      out.recorded_statement_lines_equal_closing_balance = given === stmtTotal;
+      if (given !== stmtTotal) out.reconciles = false;
+    }
+    out.result = out.reconciles
+      ? "Reconciles: everything is matched."
+      : difference === explained
+        ? "Not fully reconciled: the difference is explained by the unmatched items listed below."
+        : "Does not reconcile: the difference is not explained by the unmatched items. Check that all statement lines were recorded.";
+    out.difference_explained_by_unmatched_items = difference === explained;
+    return out;
+  }
+}
+
+function money2(x) {
+  const inn = x.money_in ?? x.debit ?? 0, out = x.money_out ?? x.credit ?? 0;
+  return inn ? `money in ${(inn / 100).toFixed(2)}` : `money out ${(out / 100).toFixed(2)}`;
+}

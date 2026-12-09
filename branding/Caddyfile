@@ -1,0 +1,19 @@
+:80 {
+	encode zstd gzip
+	# Webhooks still go straight to OpenMausBot's hooks socket (their own secrets).
+	handle /hooks/* {
+		reverse_proxy unix//run/openmausbot/hooks.sock
+	}
+	# Everything else goes through the JournalBot sign-in gateway
+	# (login, people, Books page, and the chat app).
+	handle {
+		reverse_proxy 127.0.0.1:8820 {
+			# Let the gateway know the outside scheme/host for Secure cookies.
+			# The gateway strips these before talking to OpenMausBot.
+			header_up X-Forwarded-Proto {http.request.scheme}
+			header_up X-Forwarded-Host {http.request.host}
+			header_up -Accept-Encoding
+			flush_interval -1
+		}
+	}
+}

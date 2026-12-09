@@ -1,0 +1,8 @@
+{
+  "name": "journalbot-accounting",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Core double-entry accounting for JournalBot: books per client, chart of accounts, journal entries, ledger, trial balance, P&L and balance sheet. Exposes an MCP server for the bots and a Books web page.",
+  "type": "module",
+  "engines": { "node": ">=24" }
+}

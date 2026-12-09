@@ -1,0 +1,8 @@
+{
+  "name": "journalbot-auth",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Username/password sign-in gateway and user management for JournalBot",
+  "type": "module",
+  "engines": { "node": ">=24" }
+}
