@@ -1,5 +1,6 @@
 // Core double-entry rules and reports.
 import { ACCOUNT_TYPES, DEFAULT_CHART } from "./db.js";
+import { ensureAccountingUpgrade, isPaymentAccount, ACCOUNT_SUBTYPES } from "./accounting_upgrade.js";
 
 export class AccountingError extends Error {}
 const fail = (msg) => { throw new AccountingError(msg); };
@@ -24,7 +25,87 @@ export function checkDate(d) {
 }
 
 export class Ledger {
-  constructor(db) { this.db = db; }
+  constructor(db) {
+    this.db = db;
+    try { ensureAccountingUpgrade(db); } catch (_) {}
+  }
+
+  /** Read org lock_date for a client (from org_settings; null if unset). */
+  getLockDate(clientRef) {
+    const c = this.getClient(clientRef);
+    const row = this.db.prepare("SELECT lock_date FROM org_settings WHERE client_id=?").get(c.id);
+    return row?.lock_date || null;
+  }
+
+  /** First open day after lock_date (lock_date itself is closed). */
+  firstOpenDate(clientRef) {
+    const lock = this.getLockDate(clientRef);
+    if (!lock) return null;
+    const d = new Date(lock + "T00:00:00Z");
+    d.setUTCDate(d.getUTCDate() + 1);
+    return d.toISOString().slice(0, 10);
+  }
+
+  /**
+   * Enforce lock date. If date is locked and { adjust: true }, returns the first open date.
+   * Otherwise throws when date <= lock_date.
+   */
+  checkLockDate(clientRef, date, { adjust = false, action = "post" } = {}) {
+    checkDate(date);
+    const lock = this.getLockDate(clientRef);
+    if (!lock) return date;
+    if (date > lock) return date;
+    if (adjust) {
+      const open = this.firstOpenDate(clientRef);
+      return open;
+    }
+    fail(`Cannot ${action} on ${date}: the books are locked through ${lock}. Use a date after ${lock}, or ask an admin to change the lock date in settings.`);
+  }
+
+  addAuditNote(clientRef, { entity_type, entity_id, kind = "note", body }) {
+    const c = this.getClient(clientRef);
+    const text = String(body || "").trim();
+    if (!text) fail("Note cannot be empty");
+    if (!["journal","invoice","bill","asset","bank_line","client","account","bank_rule"].includes(entity_type)) fail("Unknown note entity type");
+    if (!["system","note"].includes(kind)) fail("Note kind must be system or note");
+    const { lastInsertRowid } = this.db.prepare(
+      "INSERT INTO audit_notes (client_id, entity_type, entity_id, kind, body) VALUES (?,?,?,?,?)"
+    ).run(c.id, entity_type, Number(entity_id), kind, text);
+    return this.db.prepare("SELECT * FROM audit_notes WHERE id=?").get(Number(lastInsertRowid));
+  }
+
+  listAuditNotes(clientRef, { entity_type, entity_id } = {}) {
+    const c = this.getClient(clientRef);
+    if (entity_type && entity_id != null) {
+      return this.db.prepare(
+        "SELECT * FROM audit_notes WHERE client_id=? AND entity_type=? AND entity_id=? ORDER BY id"
+      ).all(c.id, entity_type, Number(entity_id));
+    }
+    return this.db.prepare("SELECT * FROM audit_notes WHERE client_id=? ORDER BY id DESC LIMIT 200").all(c.id);
+  }
+
+  /** Create any auto-reversals whose auto_reverse_date is on or before asOf (default today). */
+  processDueReversals(clientRef, { as_of } = {}) {
+    const c = this.getClient(clientRef);
+    const asOf = as_of ? checkDate(as_of) : new Date().toISOString().slice(0, 10);
+    const due = this.db.prepare(`
+      SELECT * FROM journal_entries
+      WHERE client_id=? AND status='posted' AND auto_reverse_date IS NOT NULL
+        AND auto_reverse_date <= ? AND auto_reversed_by_id IS NULL
+      ORDER BY auto_reverse_date, entry_no
+    `).all(c.id, asOf);
+    const created = [];
+    for (const e of due) {
+      // Reversal date = auto_reverse_date, adjusted past lock if needed
+      let revDate = this.checkLockDate(c.id, e.auto_reverse_date, { adjust: true, action: "auto-reverse" });
+      const rev = this.reverseEntry(c.id, e.entry_no, { date: revDate, memo: `Auto-reversal of journal entry #${e.entry_no}` });
+      const revRow = this.db.prepare("SELECT id FROM journal_entries WHERE client_id=? AND entry_no=?").get(c.id, rev.entry_no);
+      this.db.prepare("UPDATE journal_entries SET auto_reversed_by_id=? WHERE id=?").run(revRow.id, e.id);
+      this.addAuditNote(c.id, { entity_type: "journal", entity_id: e.entry_no, kind: "system", body: `Auto-reversed on ${revDate} as entry #${rev.entry_no}` });
+      created.push(rev);
+    }
+    return { as_of: asOf, reversed: created.length, entries: created };
+  }
 
   // ---------- clients (books) ----------
   listClients() {
@@ -76,26 +157,90 @@ export class Ledger {
   // ---------- chart of accounts ----------
   listAccounts(clientRef, includeInactive = false) {
     const c = this.getClient(clientRef);
-    return this.db.prepare(`SELECT id, code, name, type, active FROM accounts WHERE client_id = ? ${includeInactive ? "" : "AND active = 1"}
-      ORDER BY code`).all(c.id).map((a) => ({ ...a, active: !!a.active }));
+    const includeArchived = includeInactive === true || includeInactive === 'true' || includeInactive === '1' || (includeInactive && includeInactive.include_archived);
+    const rows = this.db.prepare(`SELECT id, code, name, type, active, subtype, description, enable_payments, is_system, archived_at
+      FROM accounts WHERE client_id = ? ${includeArchived ? '' : 'AND active = 1 AND archived_at IS NULL'}
+      ORDER BY code`).all(c.id);
+    return rows.map((a) => ({
+      ...a,
+      active: !!a.active,
+      enable_payments: !!a.enable_payments,
+      is_system: !!a.is_system,
+      archived: !!a.archived_at,
+    }));
   }
+
   getAccount(clientId, ref) {
     const row = this.db.prepare("SELECT * FROM accounts WHERE client_id = ? AND (code = ? OR lower(name) = lower(?))")
       .get(clientId, String(ref).trim(), String(ref).trim());
     if (!row) fail(`No account "${ref}" in this client's chart of accounts`);
     return row;
   }
-  addAccount(clientRef, code, name, type) {
+  addAccount(clientRef, code, name, type, opts = {}) {
+    const { subtype, description = "", enable_payments = false, is_system = false } = opts || {};
     const c = this.getClient(clientRef);
     code = String(code || "").trim(); name = String(name || "").trim(); type = String(type || "").trim().toLowerCase();
     if (!code || !name) fail("An account needs a code and a name");
-    if (!ACCOUNT_TYPES.includes(type)) fail(`Account type must be one of: ${ACCOUNT_TYPES.join(", ")}`);
-    if (this.db.prepare("SELECT 1 FROM accounts WHERE client_id=? AND code=?").get(c.id, code)) fail(`Account code ${code} already exists for ${c.name}`);
-    const { lastInsertRowid } = this.db.prepare("INSERT INTO accounts (client_id, code, name, type) VALUES (?,?,?,?)").run(c.id, code, name, type);
-    return this.db.prepare("SELECT id, code, name, type FROM accounts WHERE id=?").get(Number(lastInsertRowid));
+    if (!ACCOUNT_TYPES.includes(type)) fail("Account type must be one of: " + ACCOUNT_TYPES.join(", "));
+    if (this.db.prepare("SELECT 1 FROM accounts WHERE client_id=? AND code=?").get(c.id, code)) fail("Account code " + code + " already exists for this client");
+    const allowed = ACCOUNT_SUBTYPES[type] || [];
+    let sub = subtype || "";
+    if (sub && !allowed.includes(sub)) fail("Subtype for " + type + " must be one of: " + allowed.join(", "));
+    if (!sub) {
+      if (type === "asset" && /^(1000|1010|1020)$/.test(code)) sub = "bank";
+      else if (type === "liability" && code === "2200") sub = "credit_card";
+      else if (type === "asset" && code === "1100") sub = "receivable";
+      else if (type === "liability" && code === "2000") sub = "payable";
+      else if (type === "equity" && code === "3100") sub = "retained_earnings";
+      else if (type === "expense" && code === "5600") sub = "depreciation";
+      else if (type === "asset" && /^15/.test(code)) sub = "fixed_asset";
+      else if (type === "income" && code === "4900") sub = "other_income";
+      else sub = (allowed[0] || "");
+    }
+    const pay = (enable_payments || sub === "bank" || sub === "credit_card") ? 1 : 0;
+    this.db.prepare("INSERT INTO accounts (client_id, code, name, type, subtype, description, enable_payments, is_system) VALUES (?,?,?,?,?,?,?,?)")
+      .run(c.id, code, name, type, sub, String(description || ""), pay, is_system ? 1 : 0);
+    const row = this.getAccount(c.id, code);
+    try { this.addAuditNote(c.id, { entity_type: "account", entity_id: row.id, kind: "system", body: "Created account " + code + " " + name }); } catch (_) {}
+    return row;
+  }
+  updateAccount(clientRef, code, fields = {}) {
+    const c = this.getClient(clientRef);
+    const a = this.getAccount(c.id, code);
+    const sets = []; const args = [];
+    if (fields.name != null) { const n = String(fields.name).trim(); if (!n) fail("Account name cannot be empty"); sets.push("name=?"); args.push(n); }
+    if (fields.description != null) { sets.push("description=?"); args.push(String(fields.description)); }
+    if (fields.subtype != null) {
+      const allowed = ACCOUNT_SUBTYPES[a.type] || [];
+      if (!allowed.includes(fields.subtype)) fail("Subtype for " + a.type + " must be one of: " + allowed.join(", "));
+      sets.push("subtype=?"); args.push(fields.subtype);
+    }
+    if (fields.enable_payments != null) { sets.push("enable_payments=?"); args.push(fields.enable_payments ? 1 : 0); }
+    if (!sets.length) return this.getAccount(c.id, code);
+    args.push(a.id);
+    this.db.prepare("UPDATE accounts SET " + sets.join(", ") + " WHERE id=?").run(...args);
+    try { this.addAuditNote(c.id, { entity_type: "account", entity_id: a.id, kind: "system", body: "Updated account " + a.code }); } catch (_) {}
+    return this.getAccount(c.id, code);
+  }
+  archiveAccount(clientRef, code) {
+    const c = this.getClient(clientRef);
+    const a = this.getAccount(c.id, code);
+    if (a.is_system) fail("Account " + a.code + " " + a.name + " is a system account and cannot be archived");
+    if (a.archived_at) fail("Account " + a.code + " is already archived");
+    this.db.prepare("UPDATE accounts SET active=0, archived_at=datetime('now') WHERE id=?").run(a.id);
+    try { this.addAuditNote(c.id, { entity_type: "account", entity_id: a.id, kind: "system", body: "Archived account " + a.code }); } catch (_) {}
+    return this.getAccount(c.id, code);
+  }
+  restoreAccount(clientRef, code) {
+    const c = this.getClient(clientRef);
+    const a = this.db.prepare("SELECT * FROM accounts WHERE client_id=? AND code=?").get(c.id, String(code).trim());
+    if (!a) fail("No account \"" + code + "\"");
+    if (!a.archived_at && a.active) fail("Account " + a.code + " is not archived");
+    this.db.prepare("UPDATE accounts SET active=1, archived_at=NULL WHERE id=?").run(a.id);
+    try { this.addAuditNote(c.id, { entity_type: "account", entity_id: a.id, kind: "system", body: "Restored account " + a.code }); } catch (_) {}
+    return this.getAccount(c.id, code);
   }
 
-  // ---------- journal entries ----------
   #lines(entryId) {
     return this.db.prepare(`SELECT l.line_no, a.code, a.name AS account, l.description, l.debit, l.credit
       FROM journal_lines l JOIN accounts a ON a.id = l.account_id WHERE l.entry_id = ? ORDER BY l.line_no`).all(entryId);
@@ -115,6 +260,10 @@ export class Ledger {
     return {
       entry_no: e.entry_no, date: e.date, memo: e.memo, reference: e.reference, status: e.status,
       reverses_entry: e.reverses_id ? this.db.prepare("SELECT entry_no FROM journal_entries WHERE id=?").get(e.reverses_id)?.entry_no : undefined,
+      reversed_by: this.db.prepare("SELECT entry_no FROM journal_entries WHERE reverses_id=? AND status='posted' ORDER BY entry_no LIMIT 1").get(e.id)?.entry_no,
+      auto_reverse_date: e.auto_reverse_date || undefined,
+      auto_reversed_by: e.auto_reversed_by_id ? this.db.prepare("SELECT entry_no FROM journal_entries WHERE id=?").get(e.auto_reversed_by_id)?.entry_no : undefined,
+      source_type: e.source_type || undefined,
       lines: e.lines.map((l) => ({ account: `${l.code} ${l.account}`, description: l.description || undefined,
         debit: l.debit ? fromCents(l.debit) : undefined, credit: l.credit ? fromCents(l.credit) : undefined })),
       total_debit: fromCents(e.total_debit), total_credit: fromCents(e.total_credit), balanced: e.balanced, currency: c.currency,
@@ -142,18 +291,20 @@ export class Ledger {
   /** Public wrapper so the invoice / bill / bank modules can share one transaction. */
   transaction(fn) { return this.#tx(fn); }
   /** Create a draft journal entry. Drafts may be unbalanced; posting checks the balance. */
-  createDraft(clientRef, { date, memo = "", reference = "", lines }) {
+  createDraft(clientRef, { date, memo = "", reference = "", lines, auto_reverse_date, is_cash_basis = false, source_type = "manual" }) {
     const c = this.getClient(clientRef);
     checkDate(date);
+    if (auto_reverse_date) checkDate(auto_reverse_date);
     return this.#tx(() => {
       const next = this.db.prepare("SELECT COALESCE(MAX(entry_no),0)+1 AS n FROM journal_entries WHERE client_id=?").get(c.id).n;
-      const { lastInsertRowid } = this.db.prepare("INSERT INTO journal_entries (client_id, entry_no, date, memo, reference) VALUES (?,?,?,?,?)")
-        .run(c.id, next, date, String(memo), String(reference));
+      const { lastInsertRowid } = this.db.prepare(
+        "INSERT INTO journal_entries (client_id, entry_no, date, memo, reference, auto_reverse_date, is_cash_basis, source_type) VALUES (?,?,?,?,?,?,?,?)"
+      ).run(c.id, next, date, String(memo), String(reference), auto_reverse_date || null, is_cash_basis ? 1 : 0, String(source_type || "manual"));
       this.#writeLines(c.id, Number(lastInsertRowid), lines);
       return this.#format(this.#entry(c.id, next), c);
     });
   }
-  updateDraft(clientRef, entryNo, { date, memo, reference, lines }) {
+  updateDraft(clientRef, entryNo, { date, memo, reference, lines, auto_reverse_date, is_cash_basis } = {}) {
     const c = this.getClient(clientRef);
     const e = this.#entry(c.id, entryNo);
     if (e.status !== "draft") fail(`Journal entry #${entryNo} is ${e.status}. Posted entries are never edited; reverse it and post a corrected entry instead.`);
@@ -161,6 +312,11 @@ export class Ledger {
       if (date !== undefined) { checkDate(date); this.db.prepare("UPDATE journal_entries SET date=? WHERE id=?").run(date, e.id); }
       if (memo !== undefined) this.db.prepare("UPDATE journal_entries SET memo=? WHERE id=?").run(String(memo), e.id);
       if (reference !== undefined) this.db.prepare("UPDATE journal_entries SET reference=? WHERE id=?").run(String(reference), e.id);
+      if (auto_reverse_date !== undefined) {
+        if (auto_reverse_date === null || auto_reverse_date === "") this.db.prepare("UPDATE journal_entries SET auto_reverse_date=NULL WHERE id=?").run(e.id);
+        else { checkDate(auto_reverse_date); this.db.prepare("UPDATE journal_entries SET auto_reverse_date=? WHERE id=?").run(auto_reverse_date, e.id); }
+      }
+      if (is_cash_basis !== undefined) this.db.prepare("UPDATE journal_entries SET is_cash_basis=? WHERE id=?").run(is_cash_basis ? 1 : 0, e.id);
       if (lines !== undefined) this.#writeLines(c.id, e.id, lines);
       return this.#format(this.#entry(c.id, entryNo), c);
     });
@@ -173,7 +329,14 @@ export class Ledger {
     if (e.lines.length < 2) fail(`Journal entry #${entryNo} needs at least two lines`);
     if (e.total_debit !== e.total_credit) fail(`Journal entry #${entryNo} is not balanced: debits ${money(e.total_debit, c.currency)}, credits ${money(e.total_credit, c.currency)}, difference ${money(Math.abs(e.total_debit - e.total_credit), c.currency)}`);
     if (e.total_debit === 0) fail(`Journal entry #${entryNo} has no amounts`);
+    this.checkLockDate(c.id, e.date, { action: "post" });
     this.db.prepare("UPDATE journal_entries SET status='posted', posted_at=datetime('now') WHERE id=?").run(e.id);
+    this.addAuditNote(c.id, { entity_type: "journal", entity_id: entryNo, kind: "system", body: `Posted journal entry #${entryNo} dated ${e.date}` });
+    // If auto_reverse_date is already due (on/before today), create the reversal now; otherwise wait until processDueReversals.
+    if (e.auto_reverse_date) {
+      const today = new Date().toISOString().slice(0, 10);
+      if (e.auto_reverse_date <= today) this.processDueReversals(c.id, { as_of: today });
+    }
     return this.#format(this.#entry(c.id, entryNo), c);
   }
   discardDraft(clientRef, entryNo) {
@@ -190,10 +353,16 @@ export class Ledger {
     if (e.status !== "posted") fail(`Only posted entries can be reversed; #${entryNo} is ${e.status}`);
     const already = this.db.prepare("SELECT entry_no FROM journal_entries WHERE reverses_id=? AND status='posted'").get(e.id);
     if (already) fail(`Journal entry #${entryNo} was already reversed by #${already.entry_no}`);
+    let revDate = date || e.date;
+    checkDate(revDate);
+    // Locked natural date → first open day (corrections must always be possible)
+    revDate = this.checkLockDate(c.id, revDate, { adjust: true, action: "reverse" });
     const lines = e.lines.map((l) => ({ account: l.code, description: l.description, debit: fromCents(l.credit), credit: fromCents(l.debit) }));
-    const draft = this.createDraft(c.id, { date: date || e.date, memo: memo || `Reversal of journal entry #${entryNo}${e.memo ? ": " + e.memo : ""}`, reference: e.reference, lines });
+    const draft = this.createDraft(c.id, { date: revDate, memo: memo || `Reversal of journal entry #${entryNo}${e.memo ? ": " + e.memo : ""}`, reference: e.reference, lines, source_type: "reversal" });
     this.db.prepare("UPDATE journal_entries SET reverses_id=? WHERE client_id=? AND entry_no=?").run(e.id, c.id, draft.entry_no);
-    return this.postEntry(c.id, draft.entry_no);
+    const posted = this.postEntry(c.id, draft.entry_no);
+    this.addAuditNote(c.id, { entity_type: "journal", entity_id: entryNo, kind: "system", body: `Reversed by journal entry #${posted.entry_no} dated ${revDate}` });
+    return posted;
   }
   listEntries(clientRef, { status, from, to, limit = 100 } = {}) {
     const c = this.getClient(clientRef);
@@ -243,11 +412,24 @@ export class Ledger {
   profitAndLoss(clientRef, { from, to } = {}) {
     const c = this.getClient(clientRef);
     const rows = this.#balances(c.id, { from, to });
+    const isCos = (name) => /cost of (sales|goods)|cogs|cost of goods sold/i.test(String(name || ""));
     const income = rows.filter((r) => r.type === "income").map((r) => ({ code: r.code, account: r.name, amount: fromCents(r.credit - r.debit) })).filter((r) => r.amount !== 0);
-    const expenses = rows.filter((r) => r.type === "expense").map((r) => ({ code: r.code, account: r.name, amount: fromCents(r.debit - r.credit) })).filter((r) => r.amount !== 0);
-    const ti = income.reduce((s, r) => s + r.amount, 0), te = expenses.reduce((s, r) => s + r.amount, 0);
-    return { client: c.name, currency: c.currency, period: { from: from || "start", to: to || "today" }, income, total_income: Math.round(ti * 100) / 100,
-      expenses, total_expenses: Math.round(te * 100) / 100, net_profit: Math.round((ti - te) * 100) / 100 };
+    const expensesAll = rows.filter((r) => r.type === "expense").map((r) => ({ code: r.code, account: r.name, amount: fromCents(r.debit - r.credit) })).filter((r) => r.amount !== 0);
+    const cost_of_sales = expensesAll.filter((r) => isCos(r.account));
+    const expenses = expensesAll.filter((r) => !isCos(r.account));
+    const ti = income.reduce((s, r) => s + r.amount, 0);
+    const tc = cost_of_sales.reduce((s, r) => s + r.amount, 0);
+    const te = expenses.reduce((s, r) => s + r.amount, 0);
+    const round2 = (n) => Math.round(n * 100) / 100;
+    return {
+      client: c.name, currency: c.currency, basis: "accrual",
+      period: { from: from || "start", to: to || "today" },
+      income, total_income: round2(ti),
+      cost_of_sales, total_cost_of_sales: round2(tc), gross_profit: round2(ti - tc),
+      expenses, total_expenses: round2(te), total_operating_expenses: round2(te),
+      net_profit: round2(ti - tc - te),
+      has_cost_of_sales_accounts: cost_of_sales.length > 0,
+    };
   }
   balanceSheet(clientRef, { as_of } = {}) {
     const c = this.getClient(clientRef);

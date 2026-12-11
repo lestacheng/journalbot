@@ -28,18 +28,30 @@ const json = (res, status, body) => { res.writeHead(status, { "content-type": "a
 
 // Read-only reports the Books page can fetch with GET.
 const REPORTS = new Set(["trial_balance", "profit_and_loss", "balance_sheet", "general_ledger", "list_journal_entries", "get_journal_entry", "list_accounts", "list_clients",
-  "list_contacts", "list_invoices", "get_invoice", "list_bills", "get_bill", "receivables_ageing", "payables_ageing",
-  "list_bank_statement_lines", "bank_reconciliation", "list_bank_accounts"]);
+  "list_contacts", "get_contact", "list_invoices", "get_invoice", "list_bills", "get_bill", "receivables_ageing", "payables_ageing",
+  "list_bank_statement_lines", "bank_reconciliation", "list_bank_accounts",
+  "get_homepage_widgets", "setup_guide_status", "get_org_settings", "global_search",
+  "list_quotes", "list_purchase_orders", "list_products", "list_credit_notes", "list_archived_contacts", "list_contact_groups",
+  "list_projects", "get_project", "list_time_entries", "staff_time_overview", "list_staff_cost_rates", "list_expenses", "list_bank_rules", "list_fixed_assets",
+  "list_tax_rates", "get_tax_settings", "sales_tax_report", "sales_tax_summary", "sales_tax_audit", "list_tax_returns", "get_tax_return", "list_repeating", "list_currencies", "list_tracking_categories",
+  "journal_report", "cash_summary", "business_snapshot", "short_term_cash_flow", "cash_flow_statement", "list_budgets", "list_saved_reports", "get_lock_date", "preview_bank_rules", "list_audit_notes", "list_asset_types", "preview_depreciation"]);
 
 // Writes the signed-in Books page can POST. Same tools the bots use (balance checks stay in tools/ledger).
 const WRITES = new Set([
   "create_client", "rename_client", "delete_client",
   "add_account",
   "draft_journal_entry", "update_draft_entry", "post_journal_entry", "discard_draft_entry", "reverse_journal_entry",
-  "add_contact", "update_contact", "delete_contact",
+  "add_contact", "update_contact", "merge_contacts", "add_contacts_to_group", "delete_contact",
   "draft_invoice", "update_draft_invoice", "issue_invoice", "record_invoice_payment", "void_invoice",
   "draft_bill", "update_draft_bill", "issue_bill", "record_bill_payment", "void_bill",
   "add_bank_statement_lines", "match_bank_statement_line", "unmatch_bank_statement_line", "auto_match_bank_statement",
+  "set_homepage_widgets", "update_org_settings",
+  "draft_quote", "update_quote_status", "draft_purchase_order", "update_purchase_order_status",
+  "draft_credit_note", "issue_credit_note", "archive_contact", "add_contact_group",
+  "add_product", "add_project", "update_project", "update_project_status", "duplicate_project", "delete_project", "add_time_entry", "update_time_entry", "delete_time_entry", "mark_time_invoiced", "add_project_task", "update_project_task", "delete_project_task", "add_project_expense", "update_project_expense", "delete_project_expense", "assign_project_staff", "update_staff_cost_rate", "invoice_project", "quote_project", "add_expense", "update_expense_status",
+  "add_bank_rule", "delete_bank_rule", "add_fixed_asset", "add_tax_rate", "update_tax_rate", "delete_tax_rate", "update_tax_settings", "save_tax_return_draft", "publish_tax_return", "profits_tax_provision", "add_repeating", "delete_repeating",
+  "add_currency", "add_tracking_category", "spend_money", "receive_money", "money_transfer",
+  "upsert_budget", "delete_budget", "save_saved_report", "delete_saved_report", "generate_repeating", "dispose_fixed_asset", "rollback_depreciation", "run_depreciation", "register_fixed_asset", "add_asset_type", "process_due_reversals", "add_audit_note", "restore_account", "archive_account", "update_account", "activate_bank_rule", "deactivate_bank_rule", "update_bank_rule", "apply_bank_rules", "preview_bank_rules", "set_bank_line_note", "transfer_bank_funds", "reconcile_create_transaction", "reconcile_find_and_match",
 ]);
 
 createServer(async (req, res) => {
@@ -151,6 +163,20 @@ createServer(async (req, res) => {
         "cache-control": "no-store",
       });
       return res.end(readFileSync(join(here, "public", "index.html")));
+    }
+    const asset = path.match(/^\/([a-z0-9._-]+\.(?:js|css))$/i);
+    if (asset && req.method === "GET") {
+      const file = join(here, "public", asset[1]);
+      try {
+        const body = readFileSync(file);
+        res.writeHead(200, {
+          "content-type": asset[1].endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8",
+          "cache-control": "no-store",
+        });
+        return res.end(body);
+      } catch {
+        res.writeHead(404); return res.end("Not found");
+      }
     }
     res.writeHead(404); res.end("Not found");
   } catch (e) {

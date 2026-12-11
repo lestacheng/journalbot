@@ -5,6 +5,7 @@
 // account, money out = credit). Auto-match only matches when there is exactly one possible partner on each side.
 import { AccountingError, checkDate, fromCents, toCents } from "./ledger.js";
 import { today } from "./trade.js";
+import { isPaymentAccount } from "./accounting_upgrade.js";
 
 const fail = (msg) => { throw new AccountingError(msg); };
 const dayNumber = (d) => Math.round(Date.parse(d + "T00:00:00Z") / 86400000);
@@ -87,14 +88,33 @@ export class BankRec {
 
   #bank(clientId, ref) {
     const a = this.ledger.getAccount(clientId, ref || "1010");
-    if (a.type !== "asset") fail(`${a.code} ${a.name} is not a bank or cash (asset) account`);
+    // Prefer subtype / enable_payments; fall back to legacy asset-not-AR/stock rule + credit card 2200
+    if (!isPaymentAccount(a) && a.code !== "2200") {
+      fail(a.code + " " + a.name + " is not a bank or credit card account");
+    }
     return a;
   }
+  /** Public alias used by bank rules / UI. */
+  paymentAccount(clientId, ref) { return this.#bank(clientId, ref); }
+
   bankAccounts(clientRef) {
     const c = this.ledger.getClient(clientRef);
-    return this.ledger.listAccounts(c.id).filter((a) => a.type === "asset" && !/^(1100|1200|15\d\d)$/.test(a.code))
-      .map((a) => ({ code: a.code, name: a.name }));
+    return this.ledger.listAccounts(c.id).filter((a) => {
+      if (/^(1100|1200|15\d\d)$/.test(a.code)) return false;
+      return isPaymentAccount(a) || a.code === "2200" || a.subtype === "bank" || a.subtype === "credit_card";
+    }).map((a) => ({ code: a.code, name: a.name, type: a.type, subtype: a.subtype }));
   }
+
+  allocatedToStatement(statementLineId) {
+    const row = this.db.prepare("SELECT COALESCE(SUM(amount),0) AS s FROM bank_match_allocations WHERE statement_line_id=?").get(Number(statementLineId));
+    return row?.s || 0;
+  }
+  allocatedToJournalLine(journalLineId) {
+    const row = this.db.prepare("SELECT COALESCE(SUM(amount),0) AS s FROM bank_match_allocations WHERE journal_line_id=?").get(Number(journalLineId));
+    return row?.s || 0;
+  }
+  #stmtAmount(s) { return s.money_in || s.money_out || 0; }
+  #bookAmount(b) { return b.debit || b.credit || 0; }
 
   /** Add statement lines. Give `lines` (array) or `pasted` (text copied from the statement). Duplicates are skipped unless allow_duplicates. */
   addStatementLines(clientRef, { bank_account, lines, pasted, allow_duplicates = false }) {
@@ -131,8 +151,9 @@ export class BankRec {
     });
   }
   #fmtStmt(s) {
-    return { statement_line: s.id, date: s.date, description: s.description || undefined, reference: s.reference || undefined,
-      money_in: s.money_in ? fromCents(s.money_in) : undefined, money_out: s.money_out ? fromCents(s.money_out) : undefined };
+    return { statement_line: s.id, id: s.id, date: s.date, description: s.description || undefined, reference: s.reference || undefined,
+      money_in: s.money_in ? fromCents(s.money_in) : undefined, money_out: s.money_out ? fromCents(s.money_out) : undefined,
+      discuss_note: s.discuss_note || undefined };
   }
   #stmtById(id) {
     return this.db.prepare("SELECT * FROM bank_statement_lines WHERE id=?").get(id);
@@ -154,8 +175,10 @@ export class BankRec {
       WHERE ${where.join(" AND ")} ORDER BY s.date, s.id`).all(...args);
   }
   #fmtBook(b) {
-    return { journal_entry: b.entry_no, journal_line: b.line_no, date: b.date, description: b.description || undefined, reference: b.reference || undefined,
-      money_in: b.debit ? fromCents(b.debit) : undefined, money_out: b.credit ? fromCents(b.credit) : undefined };
+    const allocated = b.journal_line_id ? this.allocatedToJournalLine(b.journal_line_id) : 0;
+    return { journal_entry: b.entry_no, journal_line: b.line_no, journal_line_id: b.journal_line_id, date: b.date, description: b.description || undefined, reference: b.reference || undefined,
+      money_in: b.debit ? fromCents(b.debit) : undefined, money_out: b.credit ? fromCents(b.credit) : undefined,
+      allocated: allocated ? fromCents(allocated) : undefined, remaining: fromCents(Math.max(0, this.#bookAmount(b) - allocated)) };
   }
 
   listStatementLines(clientRef, { bank_account, from, to, unmatched_only } = {}) {
@@ -167,8 +190,18 @@ export class BankRec {
     if (to) rows = rows.filter((s) => s.date <= checkDate(to));
     if (unmatched_only) rows = rows.filter((s) => !s.journal_line_id);
     const books = new Map(this.#bookLines(c.id, bank.id).map((b) => [b.journal_line_id, b]));
-    return { client: c.name, bank_account: `${bank.code} ${bank.name}`, statement_lines: rows.map((s) => ({ ...this.#fmtStmt(s),
-      matched_to: s.journal_line_id ? this.#fmtBook(books.get(s.journal_line_id)) : undefined, match_method: s.method || undefined })) };
+    const allocStmt = this.db.prepare(`SELECT a.journal_line_id, a.amount, l.line_no, e.entry_no FROM bank_match_allocations a
+      JOIN journal_lines l ON l.id = a.journal_line_id JOIN journal_entries e ON e.id = l.entry_id WHERE a.statement_line_id=? ORDER BY a.amount DESC`);
+    return { client: c.name, bank_account: `${bank.code} ${bank.name}`, statement_lines: rows.map((s) => {
+      const allocs = allocStmt.all(s.id);
+      const allocated = allocs.reduce((t, a) => t + a.amount, 0);
+      const target = this.#stmtAmount(s);
+      return { ...this.#fmtStmt(s),
+        matched_to: s.journal_line_id ? this.#fmtBook(books.get(s.journal_line_id)) : undefined, match_method: s.method || undefined,
+        allocated: allocated ? fromCents(allocated) : undefined,
+        partly_matched: allocated > 0 && allocated < target ? true : undefined,
+        allocations: allocs.length ? allocs.map((a) => ({ journal_entry: a.entry_no, journal_line: a.line_no, amount: fromCents(a.amount) })) : undefined };
+    }) };
   }
 
   #getStmt(clientId, bankId, id) {
@@ -204,6 +237,9 @@ export class BankRec {
       fail(`The amounts do not agree: statement line ${s.id} is ${money2(s)}, book line (entry #${b.entry_no}) is ${money2(b)}. Only the same amount in the same direction can be matched.`);
     }
     this.db.prepare("INSERT INTO bank_matches (statement_line_id, journal_line_id, method) VALUES (?,?,?)").run(s.id, b.journal_line_id, method);
+    const amt = this.#stmtAmount(s);
+    this.db.prepare("INSERT OR REPLACE INTO bank_match_allocations (statement_line_id, journal_line_id, amount, method) VALUES (?,?,?,?)")
+      .run(s.id, b.journal_line_id, amt, method);
     return { matched: true, method, statement_line: this.#fmtStmt(s), book_line: this.#fmtBook(b),
       days_apart: daysApart(s.date, b.date) || undefined };
   }
@@ -212,8 +248,9 @@ export class BankRec {
     const c = this.ledger.getClient(clientRef);
     const bank = this.#bank(c.id, bank_account);
     const s = this.#getStmt(c.id, bank.id, statement_line);
-    if (!s.journal_line_id) fail(`Bank statement line ${s.id} is not matched`);
+    if (!s.journal_line_id && !(this.allocatedToStatement(s.id) > 0)) fail(`Bank statement line ${s.id} is not matched`);
     this.db.prepare("DELETE FROM bank_matches WHERE statement_line_id=?").run(s.id);
+    this.db.prepare("DELETE FROM bank_match_allocations WHERE statement_line_id=?").run(s.id);
     return { unmatched: true, statement_line: this.#fmtStmt(s) };
   }
 
@@ -233,10 +270,12 @@ export class BankRec {
       for (const list of sCands.values()) for (const b of list) bCount.set(b.journal_line_id, (bCount.get(b.journal_line_id) || 0) + 1);
       const matched = [], ambiguous = [], none = [];
       const ins = this.db.prepare("INSERT INTO bank_matches (statement_line_id, journal_line_id, method) VALUES (?,?,'auto')");
+      const insA = this.db.prepare("INSERT OR REPLACE INTO bank_match_allocations (statement_line_id, journal_line_id, amount, method) VALUES (?,?,?,'auto')");
       for (const s of stmts) {
         const list = sCands.get(s.id);
         if (list.length === 1 && bCount.get(list[0].journal_line_id) === 1) {
           ins.run(s.id, list[0].journal_line_id);
+          insA.run(s.id, list[0].journal_line_id, this.#stmtAmount(s));
           matched.push({ statement_line: this.#fmtStmt(s), book_line: this.#fmtBook(list[0]) });
         } else if (list.length >= 1) {
           ambiguous.push({ statement_line: this.#fmtStmt(s), possible_book_lines: list.map((b) => this.#fmtBook(b)),
@@ -297,7 +336,206 @@ export class BankRec {
     out.difference_explained_by_unmatched_items = difference === explained;
     return out;
   }
+
+  /** Multi-match / partial / invoice payment / fee adjustments. */
+  findAndMatch(clientRef, { bank_account, statement_line, matches = [], document_payments = [], adjustments = [], allow_partial = false } = {}) {
+    const c = this.ledger.getClient(clientRef);
+    const bank = this.#bank(c.id, bank_account);
+    const s = this.#getStmt(c.id, bank.id, statement_line);
+    const target = this.#stmtAmount(s);
+    let already = this.allocatedToStatement(s.id);
+    return this.ledger.transaction(() => {
+      let added = 0;
+      const Trade = this.ledger._trade || null;
+      // document payments first (create bank journal lines)
+      for (const dp of document_payments) {
+        const trade = this.#trade();
+        const pay = trade.recordPayment(c.id, dp.kind, dp.number, {
+          date: s.date,
+          amount: dp.amount,
+          bank_account: bank.code,
+          reference: s.reference || s.description || "",
+        });
+        // Find the bank line on the payment entry
+        const entry = this.ledger.getEntry(c.id, pay.payment_entry || pay.entry_no || pay.journal_entry);
+        const entryNo = entry.entry_no;
+        const book = this.#findBook(c.id, bank.id, { journal_entry: entryNo });
+        const amt = toCents(dp.amount);
+        this.db.prepare("INSERT INTO bank_match_allocations (statement_line_id, journal_line_id, amount, method) VALUES (?,?,?,'manual')")
+          .run(s.id, book.journal_line_id, amt);
+        // keep legacy 1:1 if fully covering and empty
+        added += amt;
+      }
+      for (const adj of adjustments) {
+        const amt = toCents(adj.amount);
+        const side = adj.side || "fee";
+        const lines = s.money_in > 0
+          ? (side === "fee" || side === "minor_out"
+            ? [{ account: adj.account || "5500", debit: fromCents(amt), description: adj.description || "Bank fee" },
+               { account: bank.code, credit: fromCents(amt), description: adj.description || "Bank fee" }]
+            : [{ account: bank.code, debit: fromCents(amt), description: adj.description || "Adjustment" },
+               { account: adj.account || "4900", credit: fromCents(amt), description: adj.description || "Adjustment" }])
+          : (side === "fee" || side === "minor_out"
+            ? [{ account: adj.account || "5500", debit: fromCents(amt), description: adj.description || "Bank fee" },
+               { account: bank.code, credit: fromCents(amt), description: adj.description || "Bank fee" }]
+            : [{ account: bank.code, debit: fromCents(amt), description: adj.description || "Adjustment" },
+               { account: adj.account || "4900", credit: fromCents(amt), description: adj.description || "Adjustment" }]);
+        // For money_out statement, fee increases expense and reduces bank further — allocate the bank leg
+        const draft = this.ledger.createDraft(c.id, { date: s.date, memo: adj.description || "Bank adjustment", reference: s.reference || "", lines, source_type: "bank_spend" });
+        const posted = this.ledger.postEntry(c.id, draft.entry_no);
+        const book = this.#findBook(c.id, bank.id, { journal_entry: posted.entry_no });
+        this.db.prepare("INSERT INTO bank_match_allocations (statement_line_id, journal_line_id, amount, method) VALUES (?,?,?,'manual')")
+          .run(s.id, book.journal_line_id, amt);
+        added += amt;
+      }
+      for (const m of matches) {
+        const b = this.#findBook(c.id, bank.id, m);
+        const bookRem = this.#bookAmount(b) - this.allocatedToJournalLine(b.journal_line_id);
+        let amt = m.amount != null ? toCents(m.amount) : Math.min(target - already - added, bookRem);
+        if (amt <= 0) fail("Nothing left to allocate for journal entry #" + b.entry_no);
+        if (amt > bookRem) fail("Allocation exceeds remaining amount on journal entry #" + b.entry_no);
+        // direction check
+        if ((s.money_in > 0 && b.debit <= 0) || (s.money_out > 0 && b.credit <= 0)) {
+          fail("Statement and book line directions do not match for entry #" + b.entry_no);
+        }
+        this.db.prepare("INSERT INTO bank_match_allocations (statement_line_id, journal_line_id, amount, method) VALUES (?,?,?,'manual') ON CONFLICT(statement_line_id, journal_line_id) DO UPDATE SET amount = amount + excluded.amount")
+          .run(s.id, b.journal_line_id, amt);
+        added += amt;
+      }
+      const total = already + added;
+      if (!allow_partial && total !== target) {
+        fail("Allocations total " + fromCents(total).toFixed(2) + " but statement line is " + fromCents(target).toFixed(2));
+      }
+      if (total === target) {
+        // maintain legacy bank_matches with the largest allocation partner
+        const top = this.db.prepare("SELECT journal_line_id FROM bank_match_allocations WHERE statement_line_id=? ORDER BY amount DESC LIMIT 1").get(s.id);
+        this.db.prepare("DELETE FROM bank_matches WHERE statement_line_id=?").run(s.id);
+        if (top) this.db.prepare("INSERT OR IGNORE INTO bank_matches (statement_line_id, journal_line_id, method) VALUES (?,?, 'manual')").run(s.id, top.journal_line_id);
+      }
+      return { matched: true, statement_line: s.id, allocated: fromCents(total), statement_amount: fromCents(target), fully_reconciled: total === target };
+    });
+  }
+
+  #trade() {
+    if (!this._trade) {
+      // lazy to avoid circular import at load; set from tools mods
+      const { Trade } = this._TradeModule || {};
+      if (!Trade) fail("Trade module not wired for document payments in reconcile");
+      this._trade = new Trade(this.ledger);
+    }
+    return this._trade;
+  }
+
+  setTradeModule(mod) { this._TradeModule = mod; }
+
+  createAndReconcile(clientRef, { bank_account, statement_line, contact, memo = "", lines, method = "create" } = {}) {
+    const c = this.ledger.getClient(clientRef);
+    const bank = this.#bank(c.id, bank_account);
+    const s = this.#getStmt(c.id, bank.id, statement_line);
+    if (this.allocatedToStatement(s.id) > 0) fail("Statement line " + s.id + " already has allocations; unmatch first");
+    const target = this.#stmtAmount(s);
+    if (!Array.isArray(lines) || !lines.length) fail("Provide allocation lines with account and amount");
+    let sum = 0;
+    const jl = [];
+    for (const line of lines) {
+      const amt = toCents(line.amount);
+      sum += amt;
+      if (s.money_out > 0) {
+        jl.push({ account: line.account, debit: fromCents(amt), description: line.description || s.description || "" });
+      } else {
+        jl.push({ account: line.account, credit: fromCents(amt), description: line.description || s.description || "" });
+      }
+    }
+    if (sum !== target) fail("Line amounts " + fromCents(sum).toFixed(2) + " must equal statement " + fromCents(target).toFixed(2));
+    if (s.money_out > 0) jl.push({ account: bank.code, credit: fromCents(target), description: memo || s.description || "Spend" });
+    else jl.push({ account: bank.code, debit: fromCents(target), description: memo || s.description || "Receive" });
+    return this.ledger.transaction(() => {
+      this.ledger.checkLockDate(c.id, s.date, { action: "create bank transaction" });
+      const draft = this.ledger.createDraft(c.id, {
+        date: s.date,
+        memo: memo || (contact ? (contact + " · " + (s.description || "")) : (s.description || "Bank transaction")),
+        reference: s.reference || contact || "",
+        lines: jl,
+        source_type: s.money_out > 0 ? "bank_spend" : "bank_receive",
+      });
+      const posted = this.ledger.postEntry(c.id, draft.entry_no);
+      const book = this.#findBook(c.id, bank.id, { journal_entry: posted.entry_no });
+      this.db.prepare("INSERT INTO bank_match_allocations (statement_line_id, journal_line_id, amount, method) VALUES (?,?,?,?)")
+        .run(s.id, book.journal_line_id, target, method === "rule" ? "rule" : "create");
+      this.db.prepare("INSERT OR IGNORE INTO bank_matches (statement_line_id, journal_line_id, method) VALUES (?,?,?)")
+        .run(s.id, book.journal_line_id, method === "rule" ? "auto" : "manual");
+      // draft fixed asset if coded to fixed asset account
+      try {
+        if (this._assets) {
+          for (const line of lines) {
+            this._assets.maybeDraftFromPurchase(c.id, {
+              name: line.description || s.description,
+              purchase_date: s.date,
+              amount: line.amount,
+              asset_account: line.account,
+              memo: memo,
+            });
+          }
+        }
+      } catch (_) {}
+      return { created: true, journal_entry: posted.entry_no, statement_line: s.id, method };
+    });
+  }
+
+  transferFunds(clientRef, { from_bank_account, to_bank_account, date, amount, reference = "", memo = "", statement_line } = {}) {
+    const c = this.ledger.getClient(clientRef);
+    const from = this.#bank(c.id, from_bank_account);
+    const to = this.#bank(c.id, to_bank_account);
+    if (from.id === to.id) fail("Choose two different bank accounts");
+    const d = checkDate(date);
+    this.ledger.checkLockDate(c.id, d, { action: "transfer" });
+    const amt = toCents(amount);
+    if (!(amt > 0)) fail("Transfer amount must be positive");
+    return this.ledger.transaction(() => {
+      const draft = this.ledger.createDraft(c.id, {
+        date: d,
+        memo: memo || ("Transfer " + from.code + " → " + to.code),
+        reference: reference || "TRANSFER",
+        lines: [
+          { account: to.code, debit: fromCents(amt), description: memo || "Transfer in" },
+          { account: from.code, credit: fromCents(amt), description: memo || "Transfer out" },
+        ],
+        source_type: "bank_transfer",
+      });
+      const posted = this.ledger.postEntry(c.id, draft.entry_no);
+      let reconciled = null;
+      if (statement_line) {
+        const s = this.db.prepare("SELECT * FROM bank_statement_lines WHERE id=?").get(Number(statement_line));
+        if (!s || s.client_id !== c.id) fail("Statement line not found");
+        const bankId = s.bank_account_id;
+        const book = this.#findBook(c.id, bankId, { journal_entry: posted.entry_no });
+        this.db.prepare("INSERT INTO bank_match_allocations (statement_line_id, journal_line_id, amount, method) VALUES (?,?,?,'transfer')")
+          .run(s.id, book.journal_line_id, this.#stmtAmount(s));
+        this.db.prepare("INSERT OR IGNORE INTO bank_matches (statement_line_id, journal_line_id, method) VALUES (?,?, 'manual')")
+          .run(s.id, book.journal_line_id);
+        reconciled = s.id;
+      }
+      return { transferred: true, journal_entry: posted.entry_no, from: from.code, to: to.code, amount: fromCents(amt), statement_line: reconciled };
+    });
+  }
+
+  setDiscussNote(clientRef, { bank_account, statement_line, note = "" } = {}) {
+    const c = this.ledger.getClient(clientRef);
+    const bank = this.#bank(c.id, bank_account);
+    const s = this.#getStmt(c.id, bank.id, statement_line);
+    this.db.prepare("UPDATE bank_statement_lines SET discuss_note=? WHERE id=?").run(String(note || ""), s.id);
+    if (String(note || "").trim()) {
+      this.ledger.addAuditNote(c.id, { entity_type: "bank_line", entity_id: s.id, kind: "note", body: String(note) });
+    }
+    return { statement_line: s.id, discuss_note: String(note || "") };
+  }
+
+  unmatchAllocations(clientRef, { bank_account, statement_line } = {}) {
+    return this.unmatch(clientRef, { bank_account, statement_line });
+  }
+
 }
+
 
 function money2(x) {
   const inn = x.money_in ?? x.debit ?? 0, out = x.money_out ?? x.credit ?? 0;

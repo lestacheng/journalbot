@@ -7,7 +7,7 @@
 <style>
   :root { --ink:#1d2433; --muted:#6b7280; --line:#e5e7eb; --accent:#1f6f5c; --bg:#f7f8f6; --card:#fff; --warn:#b45309; }
   * { box-sizing:border-box; }
-  body { margin:0; font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--ink); background:var(--bg); }
+  body { margin:0; font:14px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif; color:var(--ink); background:var(--bg); }
   header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:14px 20px; border-bottom:1px solid var(--line); }
   header h1 { font-size:18px; margin:0 12px 0 0; color:var(--accent); }
   select, input { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:#fff; }
@@ -222,9 +222,9 @@
   .shortcut { display:flex; align-items:center; gap:10px; min-height:64px; padding:12px 14px; border:1px solid var(--line); border-radius:16px; background:#fff; color:var(--ink); font:inherit; font-size:13px; font-weight:600; text-align:left; cursor:pointer; }
   .shortcut:hover { border-color:rgba(31,111,92,.4); background:#f3f8f6; }
   .shortcut svg { width:20px; height:20px; flex:0 0 20px; stroke:var(--accent); fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
-  .books-overlay { position:fixed; inset:0; z-index:30; background:rgba(29,36,51,.28); }
+  .books-overlay { position:fixed; inset:0; z-index:70; background:rgba(29,36,51,.28); }
   .books-overlay[hidden] { display:none; }
-  .books-dialog { position:fixed; z-index:31; left:50%; top:50%; transform:translate(-50%,-50%); width:min(440px, calc(100vw - 32px)); max-height:calc(100vh - 40px); overflow:auto; padding:22px; border:1px solid var(--line); border-radius:24px; background:#fff; box-shadow:0 24px 60px rgba(29,36,51,.22); }
+  .books-dialog { position:fixed; z-index:71; left:50%; top:50%; transform:translate(-50%,-50%); width:min(440px, calc(100vw - 32px)); max-height:calc(100vh - 40px); overflow:auto; padding:22px; border:1px solid var(--line); border-radius:24px; background:#fff; box-shadow:0 24px 60px rgba(29,36,51,.22); }
   .books-dialog[hidden] { display:none; }
   .books-dialog-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:6px; }
   .books-dialog-head h2 { font-size:18px; margin:0; }
@@ -625,49 +625,145 @@
     .metric-card { min-height:110px; padding:14px; }
     .rail { border-radius:32px; }
   }
+
+  /* ===== Xero-style top navigation (replaces left pill rail) ===== */
+  .app { display:flex; flex-direction:column; min-height:100vh; background:var(--bg); }
+  .topbar { position:sticky; top:0; z-index:40; display:flex; flex-wrap:nowrap; align-items:center; gap:8px; min-height:56px; padding:0 16px; background:var(--accent, #1f6f5c); color:#fff; box-shadow:0 1px 0 rgba(0,0,0,.08); }
+  .topbar-brand { display:flex; align-items:center; gap:10px; margin-right:8px; flex:0 0 auto; }
+  .topbar-brand .logo { width:32px; height:32px; border-radius:8px; background:rgba(255,255,255,.18); color:#fff; display:grid; place-items:center; font-weight:700; font-size:12px; }
+  .topbar-org { display:flex; align-items:center; gap:6px; border:0; background:transparent; color:#fff; font:inherit; font-weight:600; cursor:pointer; padding:6px 8px; border-radius:6px; }
+  .topbar-org:hover { background:rgba(255,255,255,.12); }
+  .topbar-org select { appearance:none; border:0; background:transparent; color:#fff; font:inherit; font-weight:600; max-width:160px; cursor:pointer; }
+  .topbar-org select option { color:#111; }
+  .topnav { display:flex; align-items:stretch; gap:2px; flex:1 1 auto; min-width:0; overflow:visible; }
+  .topnav-item { position:relative; }
+  .topnav-btn { border:0; background:transparent; color:rgba(255,255,255,.92); font:inherit; font-size:14px; font-weight:600; padding:16px 12px; cursor:pointer; white-space:nowrap; }
+  .topnav-btn:hover, .topnav-item.open > .topnav-btn, .topnav-btn.on { background:rgba(255,255,255,.14); color:#fff; }
+  .topnav-btn.on { box-shadow:inset 0 -3px 0 #fff; }
+  .topnav-dd { position:absolute; top:100%; left:0; min-width:240px; background:#fff; color:var(--ink); border:1px solid var(--line); border-radius:8px; box-shadow:0 12px 32px rgba(0,0,0,.16); padding:8px 0; display:none; z-index:50; }
+  .topnav-item.open > .topnav-dd { display:block; }
+  .topnav-dd button { display:block; width:100%; text-align:left; border:0; background:transparent; padding:10px 16px; font:inherit; color:var(--ink); cursor:pointer; }
+  .topnav-dd button:hover, .topnav-dd button.on { background:#f3f5f8; }
+  .topbar-right { display:flex; align-items:center; gap:4px; margin-left:auto; flex:0 0 auto; }
+  .topbar-icon { width:36px; height:36px; border:0; border-radius:999px; background:transparent; color:#fff; display:grid; place-items:center; cursor:pointer; }
+  .topbar-icon:hover, .topbar-icon[aria-expanded="true"] { background:rgba(255,255,255,.14); }
+  .topbar-icon svg { width:18px; height:18px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .create-menu, .search-panel { position:absolute; right:16px; top:56px; width:min(360px, calc(100vw - 24px)); background:#fff; color:var(--ink); border:1px solid var(--line); border-radius:10px; box-shadow:0 16px 40px rgba(0,0,0,.18); z-index:60; padding:8px 0; }
+  .search-panel { padding:12px; }
+  .search-panel input { width:100%; min-height:40px; border:1px solid var(--line); border-radius:8px; padding:8px 12px; font:inherit; }
+  .search-results { max-height:360px; overflow:auto; margin-top:8px; }
+  .search-results button { display:block; width:100%; text-align:left; border:0; background:transparent; padding:8px 10px; border-radius:6px; cursor:pointer; font:inherit; }
+  .search-results button:hover { background:#f3f5f8; }
+  .search-results .muted { color:var(--muted); font-size:12px; }
+  .create-menu button { display:block; width:100%; text-align:left; border:0; background:transparent; padding:10px 16px; font:inherit; cursor:pointer; }
+  .create-menu button:hover { background:#f3f5f8; }
+  .content { flex:1 1 auto; width:100%; max-width:none; margin:0; padding:0 0 48px; background:var(--appearance-bg, var(--bg)); }
+  .rail, .rail-toggle, .rail-backdrop { display:none !important; }
+  .profile-wrap { position:relative; }
+  .profile-button { border:0; background:transparent; color:#fff; display:flex; align-items:center; gap:8px; cursor:pointer; padding:4px; border-radius:999px; }
+  .profile-button:hover { background:rgba(255,255,255,.12); }
+  .profile-avatar { width:32px; height:32px; border-radius:999px; background:rgba(255,255,255,.2); display:grid; place-items:center; font-size:12px; font-weight:700; }
+  .profile-name { display:none; }
+  .profile-menu { right:0; left:auto; bottom:auto; top:calc(100% + 8px); }
+  .xero-home { max-width:1280px; margin:0 auto; padding:20px 24px 40px; }
+  .setup-guide { margin-bottom:22px; }
+  .setup-guide h2 { margin:0 0 12px; font-size:18px; }
+  .setup-track { display:flex; gap:12px; overflow:auto; padding-bottom:6px; }
+  .setup-card { flex:0 0 220px; background:#fff; border:1px solid var(--line); border-radius:10px; padding:14px; text-align:left; cursor:pointer; font:inherit; color:inherit; }
+  .setup-card.done { opacity:.7; }
+  .setup-card strong { display:block; margin-bottom:6px; }
+  .setup-card p { margin:0; color:var(--muted); font-size:13px; }
+  .setup-bar { height:4px; background:#e8ebf0; border-radius:999px; margin-top:12px; overflow:hidden; }
+  .setup-bar > span { display:block; height:100%; background:var(--accent); }
+  .bo-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:8px 0 14px; }
+  .bo-head h1 { margin:0; font-size:28px; letter-spacing:-.03em; }
+  .widget-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+  .widget { background:#fff; border:1px solid var(--line); border-radius:10px; padding:16px 18px; min-height:160px; }
+  .widget h3 { margin:0 0 10px; font-size:15px; }
+  .widget .empty { margin:18px 0; color:var(--muted); }
+  .widget-metrics { display:flex; gap:18px; flex-wrap:wrap; margin-bottom:10px; }
+  .widget-metrics div strong { display:block; font-size:22px; letter-spacing:-.02em; }
+  .widget-metrics div span { color:var(--muted); font-size:12px; }
+  .widget-metrics .overdue strong { color:#b91c1c; }
+  .status-tiles { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:0 0 16px; }
+  .status-tile { background:#fff; border:1px solid var(--line); border-radius:10px; padding:14px 16px; text-align:left; cursor:pointer; font:inherit; color:inherit; }
+  .status-tile .n { font-size:13px; color:var(--muted); }
+  .status-tile strong { display:block; margin-top:6px; font-size:20px; }
+  .status-tile.overdue strong, .status-tile.overdue .n { color:#b91c1c; }
+  .overview-layout { display:grid; grid-template-columns:220px minmax(0,1fr); gap:14px; }
+  .quick-links { background:#fff; border:1px solid var(--line); border-radius:10px; padding:8px 0; }
+  .quick-links button { display:block; width:100%; text-align:left; border:0; background:transparent; padding:10px 16px; font:inherit; cursor:pointer; }
+  .quick-links button:hover { background:#f3f5f8; }
+  .reports-catalogue { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:12px; }
+  .report-card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:16px; text-align:left; cursor:pointer; font:inherit; color:inherit; }
+  .report-card:hover { border-color:var(--accent); }
+  .report-card strong { display:block; margin-bottom:4px; }
+  .report-card span { color:var(--muted); font-size:13px; }
+  .settings-hub { max-width:960px; margin:0 auto; padding:8px 24px 40px; display:grid; gap:18px; }
+  .settings-group { background:#fff; border:1px solid var(--line); border-radius:10px; padding:8px 0; }
+  .settings-group h2 { margin:0; padding:14px 18px 8px; font-size:14px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  .settings-group button, .settings-group a.setting-row-link { display:flex; flex-direction:column; gap:2px; width:100%; text-align:left; border:0; border-top:1px solid var(--line); background:transparent; padding:14px 18px; font:inherit; color:inherit; cursor:pointer; text-decoration:none; }
+  .settings-group button:hover, .settings-group a.setting-row-link:hover { background:#f7f8fa; }
+  .settings-group button span, .settings-group a.setting-row-link span { color:var(--muted); font-size:13px; }
+  .mini-bars { display:flex; align-items:flex-end; gap:4px; height:72px; margin-top:8px; }
+  .mini-bars i { flex:1; display:block; background:#c9d4e3; border-radius:3px 3px 0 0; min-height:4px; }
+  .mini-bars i.on { background:var(--accent); }
+  html[data-appearance] .topbar { background:var(--accent, #1f6f5c); }
+  html[data-theme="dark"] .topbar { background:var(--accent, #1c2129); }
+  html[data-appearance="Foundry"] .topbar, html[data-appearance="Halloween"] .topbar, html[data-appearance="Diwali"] .topbar, html[data-appearance="Aurora"] .topbar { color:#1b2430; }
+  html[data-appearance="Foundry"] .topbar .logo, html[data-appearance="Halloween"] .topbar .logo, html[data-appearance="Diwali"] .topbar .logo, html[data-appearance="Aurora"] .topbar .logo,
+  html[data-appearance="Foundry"] .topbar-org, html[data-appearance="Halloween"] .topbar-org, html[data-appearance="Diwali"] .topbar-org, html[data-appearance="Aurora"] .topbar-org,
+  html[data-appearance="Foundry"] .topbar-org select, html[data-appearance="Halloween"] .topbar-org select, html[data-appearance="Diwali"] .topbar-org select, html[data-appearance="Aurora"] .topbar-org select,
+  html[data-appearance="Foundry"] .topnav-btn, html[data-appearance="Halloween"] .topnav-btn, html[data-appearance="Diwali"] .topnav-btn, html[data-appearance="Aurora"] .topnav-btn,
+  html[data-appearance="Foundry"] .topbar-icon, html[data-appearance="Halloween"] .topbar-icon, html[data-appearance="Diwali"] .topbar-icon, html[data-appearance="Aurora"] .topbar-icon,
+  html[data-appearance="Foundry"] .profile-button, html[data-appearance="Halloween"] .profile-button, html[data-appearance="Diwali"] .profile-button, html[data-appearance="Aurora"] .profile-button,
+  html[data-appearance="Foundry"] .mobile-menu-btn, html[data-appearance="Halloween"] .mobile-menu-btn, html[data-appearance="Diwali"] .mobile-menu-btn, html[data-appearance="Aurora"] .mobile-menu-btn { color:#1b2430; }
+  html[data-appearance="Foundry"] .topnav-btn.on, html[data-appearance="Halloween"] .topnav-btn.on, html[data-appearance="Diwali"] .topnav-btn.on, html[data-appearance="Aurora"] .topnav-btn.on { box-shadow:inset 0 -3px 0 #1b2430; }
+
+  html[data-theme="dark"] .widget, html[data-theme="dark"] .status-tile, html[data-theme="dark"] .setup-card, html[data-theme="dark"] .quick-links, html[data-theme="dark"] .report-card, html[data-theme="dark"] .settings-group, html[data-theme="dark"] .create-menu, html[data-theme="dark"] .search-panel, html[data-theme="dark"] .topnav-dd { background:#252b35; color:var(--ink); border-color:var(--line); }
+  @media (max-width:1100px) {
+    .topnav-btn { padding:16px 8px; font-size:13px; }
+    .widget-grid, .status-tiles { grid-template-columns:1fr 1fr; }
+    .overview-layout { grid-template-columns:1fr; }
+  }
+  @media (max-width:900px) {
+    .topnav { display:none; }
+    .topbar { padding:0 10px; gap:6px; }
+    .topbar-brand { min-width:0; margin-right:0; }
+    .topbar-org select { max-width:42vw; }
+    .topnav.mobile-open { display:flex; flex-direction:column; flex-wrap:nowrap; align-items:stretch; position:absolute; left:0; right:0; top:100%; background:var(--accent, #1f6f5c); padding:8px; max-height:70vh; overflow:auto; z-index:45; }
+    .topnav.mobile-open .topnav-item { width:100%; }
+    .topnav.mobile-open .topnav-btn { width:100%; text-align:left; padding:12px; }
+    .topnav.mobile-open .topnav-dd { position:static; display:none; box-shadow:none; border:0; background:rgba(255,255,255,.08); }
+    .topnav.mobile-open .topnav-item.open > .topnav-dd { display:block; }
+    .topnav.mobile-open .topnav-dd button { color:#fff; }
+    .mobile-menu-btn { display:grid !important; position:static; width:36px; height:36px; border:0; border-radius:8px; background:rgba(255,255,255,.12); color:#fff; place-items:center; margin-right:4px; }
+    .widget-grid, .status-tiles { grid-template-columns:1fr; }
+    .xero-home, .settings-hub { padding-left:16px; padding-right:16px; }
+  }
+
 </style>
 </head>
 <body>
 <div class="app">
-<button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-controls="rail" aria-expanded="false" aria-label="Open menu" title="Open menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-<button type="button" class="rail-backdrop" id="railBackdrop" aria-label="Close menu" hidden></button>
-<aside class="rail" id="rail">
-  <div class="rail-head">
-    <div class="logo" title="JournalBot Books">JB</div>
-    <div class="brand-text">JournalBot Books</div>
+<header class="topbar" id="topbar">
+  <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-controls="topnav" aria-expanded="false" aria-label="Open menu" title="Open menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <div class="topbar-brand">
+    <div class="logo" title="JournalBot">JB</div>
+    <label class="topbar-org" title="Client books">
+      <select id="client" aria-label="Client"></select>
+    </label>
   </div>
-  <nav id="tabs" class="rail-sections" aria-label="Books sections">
-    <button data-section="chat" title="Chat" data-i18n-attr="title:nav.chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v12H9l-5 4z"/><path d="M8 9h8M8 12h5"/></svg><span class="label" data-i18n="nav.chat">Chat</span></button>
-    <button data-section="overview" title="Dashboard" data-i18n-attr="title:nav.dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 6-7"/></svg><span class="label" data-i18n="nav.dashboard">Dashboard</span></button>
-    <button data-section="clients" title="Clients" data-i18n-attr="title:nav.clients"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M8 5V3h8v2M3 11h18"/></svg><span class="label" data-i18n="nav.clients">Clients</span></button>
-    <button data-section="sales" title="Sales" data-i18n-attr="title:nav.sales"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6"/><path d="M9 12h6"/></svg><span class="label" data-i18n="nav.sales">Sales</span></button>
-    <button data-section="purchases" title="Purchases" data-i18n-attr="title:nav.purchases"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6.5 12h.01"/><path d="M17.5 12h.01"/></svg><span class="label" data-i18n="nav.purchases">Purchases</span></button>
-    <button data-section="banking" title="Banking" data-i18n-attr="title:nav.banking"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10l9-6 9 6"/><path d="M5 10v8"/><path d="M9 10v8"/><path d="M15 10v8"/><path d="M19 10v8"/><path d="M3 21h18"/></svg><span class="label" data-i18n="nav.banking">Banking</span></button>
-    <button data-section="accounting" title="Accounting" data-i18n-attr="title:nav.accounting"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><path d="M9 8h6"/></svg><span class="label" data-i18n="nav.accounting">Accounting</span></button>
-    <button data-section="reports" title="Reports" data-i18n-attr="title:nav.reports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5"/><path d="M4 19h17"/><path d="M7 15l4-4 3 2 6-7"/></svg><span class="label" data-i18n="nav.reports">Reports</span></button>
-  </nav>
-  <nav id="old-tabs" hidden style="display:none">
-    <button data-tab="journal" title="Journal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><path d="M9 8h6"/></svg><span class="label">Journal</span></button>
-    <button data-tab="ledger" title="General ledger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19a2 2 0 0 0 2 2h13"/><path d="M9 3v16"/></svg><span class="label">General ledger</span></button>
-    <button data-tab="tb" title="Trial balance"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18"/><path d="M5 7h14"/><path d="M5 7l-3 6h6z"/><path d="M19 7l-3 6h6z"/><path d="M8 21h8"/></svg><span class="label">Trial balance</span></button>
-    <button data-tab="pl" title="Profit &amp; loss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg><span class="label">Profit &amp; loss</span></button>
-    <button data-tab="bs" title="Balance sheet"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/><path d="M3 10h18"/></svg><span class="label">Balance sheet</span></button>
-    <button data-tab="coa" title="Chart of accounts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3.5 6h.01"/><path d="M3.5 12h.01"/><path d="M3.5 18h.01"/></svg><span class="label">Chart of accounts</span></button>
-    <div class="group">Sales &amp; purchases</div>
-    <button data-tab="invoices" title="Invoices"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6"/><path d="M9 12h6"/></svg><span class="label">Invoices</span></button>
-    <button data-tab="bills" title="Bills"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6.5 12h.01"/><path d="M17.5 12h.01"/></svg><span class="label">Bills</span></button>
-    <div class="group">Ageing &amp; bank</div>
-    <button data-tab="ar" title="Receivables ageing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 21h16"/></svg><span class="label">Receivables ageing</span></button>
-    <button data-tab="ap" title="Payables ageing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3"/><path d="M7 8l5-5 5 5"/><path d="M4 21h16"/></svg><span class="label">Payables ageing</span></button>
-    <button data-tab="bank" title="Bank reconciliation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10l9-6 9 6"/><path d="M5 10v8"/><path d="M9.5 10v8"/><path d="M14.5 10v8"/><path d="M19 10v8"/><path d="M3 21h18"/></svg><span class="label">Bank reconciliation</span></button>
-  </nav>
-  <div class="rail-foot">
-    <label class="rail-client"><svg class="rail-client-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg><select id="client" aria-label="Client"></select></label>
-    <button type="button" class="admin-button" id="adminToggle" aria-label="Admin" title="Admin" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v5c0 5 3.2 8 8 10 4.8-2 8-5 8-10V6z"/><path d="M9 12l2 2 4-4"/></svg><span>Admin</span></button>
+  <nav id="topnav" class="topnav" aria-label="Main"></nav>
+  <div class="topbar-right">
+    <button type="button" class="topbar-icon" id="createToggle" aria-expanded="false" aria-controls="createMenu" title="Create new" aria-label="Create new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button type="button" class="topbar-icon" id="searchToggle" aria-expanded="false" aria-controls="searchPanel" title="Search" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-3.5-3.5"/></svg></button>
+    <button type="button" class="admin-button topbar-icon" id="adminToggle" aria-label="Admin" title="Admin" hidden><svg viewBox="0 0 24 24"><path d="M12 3 4 6v5c0 5 3.2 8 8 10 4.8-2 8-5 8-10V6z"/><path d="M9 12l2 2 4-4"/></svg></button>
     <div class="profile-wrap">
       <div class="profile-menu" id="profileMenu" role="menu" hidden>
         <a href="/change-password" role="menuitem" data-menu-label="profile">My Profile</a>
         <button type="button" role="menuitem" data-books-panel="settings" data-menu-label="settings">Settings</button>
+        <button type="button" role="menuitem" data-jump="settings_hub">Organisation settings</button>
         <button type="button" role="menuitem" data-books-panel="notifications" data-menu-label="notifications">Notification</button>
         <div class="menu-divider"></div>
         <div class="profile-menu-language" role="group" aria-label="Language"><span data-menu-label="language">Language</span><span class="language-options"><button type="button" data-language="en" class="active">EN</button><button type="button" data-language="tc">繁中</button></span></div>
@@ -679,8 +775,18 @@
       </button>
     </div>
   </div>
+  <div class="create-menu" id="createMenu" hidden></div>
+  <div class="search-panel" id="searchPanel" hidden>
+    <input id="globalSearchInput" type="search" placeholder="Search contacts and transactions" aria-label="Search contacts and transactions" />
+    <div class="search-results" id="searchResults"></div>
+  </div>
+</header>
+<aside class="rail" id="rail" hidden aria-hidden="true">
+  <nav id="tabs" class="rail-sections" hidden></nav>
+  <div class="rail-foot" hidden><label class="rail-client"><select id="clientLegacy" aria-hidden="true"></select></label></div>
 </aside>
-<button class="rail-toggle" id="railToggle" type="button" aria-label="Collapse or expand the menu" title="Collapse or expand the menu" data-i18n-attr="aria-label:rail.toggle;title:rail.toggle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+<button class="rail-toggle" id="railToggle" type="button" hidden aria-hidden="true"></button>
+<button type="button" class="rail-backdrop" id="railBackdrop" hidden aria-hidden="true"></button>
 <div class="content">
 <h1 id="pageTitle" class="page-title"></h1>
 <div class="page-filters">
@@ -722,19 +828,40 @@
 const $ = (id) => document.getElementById(id);
 let tab = "dashboard";
 let fileFolder = null;
-let activeSection = "overview";
+let activeSection = "home";
 let expandedSection = null;
 let clientList = [];
 const documentFilters = { invoices:{status:"", payment:""}, bills:{status:"", payment:"", search:""} };
 const sections = [
-  { id:"chat", directTab:"chat", tabs:[] },
-  { id:"overview", directTab:"dashboard", tabs:[] },
-  { id:"clients", tabs:[["clients","nav.clientList"],["files","nav.files"]] },
-  { id:"sales", tabs:[["invoices","nav.invoices"]] },
-  { id:"purchases", tabs:[["bills","nav.bills"]] },
-  { id:"banking", tabs:[["bank","nav.bank"]] },
-  { id:"accounting", tabs:[["journal","nav.journal"],["ledger","nav.ledger"],["coa","nav.coa"]] },
-  { id:"reports", tabs:[["pl","nav.pl"],["bs","nav.bs"],["tb","nav.tb"],["ar","nav.ar"],["ap","nav.ap"]] },
+  { id:"home", label:"Home", directTab:"dashboard", tabs:[] },
+  { id:"sales", label:"Sales", tabs:[
+    ["sales_overview","Sales overview"],["invoices","Invoices"],["repeating_invoices","Repeating invoices"],
+    ["credit_notes_sales","Credit notes"],["statements","Statements"],["quotes","Quotes"],
+    ["products","Products and services"],["customers","Customers"],["online_payments","Online payments"]
+  ]},
+  { id:"purchases", label:"Purchases", tabs:[
+    ["purchases_overview","Purchases overview"],["bills","Bills"],["repeating_bills","Repeating bills"],
+    ["credit_notes_purchase","Credit notes"],["purchase_orders","Purchase orders"],["expenses","Expenses"],["suppliers","Suppliers"]
+  ]},
+  { id:"reporting", label:"Reporting", tabs:[
+    ["reports_home","All reports"],["pl","Profit and Loss"],["bs","Balance Sheet"],["tb","Trial Balance"],
+    ["ledger","General Ledger"],["journal_report","Journal Report"],["ar","Aged Receivables"],["ap","Aged Payables"],
+    ["cash_summary","Cash Summary"],["business_snapshot","Business snapshot"],["short_cash","Short-term cash flow"],
+    ["executive_summary","Executive Summary"],["sales_tax","Sales Tax Report"]
+  ]},
+  { id:"accounting", label:"Accounting", tabs:[
+    ["bank_accounts","Bank accounts"],["bank_rules","Bank rules"],["bank","Bank reconciliation"],
+    ["files","Documents"],["coa","Chart of accounts"],["fixed_assets","Fixed assets"],
+    ["journal","Manual journals"],["repeating_journals","Repeating journals"]
+  ]},
+  { id:"tax", label:"Tax", tabs:[["tax_rates","Tax rates"],["tax_settings","Tax settings"],["sales_tax","Sales tax summary"],["sales_tax_audit","Sales tax audit"],["tax_returns","Tax returns"],["profits_tax","Profits tax provision"]] },
+  { id:"contacts", label:"Contacts", tabs:[
+    ["contacts_all","All contacts"],["customers","Customers"],["suppliers","Suppliers"],
+    ["contacts_archived","Archived"],["contact_groups","Groups"]
+  ]},
+  { id:"projects", label:"Projects", tabs:[["projects","All projects"],["time_entries","Time entries"],["staff_time","Staff time overview"]] },
+  { id:"chat", label:"Chat", directTab:"chat", tabs:[] },
+  { id:"clients", label:"Clients", tabs:[["clients","Client list"],["files","Files"]] },
 ];
 const api = async (tool, params = {}) => {
   const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== "" && v !== null));
@@ -767,7 +894,7 @@ function applyAppearance() {
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyAppearance);
 function applySiteSettings() {
   applyAppearance();
-  document.querySelector('.brand-text').textContent = siteSettings.name;
+  const brandText = document.querySelector('.brand-text'); if (brandText) brandText.textContent = siteSettings.name;
   const logo = document.querySelector('.logo');
   logo.textContent = '';
   if (siteSettings.logo) { const img = document.createElement('img'); img.src = siteSettings.logo; img.alt = ''; logo.append(img); }
@@ -1049,8 +1176,26 @@ function syncRailNav() {
   document.querySelectorAll("#tabs [data-section]").forEach((button) => button.classList.toggle("on", button.dataset.section === activeSection));
   document.querySelectorAll(".rail-subnav [data-tab]").forEach((button) => button.classList.toggle("on", button.dataset.tab === tab));
 }
-function selectTab(nextTab) {
-  const section = sections.find((item) => item.directTab === nextTab || item.tabs.some(([id]) => id === nextTab));
+function sectionOwnsTab(section, id) {
+  if (!section) return false;
+  if (section.directTab === id || section.tabs.some(([tid]) => tid === id)) return true;
+  // Contact detail is not a menu item; it belongs to whichever section opened the contact.
+  return id === "contact_detail" && ["contacts", "sales", "purchases"].includes(section.id);
+}
+function selectTab(nextTab, preferredSection) {
+  // Several sections share tab ids (customers, suppliers, files). Prefer the section the
+  // user clicked in, then the section already open, then the first section that lists the tab.
+  let section = null;
+  if (preferredSection) {
+    const cand = sections.find((item) => item.id === preferredSection);
+    if (sectionOwnsTab(cand, nextTab)) section = cand;
+  }
+  if (!section) {
+    const current = sections.find((item) => item.id === activeSection);
+    if (sectionOwnsTab(current, nextTab)) section = current;
+  }
+  if (!section && nextTab === "contact_detail") section = sections.find((item) => item.id === "contacts");
+  if (!section) section = sections.find((item) => item.directTab === nextTab || item.tabs.some(([id]) => id === nextTab));
   if (!section) return;
   const sectionChanged = activeSection !== section.id;
   activeSection = section.id;
@@ -1533,7 +1678,7 @@ async function render() {
   if (showingChat) { if (!$('chatFrame').getAttribute('src')) $('chatFrame').src = '/'; syncPageChrome(); return; }
   $('main').classList.toggle('report-page', ['pl','bs','tb','ar','ap','ledger','coa'].includes(tab));
   // Keep the shared date control alive when the invoice list is re-rendered.
-  if ($('dateRangePicker').parentElement !== $('datePickers')) $('datePickers').prepend($('dateRangePicker'));
+  if ($('dateRangePicker') && $('datePickers') && $('dateRangePicker').parentElement !== $('datePickers')) $('datePickers').prepend($('dateRangePicker'));
   syncPageChrome();
   const client = $("client").value;
   if (client) rememberClient(client);
@@ -1834,7 +1979,7 @@ const closeDateRange = () => { dateRangePopover.hidden = true; dateRangeToggle.s
 dateRangeToggle.addEventListener("click", (ev) => { ev.stopPropagation(); dateRangePopover.hidden = !dateRangePopover.hidden; dateRangeToggle.setAttribute("aria-expanded", String(!dateRangePopover.hidden)); });
 dateRangePopover.addEventListener("click", (ev) => ev.stopPropagation());
 $("dateRangeDone").addEventListener("click", closeDateRange);
-document.addEventListener("click", (ev) => { if (!$("dateRangePicker").contains(ev.target)) closeDateRange(); });
+document.addEventListener("click", (ev) => { const picker = $("dateRangePicker"); if (!picker || !picker.contains(ev.target)) closeDateRange(); });
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeDateRange(); });
 document.getElementById("tabs").addEventListener("click", (ev) => {
   const b = ev.target.closest("[data-section]"); if (!b) return;
@@ -1852,7 +1997,7 @@ document.getElementById("tabs").addEventListener("click", (ev) => {
   } else selectTab(section.tabs[0][0]);
 });
 document.getElementById("tabs").addEventListener("click", (ev) => {
-  const b = ev.target.closest(".rail-subnav [data-tab]"); if (b) selectTab(b.dataset.tab);
+  const b = ev.target.closest(".rail-subnav [data-tab]"); if (b) selectTab(b.dataset.tab, expandedSection);
 });
 document.getElementById("main").addEventListener("click", (ev) => {
   const folder = ev.target.closest('[data-file-folder]');
@@ -2079,5 +2224,15 @@ function renderPanel(kind) {
   }
 }
 </script>
+<script src="/books/xero-nav.js"></script>
+<script src="/books/xero-pages.js"></script>
+<script src="/books/xero-crud.js"></script>
+<script src="/books/xero-sales.js"></script>
+<script src="/books/xero-purchases.js"></script>
+<script src="/books/xero-reporting.js"></script>
+<script src="/books/xero-accounting.js"></script>
+<script src="/books/xero-contacts.js"></script>
+<script src="/books/xero-tax.js"></script>
+<script src="/books/xero-projects.js"></script>
 </body>
 </html>

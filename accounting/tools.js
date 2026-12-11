@@ -1,11 +1,23 @@
 // The accounting tools the JournalBot bots can call (MCP), shared by the HTTP and stdio transports.
 import { Trade } from "./trade.js";
 import { BankRec } from "./bankrec.js";
+import { createXeroApi } from "./xero.js";
+import { BankRules } from "./bankrules.js";
+import { FixedAssets } from "./assets.js";
 
 // Invoices/bills/ageing and bank reconciliation are built on top of the journal ledger.
 const extras = new WeakMap();
 function mods(ledger) {
-  if (!extras.has(ledger)) extras.set(ledger, { trade: new Trade(ledger), bank: new BankRec(ledger) });
+  if (!extras.has(ledger)) {
+    const trade = new Trade(ledger);
+    const bank = new BankRec(ledger);
+    bank.setTradeModule({ Trade });
+    const assets = new FixedAssets(ledger);
+    bank._assets = assets;
+    const rules = new BankRules(ledger, bank);
+    const xero = createXeroApi(ledger);
+    extras.set(ledger, { trade, bank, xero, rules, assets });
+  }
   return extras.get(ledger);
 }
 const lineSchema = {
@@ -67,7 +79,10 @@ export const TOOLS = [
     inputSchema: { type: "object", properties: { client, name: { type: "string" }, type: { type: "string", enum: ["customer", "supplier", "both"] } }, required: ["client", "name", "type"] } },
   { name: "list_contacts", description: "List a client's customers and suppliers.",
     inputSchema: { type: "object", properties: { client, type: { type: "string", enum: ["customer", "supplier", "both"] } }, required: ["client"] } },
-  { name: "update_contact", description: "Rename a contact that has no invoices or bills.", inputSchema: { type: "object", properties: { client, id: { type: "integer" }, name: { type: "string" } }, required: ["client", "id", "name"] } },
+  { name: "update_contact", description: "Update a contact's name, type, addresses, bank details, defaults or credit limit.", inputSchema: { type: "object", properties: { client, id: { type: "integer" }, name: { type: "string" }, type: { type: "string", enum: ["customer", "supplier", "both"] } }, required: ["client", "id"] } },
+  { name: "get_contact", description: "Show one contact with balances, groups and recent activity.", inputSchema: { type: "object", properties: { client, id: { type: "integer" }, as_of: { type: "string" } }, required: ["client", "id"] } },
+  { name: "merge_contacts", description: "Merge a duplicate contact into another. Re-points invoices, bills, quotes, POs and groups; keeps the destination contact.", inputSchema: { type: "object", properties: { client, from_id: { type: "integer" }, into_id: { type: "integer" } }, required: ["client", "from_id", "into_id"] } },
+  { name: "add_contacts_to_group", description: "Add contacts to a contact group.", inputSchema: { type: "object", properties: { client, group_id: { type: "integer" }, contact_ids: { type: "array", items: { type: "integer" } } }, required: ["client", "group_id", "contact_ids"] } },
   { name: "delete_contact", description: "Remove a customer or supplier with no related documents.", inputSchema: { type: "object", properties: { client, id: { type: "integer" }, type: { type: "string", enum: ["customer", "supplier"] } }, required: ["client", "id", "type"] } },
 
   // ---------- sales invoices ----------
@@ -135,6 +150,94 @@ export const TOOLS = [
   { name: "bank_reconciliation", description: "Bank reconciliation as of a date: balance per books, balance per bank statement (from the statement lines recorded), unmatched book items, unmatched statement items, and whether it reconciles.",
     inputSchema: { type: "object", properties: { client, bank_account: bankAcct, as_of: date("As of"),
       statement_closing_balance: { type: "number", description: "Optional: the closing balance printed on the bank statement, to check that all statement lines were recorded" } }, required: ["client"] } },
+  { name: "get_org_settings", description: "Organisation details and financial settings.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" } }, required: ["client"] } },
+  { name: "update_org_settings", description: "Update organisation or financial settings.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" } }, required: ["client"] } },
+  { name: "list_tax_rates", description: "List tax rates.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" } }, required: ["client"] } },
+  { name: "add_tax_rate", description: "Add a tax rate with optional components.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, name: { type: "string" }, rate: { type: "number" }, kind: { type: "string" }, components: { type: "array" }, active: { type: "boolean" } }, required: ["client", "name"] } },
+  { name: "update_tax_rate", description: "Update a tax rate or its components.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" }, name: { type: "string" }, rate: { type: "number" }, kind: { type: "string" }, components: { type: "array" }, active: { type: "boolean" } }, required: ["client", "id"] } },
+  { name: "delete_tax_rate", description: "Delete a tax rate not in use.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" } }, required: ["client", "id"] } },
+  { name: "get_tax_settings", description: "Tax basis, IDs, period and defaults.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" } }, required: ["client"] } },
+  { name: "update_tax_settings", description: "Update tax financial settings.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" } }, required: ["client"] } },
+  { name: "sales_tax_summary", description: "Sales tax summary by rate, component or account type.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, from: { type: "string" }, to: { type: "string" }, group_by: { type: "string" }, basis: { type: "string" } }, required: ["client"] } },
+  { name: "sales_tax_audit", description: "Sales tax audit line drilldown.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, from: { type: "string" }, to: { type: "string" }, basis: { type: "string" }, tax_rate_id: { type: "integer" } }, required: ["client"] } },
+  { name: "list_tax_returns", description: "List draft and published tax return snapshots.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" } }, required: ["client"] } },
+  { name: "get_tax_return", description: "Get a tax return snapshot.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" } }, required: ["client", "id"] } },
+  { name: "save_tax_return_draft", description: "Save a draft tax return snapshot for a period.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, from: { type: "string" }, to: { type: "string" }, basis: { type: "string" }, group_by: { type: "string" }, note: { type: "string" }, id: { type: "integer" } }, required: ["client", "from", "to"] } },
+  { name: "publish_tax_return", description: "Publish a draft tax return as an immutable snapshot.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" } }, required: ["client", "id"] } },
+  { name: "profits_tax_provision", description: "Post Hong Kong profits tax provision journal to 5700/2300.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, year_end: { type: "string" }, amount: { type: "number" }, date: { type: "string" }, memo: { type: "string" } }, required: ["client", "amount"] } },
+  { name: "list_tracking_categories", description: "List tracking categories.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" } }, required: ["client"] } },
+  { name: "add_tracking_category", description: "Add a tracking category.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, name: { type: "string" }, options: { type: "array", items: { type: "string" } } }, required: ["client", "name"] } },
+  { name: "list_products", description: "List products and services.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" } }, required: ["client"] } },
+  { name: "add_product", description: "Add a product or service.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, name: { type: "string" }, code: { type: "string" }, kind: { type: "string" }, sales_price: { type: "number" }, purchase_price: { type: "number" } }, required: ["client", "name"] } },
+  { name: "list_contact_groups", description: "List contact groups.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" } }, required: ["client"] } },
+  { name: "add_contact_group", description: "Add a contact group.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, name: { type: "string" }, contact_ids: { type: "array", items: { type: "integer" } } }, required: ["client", "name"] } },
+  { name: "archive_contact", description: "Archive or restore a contact.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" }, archived: { type: "boolean" } }, required: ["client", "id"] } },
+  { name: "list_archived_contacts", description: "List archived contacts.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" } }, required: ["client"] } },
+  { name: "list_quotes", description: "List sales quotes.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, status: { type: "string" } }, required: ["client"] } },
+  { name: "draft_quote", description: "Create a draft quote.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, contact: {}, number: { type: "string" }, date: { type: "string" }, expiry_date: { type: "string" }, memo: { type: "string" }, lines: { type: "array" } }, required: ["client", "contact", "lines"] } },
+  { name: "update_quote_status", description: "Update quote status.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, number: { type: "string" }, status: { type: "string" } }, required: ["client", "number", "status"] } },
+  { name: "list_purchase_orders", description: "List purchase orders.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, status: { type: "string" } }, required: ["client"] } },
+  { name: "draft_purchase_order", description: "Create a draft purchase order.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, contact: {}, number: { type: "string" }, date: { type: "string" }, delivery_date: { type: "string" }, memo: { type: "string" }, lines: { type: "array" } }, required: ["client", "contact", "lines"] } },
+  { name: "update_purchase_order_status", description: "Update purchase order status.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, number: { type: "string" }, status: { type: "string" } }, required: ["client", "number", "status"] } },
+  { name: "list_credit_notes", description: "List credit notes.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, kind: { type: "string" } }, required: ["client"] } },
+  { name: "draft_credit_note", description: "Create a draft credit note.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, kind: { type: "string" }, contact: {}, number: { type: "string" }, date: { type: "string" }, memo: { type: "string" }, lines: { type: "array" } }, required: ["client", "kind", "contact", "lines"] } },
+  { name: "issue_credit_note", description: "Issue a draft credit note.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, number: { type: "string" }, kind: { type: "string" } }, required: ["client", "number", "kind"] } },
+  { name: "list_bank_rules", description: "List bank rules.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" } }, required: ["client"] } },
+  { name: "add_bank_rule", description: "Add a bank rule.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, name: { type: "string" }, match_value: { type: "string" }, account_code: { type: "string" }, match_field: { type: "string" }, match_type: { type: "string" }, direction: { type: "string" }, contact_name: { type: "string" } }, required: ["client", "name", "account_code"] } },
+  { name: "delete_bank_rule", description: "Delete a bank rule.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" } }, required: ["client", "id"] } },
+  { name: "list_fixed_assets", description: "List fixed assets.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" } }, required: ["client"] } },
+  { name: "add_fixed_asset", description: "Register a fixed asset.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, name: { type: "string" }, purchase_date: { type: "string" }, purchase_price: { type: "number" }, useful_life_years: { type: "number" } }, required: ["client", "name"] } },
+  { name: "list_projects", description: "List projects with optional status filter (draft, in_progress, closed).", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, status: { type: "string" }, assigned: { type: "string" } }, required: ["client"] } },
+  { name: "get_project", description: "Get one project with tasks, expenses, time, profitability.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" } }, required: ["client", "id"] } },
+  { name: "add_project", description: "Add a project linked to a contact.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, name: { type: "string" }, contact: {}, deadline: { type: "string" }, estimate_hours: { type: "number" }, estimate_amount: { type: "number" }, estimate_from_tasks: { type: "boolean" }, status: { type: "string" }, visibility: { type: "string" } }, required: ["client", "name", "contact"] } },
+  { name: "update_project", description: "Update project fields.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" }, name: { type: "string" }, contact: {}, deadline: { type: "string" }, estimate_amount: { type: "number" }, estimate_from_tasks: { type: "boolean" }, status: { type: "string" }, visibility: { type: "string" } }, required: ["client", "id"] } },
+  { name: "update_project_status", description: "Update project status.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" }, status: { type: "string" } }, required: ["client", "id", "status"] } },
+  { name: "duplicate_project", description: "Duplicate a project.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" } }, required: ["client", "id"] } },
+  { name: "delete_project", description: "Delete a project if it has no linked invoices.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" } }, required: ["client", "id"] } },
+  { name: "list_time_entries", description: "List time entries.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, project_id: { type: "integer" }, from: { type: "string" }, to: { type: "string" }, staff_name: { type: "string" } }, required: ["client"] } },
+  { name: "add_time_entry", description: "Add a time entry.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, project_id: { type: "integer" }, task_id: { type: "integer" }, staff_name: { type: "string" }, date: { type: "string" }, hours: { type: "number" }, description: { type: "string" }, billable: { type: "boolean" }, start_time: { type: "string" }, end_time: { type: "string" } }, required: ["client", "project_id"] } },
+  { name: "update_time_entry", description: "Update a time entry.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" }, task_id: { type: "integer" }, staff_name: { type: "string" }, date: { type: "string" }, hours: { type: "number" }, description: { type: "string" }, billable: { type: "boolean" }, start_time: { type: "string" }, end_time: { type: "string" } }, required: ["client", "id"] } },
+  { name: "delete_time_entry", description: "Delete a time entry.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" } }, required: ["client", "id"] } },
+  { name: "mark_time_invoiced", description: "Mark time entries as invoiced.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, project_id: { type: "integer" }, task_id: { type: "integer" }, time_entry_ids: { type: "array", items: { type: "integer" } }, document_id: { type: "integer" } }, required: ["client", "project_id"] } },
+  { name: "staff_time_overview", description: "Staff time overview.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, from: { type: "string" }, to: { type: "string" } }, required: ["client"] } },
+  { name: "add_project_task", description: "Add a task to a project.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, project_id: { type: "integer" }, name: { type: "string" }, charge_type: { type: "string" }, rate: { type: "number" }, estimated_hours: { type: "number" }, fixed_amount: { type: "number" } }, required: ["client", "project_id", "name"] } },
+  { name: "update_project_task", description: "Update a project task.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" }, name: { type: "string" }, charge_type: { type: "string" }, rate: { type: "number" }, estimated_hours: { type: "number" }, fixed_amount: { type: "number" } }, required: ["client", "id"] } },
+  { name: "delete_project_task", description: "Delete a project task.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" } }, required: ["client", "id"] } },
+  { name: "add_project_expense", description: "Add a project expense or estimated expense.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, project_id: { type: "integer" }, name: { type: "string" }, kind: { type: "string" }, date: { type: "string" }, quantity: { type: "number" }, cost_unit: { type: "number" }, charge_type: { type: "string" }, markup_pct: { type: "number" }, charge_amount: { type: "number" } }, required: ["client", "project_id"] } },
+  { name: "update_project_expense", description: "Update a project expense.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" }, name: { type: "string" }, date: { type: "string" }, quantity: { type: "number" }, cost_unit: { type: "number" }, charge_type: { type: "string" }, markup_pct: { type: "number" }, charge_amount: { type: "number" } }, required: ["client", "id"] } },
+  { name: "delete_project_expense", description: "Delete a project expense.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" } }, required: ["client", "id"] } },
+  { name: "assign_project_staff", description: "Assign staff names to a project.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, project_id: { type: "integer" }, staff_names: { type: "array", items: { type: "string" } } }, required: ["client", "project_id"] } },
+  { name: "list_staff_cost_rates", description: "List staff cost rates.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" } }, required: ["client"] } },
+  { name: "update_staff_cost_rate", description: "Set a staff hourly cost rate.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, staff_name: { type: "string" }, hourly_cost: { type: "number" } }, required: ["client", "staff_name"] } },
+  { name: "invoice_project", description: "Create a DRAFT sales invoice linked to a project. Does not issue.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, project_id: { type: "integer" }, mode: { type: "string" }, amount: { type: "number" }, percent: { type: "number" }, memo: { type: "string" } }, required: ["client", "project_id"] } },
+  { name: "quote_project", description: "Create a DRAFT quote linked to a project.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, project_id: { type: "integer" }, memo: { type: "string" } }, required: ["client", "project_id"] } },
+  { name: "list_expenses", description: "List expenses.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, status: { type: "string" } }, required: ["client"] } },
+  { name: "add_expense", description: "Add an expense.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, date: { type: "string" }, description: { type: "string" }, amount: { type: "number" }, account_code: { type: "string" } }, required: ["client", "amount"] } },
+  { name: "update_expense_status", description: "Update expense status.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" }, status: { type: "string" } }, required: ["client", "id", "status"] } },
+  { name: "list_repeating", description: "List repeating schedules.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, kind: { type: "string" } }, required: ["client"] } },
+  { name: "add_repeating", description: "Add a repeating schedule.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, kind: { type: "string" }, name: { type: "string" }, every_n: { type: "integer" }, unit: { type: "string" }, next_date: { type: "string" }, end_date: { type: "string" }, payload: { type: "object" } }, required: ["client", "kind", "next_date"] } },
+  { name: "delete_repeating", description: "Delete a repeating schedule.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" } }, required: ["client", "id"] } },
+  { name: "get_homepage_widgets", description: "Homepage widget settings.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" } }, required: ["client"] } },
+  { name: "set_homepage_widgets", description: "Show or hide homepage widgets.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, widgets: { type: "array" } }, required: ["client", "widgets"] } },
+  { name: "list_currencies", description: "List currencies.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" } }, required: ["client"] } },
+  { name: "add_currency", description: "Add or update a currency.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, code: { type: "string" }, rate: { type: "number" } }, required: ["client", "code"] } },
+  { name: "sales_tax_report", description: "Sales tax report.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, from: { type: "string" }, to: { type: "string" } }, required: ["client"] } },
+  { name: "business_snapshot", description: "Business snapshot.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, as_of: { type: "string" }, from: { type: "string" } }, required: ["client"] } },
+  { name: "cash_summary", description: "Cash summary.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, from: { type: "string" }, to: { type: "string" } }, required: ["client"] } },
+  { name: "short_term_cash_flow", description: "Short-term cash flow.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, as_of: { type: "string" } }, required: ["client"] } },
+  { name: "global_search", description: "Search contacts and transactions.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, q: { type: "string" } }, required: ["client", "q"] } },
+  { name: "money_transfer", description: "Transfer between bank accounts.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, date: { type: "string" }, amount: { type: "number" }, from_account: { type: "string" }, to_account: { type: "string" }, memo: { type: "string" } }, required: ["client", "amount", "from_account", "to_account"] } },
+  { name: "spend_money", description: "Spend money from bank.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, date: { type: "string" }, amount: { type: "number" }, bank_account: { type: "string" }, expense_account: { type: "string" }, contact: { type: "string" }, memo: { type: "string" } }, required: ["client", "amount", "bank_account", "expense_account"] } },
+  { name: "receive_money", description: "Receive money into bank.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, date: { type: "string" }, amount: { type: "number" }, bank_account: { type: "string" }, income_account: { type: "string" }, contact: { type: "string" }, memo: { type: "string" } }, required: ["client", "amount", "bank_account", "income_account"] } },
+  { name: "journal_report", description: "Journal report.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, from: { type: "string" }, to: { type: "string" } }, required: ["client"] } },
+  { name: "cash_flow_statement", description: "Statement of cash flows (direct method) with operating, investing and financing.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, from: { type: "string" }, to: { type: "string" } }, required: ["client"] } },
+  { name: "list_budgets", description: "List budgets by account and period.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, period: { type: "string" } }, required: ["client"] } },
+  { name: "upsert_budget", description: "Create or update a budget amount for an account and period (YYYY or YYYY-MM).", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, account_code: { type: "string" }, period: { type: "string" }, amount: { type: "number" } }, required: ["client", "account_code", "period", "amount"] } },
+  { name: "delete_budget", description: "Delete a budget row.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, account_code: { type: "string" }, period: { type: "string" } }, required: ["client", "account_code", "period"] } },
+  { name: "list_saved_reports", description: "List saved custom reports for a client.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, status: { type: "string" } }, required: ["client"] } },
+  { name: "save_saved_report", description: "Save a custom report definition on the server.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, name: { type: "string" }, tab: { type: "string" }, status: { type: "string" }, from: { type: "string" }, to: { type: "string" }, compare: { type: "string" }, mode: { type: "string" } }, required: ["client", "name", "tab"] } },
+  { name: "delete_saved_report", description: "Delete a saved custom report.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" } }, required: ["client", "id"] } },
+  { name: "setup_guide_status", description: "Setup guide progress.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" } }, required: ["client"] } },
 ];
 
 export function callTool(ledger, name, a = {}) {
@@ -143,7 +246,7 @@ export function callTool(ledger, name, a = {}) {
     case "create_client": return ledger.createClient(a.name, a.currency);
     case "rename_client": return ledger.renameClient(a.client, a.name);
     case "delete_client": return ledger.deleteClient(a.client);
-    case "list_accounts": return ledger.listAccounts(a.client);
+    case "list_accounts": return ledger.listAccounts(a.client, a.includeInactive || a.include_archived);
     case "add_account": return ledger.addAccount(a.client, a.code, a.name, a.type);
     case "draft_journal_entry": return ledger.createDraft(a.client, a);
     case "update_draft_entry": return ledger.updateDraft(a.client, a.entry_no, a);
@@ -154,12 +257,15 @@ export function callTool(ledger, name, a = {}) {
     case "list_journal_entries": return ledger.listEntries(a.client, a);
     case "general_ledger": return ledger.generalLedger(a.client, a.account, a);
     case "trial_balance": return ledger.trialBalance(a.client, a);
-    case "profit_and_loss": return ledger.profitAndLoss(a.client, a);
+    case "profit_and_loss": return (a && String(a.basis || "").toLowerCase() === "cash") ? mods(ledger).xero.profit_and_loss_cash(a.client, a) : ledger.profitAndLoss(a.client, a);
     case "balance_sheet": return ledger.balanceSheet(a.client, a);
     // contacts
-    case "add_contact": return mods(ledger).trade.addContact(a.client, a.name, a.type);
+    case "add_contact": return mods(ledger).trade.addContact(a.client, a.name, a.type, a);
     case "list_contacts": return mods(ledger).trade.listContacts(a.client, a);
-    case "update_contact": return mods(ledger).trade.updateContact(a.client, a.id, a.name);
+    case "update_contact": return mods(ledger).trade.updateContact(a.client, a.id, a);
+    case "get_contact": return mods(ledger).trade.getContact(a.client, a.id, a);
+    case "merge_contacts": return mods(ledger).trade.mergeContacts(a.client, a.from_id, a.into_id);
+    case "add_contacts_to_group": return mods(ledger).xero.add_contacts_to_group(a.client, a.group_id, a.contact_ids || []);
     case "delete_contact": return mods(ledger).trade.deleteContact(a.client, a.id, a.type);
     // invoices
     case "draft_invoice": return mods(ledger).trade.createDraft(a.client, "invoice", { ...a, contact: a.customer });
@@ -188,6 +294,118 @@ export function callTool(ledger, name, a = {}) {
     case "auto_match_bank_statement": return mods(ledger).bank.autoMatch(a.client, a);
     case "bank_reconciliation": return mods(ledger).bank.report(a.client, a);
     case "list_bank_accounts": return mods(ledger).bank.bankAccounts(a.client);
+    case "reconcile_find_and_match": return mods(ledger).bank.findAndMatch(a.client, a);
+    case "reconcile_create_transaction": return mods(ledger).bank.createAndReconcile(a.client, a);
+    case "transfer_bank_funds": return mods(ledger).bank.transferFunds(a.client, a);
+    case "set_bank_line_note": return mods(ledger).bank.setDiscussNote(a.client, a);
+    case "preview_bank_rules": return mods(ledger).rules.preview(a.client, a);
+    case "apply_bank_rules": return mods(ledger).rules.apply(a.client, a);
+    case "update_bank_rule": return mods(ledger).rules.update(a.client, a.id, a);
+    case "deactivate_bank_rule": return mods(ledger).rules.deactivate(a.client, a.id);
+    case "activate_bank_rule": return mods(ledger).rules.activate(a.client, a.id);
+    case "update_account": return ledger.updateAccount(a.client, a.code, a);
+    case "archive_account": return ledger.archiveAccount(a.client, a.code);
+    case "restore_account": return ledger.restoreAccount(a.client, a.code);
+    case "add_audit_note": return ledger.addAuditNote(a.client, a);
+    case "list_audit_notes": return ledger.listAuditNotes(a.client, a);
+    case "process_due_reversals": return ledger.processDueReversals(a.client, a);
+    case "get_lock_date": return { client: a.client, lock_date: ledger.getLockDate(a.client), first_open_date: ledger.firstOpenDate(a.client) };
+    case "list_asset_types": return mods(ledger).assets.listTypes(a.client);
+    case "add_asset_type": return mods(ledger).assets.addType(a.client, a);
+    case "register_fixed_asset": return mods(ledger).assets.register(a.client, a.id);
+    case "preview_depreciation": return mods(ledger).assets.previewDepreciation(a.client, a);
+    case "run_depreciation": return mods(ledger).assets.runDepreciation(a.client, a);
+    case "rollback_depreciation": return mods(ledger).assets.rollbackDepreciation(a.client, a.run_id || a.id);
+    case "dispose_fixed_asset": return mods(ledger).assets.dispose(a.client, a.id, a);
+    case "generate_repeating": return mods(ledger).xero.generate_repeating(a.client, a);
+    case "get_org_settings": return mods(ledger).xero.get_org_settings(a.client);
+    case "update_org_settings": return mods(ledger).xero.update_org_settings(a.client, a);
+    case "list_tax_rates": return mods(ledger).xero.list_tax_rates(a.client);
+    case "add_tax_rate": return mods(ledger).xero.add_tax_rate(a.client, a);
+    case "update_tax_rate": return mods(ledger).xero.update_tax_rate(a.client, a.id, a);
+    case "delete_tax_rate": return mods(ledger).xero.delete_tax_rate(a.client, a.id);
+    case "get_tax_settings": return mods(ledger).xero.get_tax_settings(a.client);
+    case "update_tax_settings": return mods(ledger).xero.update_tax_settings(a.client, a);
+    case "sales_tax_summary": return mods(ledger).xero.sales_tax_summary(a.client, a);
+    case "sales_tax_audit": return mods(ledger).xero.sales_tax_audit(a.client, a);
+    case "list_tax_returns": return mods(ledger).xero.list_tax_returns(a.client);
+    case "get_tax_return": return mods(ledger).xero.get_tax_return(a.client, a.id);
+    case "save_tax_return_draft": return mods(ledger).xero.save_tax_return_draft(a.client, a);
+    case "publish_tax_return": return mods(ledger).xero.publish_tax_return(a.client, a.id);
+    case "profits_tax_provision": return mods(ledger).xero.profits_tax_provision(a.client, a);
+    case "list_tracking_categories": return mods(ledger).xero.list_tracking_categories(a.client);
+    case "add_tracking_category": return mods(ledger).xero.add_tracking_category(a.client, a);
+    case "list_products": return mods(ledger).xero.list_products(a.client);
+    case "add_product": return mods(ledger).xero.add_product(a.client, a);
+    case "list_contact_groups": return mods(ledger).xero.list_contact_groups(a.client);
+    case "add_contact_group": return mods(ledger).xero.add_contact_group(a.client, a);
+    case "archive_contact": return mods(ledger).xero.archive_contact(a.client, a.id, a.archived !== false);
+    case "list_archived_contacts": return mods(ledger).xero.list_archived_contacts(a.client);
+    case "list_quotes": return mods(ledger).xero.list_quotes(a.client, a);
+    case "draft_quote": return mods(ledger).xero.draft_quote(a.client, a);
+    case "update_quote_status": return mods(ledger).xero.update_quote_status(a.client, a.number, a.status);
+    case "list_purchase_orders": return mods(ledger).xero.list_purchase_orders(a.client, a);
+    case "draft_purchase_order": return mods(ledger).xero.draft_purchase_order(a.client, a);
+    case "update_purchase_order_status": return mods(ledger).xero.update_purchase_order_status(a.client, a.number, a.status);
+    case "list_credit_notes": return mods(ledger).xero.list_credit_notes(a.client, a);
+    case "draft_credit_note": return mods(ledger).xero.draft_credit_note(a.client, a);
+    case "issue_credit_note": return mods(ledger).xero.issue_credit_note(a.client, a.number, a.kind);
+    case "list_bank_rules": return mods(ledger).rules.list(a.client, a);
+    case "add_bank_rule": return mods(ledger).rules.create(a.client, a);
+    case "delete_bank_rule": return mods(ledger).rules.deactivate(a.client, a.id);
+    case "list_fixed_assets": return mods(ledger).assets.list(a.client, a);
+    case "add_fixed_asset": return mods(ledger).assets.add(a.client, a);
+    case "list_projects": return mods(ledger).xero.list_projects(a.client, a);
+    case "get_project": return mods(ledger).xero.get_project(a.client, a.id);
+    case "add_project": return mods(ledger).xero.add_project(a.client, a);
+    case "update_project": return mods(ledger).xero.update_project(a.client, a.id, a);
+    case "update_project_status": return mods(ledger).xero.update_project_status(a.client, a.id, a.status);
+    case "duplicate_project": return mods(ledger).xero.duplicate_project(a.client, a.id);
+    case "delete_project": return mods(ledger).xero.delete_project(a.client, a.id);
+    case "list_time_entries": return mods(ledger).xero.list_time_entries(a.client, a);
+    case "add_time_entry": return mods(ledger).xero.add_time_entry(a.client, a);
+    case "update_time_entry": return mods(ledger).xero.update_time_entry(a.client, a.id, a);
+    case "delete_time_entry": return mods(ledger).xero.delete_time_entry(a.client, a.id);
+    case "mark_time_invoiced": return mods(ledger).xero.mark_time_invoiced(a.client, a);
+    case "staff_time_overview": return mods(ledger).xero.staff_time_overview(a.client, a);
+    case "add_project_task": return mods(ledger).xero.add_project_task(a.client, a);
+    case "update_project_task": return mods(ledger).xero.update_project_task(a.client, a.id, a);
+    case "delete_project_task": return mods(ledger).xero.delete_project_task(a.client, a.id);
+    case "add_project_expense": return mods(ledger).xero.add_project_expense(a.client, a);
+    case "update_project_expense": return mods(ledger).xero.update_project_expense(a.client, a.id, a);
+    case "delete_project_expense": return mods(ledger).xero.delete_project_expense(a.client, a.id);
+    case "assign_project_staff": return mods(ledger).xero.assign_project_staff(a.client, a);
+    case "list_staff_cost_rates": return mods(ledger).xero.list_staff_cost_rates(a.client);
+    case "update_staff_cost_rate": return mods(ledger).xero.update_staff_cost_rate(a.client, a);
+    case "invoice_project": return mods(ledger).xero.invoice_project(a.client, a);
+    case "quote_project": return mods(ledger).xero.quote_project(a.client, a);
+    case "list_expenses": return mods(ledger).xero.list_expenses(a.client, a);
+    case "add_expense": return mods(ledger).xero.add_expense(a.client, a);
+    case "update_expense_status": return mods(ledger).xero.update_expense_status(a.client, a.id, a.status);
+    case "list_repeating": return mods(ledger).xero.list_repeating(a.client, a);
+    case "add_repeating": return mods(ledger).xero.add_repeating(a.client, a);
+    case "delete_repeating": return mods(ledger).xero.delete_repeating(a.client, a.id);
+    case "get_homepage_widgets": return mods(ledger).xero.get_homepage_widgets(a.client);
+    case "set_homepage_widgets": return mods(ledger).xero.set_homepage_widgets(a.client, a.widgets || []);
+    case "list_currencies": return mods(ledger).xero.list_currencies(a.client);
+    case "add_currency": return mods(ledger).xero.add_currency(a.client, a);
+    case "sales_tax_report": return mods(ledger).xero.sales_tax_report(a.client, a);
+    case "business_snapshot": return mods(ledger).xero.business_snapshot(a.client, a);
+    case "cash_summary": return mods(ledger).xero.cash_summary(a.client, a);
+    case "short_term_cash_flow": return mods(ledger).xero.short_term_cash_flow(a.client, a);
+    case "global_search": return mods(ledger).xero.global_search(a.client, a);
+    case "money_transfer": return mods(ledger).xero.money_transfer(a.client, a);
+    case "spend_money": return mods(ledger).xero.spend_money(a.client, a);
+    case "receive_money": return mods(ledger).xero.receive_money(a.client, a);
+    case "journal_report": return mods(ledger).xero.journal_report(a.client, a);
+    case "cash_flow_statement": return mods(ledger).xero.cash_flow_statement(a.client, a);
+    case "list_budgets": return mods(ledger).xero.list_budgets(a.client, a);
+    case "upsert_budget": return mods(ledger).xero.upsert_budget(a.client, a);
+    case "delete_budget": return mods(ledger).xero.delete_budget(a.client, a);
+    case "list_saved_reports": return mods(ledger).xero.list_saved_reports(a.client, a);
+    case "save_saved_report": return mods(ledger).xero.save_saved_report(a.client, a);
+    case "delete_saved_report": return mods(ledger).xero.delete_saved_report(a.client, a.id);
+    case "setup_guide_status": return mods(ledger).xero.setup_guide_status(a.client);
     default: throw new Error(`Unknown tool ${name}`);
   }
 }

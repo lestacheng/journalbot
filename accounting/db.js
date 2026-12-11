@@ -4,6 +4,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { ensureAccountingUpgrade } from "./accounting_upgrade.js";
 
 export const ACCOUNT_TYPES = ["asset", "liability", "equity", "income", "expense"];
 
@@ -121,6 +122,7 @@ export function openDb(file = process.env.JOURNALBOT_DB || "/data/journalbot/acc
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
+  try { ensureAccountingUpgrade(db, { dbFile: file }); } catch (e) { console.error("accounting upgrade:", e.message); }
   return db;
 }
 
@@ -137,6 +139,7 @@ export const DEFAULT_CHART = [
   ["2100", "Accrued expenses", "liability"],
   ["2200", "Credit card payable", "liability"],
   ["2300", "Profits tax payable", "liability"],
+  ["2310", "Sales tax / GST control", "liability"],
   ["3000", "Share capital", "equity"],
   ["3100", "Retained earnings", "equity"],
   ["3200", "Drawings / dividends", "equity"],
@@ -151,5 +154,6 @@ export const DEFAULT_CHART = [
   ["5400", "Professional fees", "expense"],
   ["5500", "Bank charges", "expense"],
   ["5600", "Depreciation", "expense"],
+  ["5700", "Profits tax expense", "expense"],
   ["5900", "Sundry expenses", "expense"],
 ];
