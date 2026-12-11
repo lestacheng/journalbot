@@ -1,5 +1,6 @@
 # JournalBot = OpenMausBot (Apache 2.0) + JournalBot name + core accounting module + sign-in gateway.
-ARG BASE_IMAGE=ghcr.io/milind-soni/openmausbot:latest
+# Pinned to the OpenMausBot image used by the current JournalBot build.
+ARG BASE_IMAGE=ghcr.io/milind-soni/openmausbot@sha256:f2a636dedd5208cdbae64eeb2d3f647886f69648a59050b4cd0743e9947ba501
 FROM ${BASE_IMAGE}
 
 USER root

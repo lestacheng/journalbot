@@ -22,6 +22,8 @@ const BOOKS_HOST = process.env.JOURNALBOT_BOOKS_HOST_HEADER || "127.0.0.1:8810";
 const WHATSAPP_CONTROL = process.env.JOURNALBOT_WHATSAPP_CONTROL || "127.0.0.1:8821";
 
 const db = openUsersDb(DB_PATH);
+db.exec('CREATE TABLE IF NOT EXISTS site_settings (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)');
+const getSiteSettings = () => JSON.parse(db.prepare('SELECT value FROM site_settings WHERE id=1').get()?.value || '{"name":"JournalBot","logo":"","theme":"light"}');
 const boot = ensureBootstrapAdmin(db, PASSWORD_FILE);
 if (boot.created) {
   console.log("JournalBot: created first admin account '" + boot.username + "'. Password saved to the data volume (not printed here).");
@@ -148,19 +150,21 @@ async function handleLogin(req, res) {
     const session = currentSession(req);
     if (session) {
       if (session.user.mustChangePassword) return redirect(res, "/change-password");
-      return redirect(res, safeNext(url.searchParams.get("next")));
+      const next = safeNext(url.searchParams.get("next"));
+      return redirect(res, next);
     }
-    return sendHtml(res, 200, loginPage({ next: url.searchParams.get("next") || "/" }));
+    return sendHtml(res, 200, loginPage({ next: url.searchParams.get("next") || "/", site: getSiteSettings() }));
   }
   if (req.method !== "POST") { res.writeHead(405, { allow: "GET, POST" }); return res.end(); }
   let form;
   try { form = parseForm(await readBody(req)); }
-  catch { return sendHtml(res, 400, loginPage({ error: "Could not read the form. Please try again." })); }
+  catch { return sendHtml(res, 400, loginPage({ error: "Could not read the form. Please try again.", site: getSiteSettings() })); }
   const result = signIn(db, form.username || "", form.password || "", clientSource(req));
-  if (!result.ok) return sendHtml(res, 401, loginPage({ error: result.error, next: form.next }));
+  if (!result.ok) return sendHtml(res, 401, loginPage({ error: result.error, next: form.next, site: getSiteSettings() }));
   const headers = { "set-cookie": sessionCookieHeader(result.token, req) };
   if (result.user.mustChangePassword) return redirect(res, "/change-password", headers);
-  return redirect(res, safeNext(form.next), headers);
+  const next = safeNext(form.next); // Successful sign-in opens chat (/) by default.
+  return redirect(res, next, headers);
 }
 
 function handleLogout(req, res) {
@@ -204,7 +208,11 @@ async function handleUsers(req, res) {
   const flashErr = url.searchParams.get("error");
 
   if (path === "/users" && req.method === "GET") {
-    return sendHtml(res, 200, usersPage({ user: session.user, users: listUsers(db), ok: flashOk, error: flashErr }));
+    let html = usersPage({ user: session.user, users: listUsers(db), ok: flashOk, error: flashErr });
+    if (url.searchParams.get('embed') === '1') {
+      html = html.replace('</style>', '.wrap.wide{max-width:none;margin:0;padding:0}.top nav{display:none}.top h1{display:none}body{background:#fff}.card{box-shadow:none}@media(min-width:721px){table{min-width:700px}}.card:has(table){overflow-x:auto;border-radius:22px}button,.btn{border-radius:999px}.inline-user-form input,.inline-user-form select{border-radius:999px}</style>').replace(/action="(\/users\/[^"]+)"/g, 'action="$1?embed=1"');
+    }
+    return sendHtml(res, 200, html);
   }
 
   if (req.method !== "POST") { res.writeHead(405, { allow: "GET, POST" }); return res.end(); }
@@ -214,7 +222,7 @@ async function handleUsers(req, res) {
   catch { return redirect(res, "/users?error=" + encodeURIComponent("Could not read the form.")); }
 
   const go = (msg, isError) =>
-    redirect(res, "/users?" + (isError ? "error=" : "ok=") + encodeURIComponent(msg));
+    redirect(res, "/users?" + (url.searchParams.get('embed') === '1' ? 'embed=1&' : '') + (isError ? "error=" : "ok=") + encodeURIComponent(msg));
 
   if (path === "/users/add") {
     try {
@@ -311,22 +319,39 @@ async function handleWhatsapp(req, res) {
   if (path === "/whatsapp" && req.method === "GET") {
     const st = await fetchWhatsappJson("/status");
     const state = st.ok && st.json ? st.json : offlineWhatsappState();
-    if (!st.ok && !flashErr) {
-      return sendHtml(res, 200, whatsappPage({
-        user: session.user,
-        state,
-        error: flashOk ? null : (state.lastError || "Could not reach the WhatsApp bridge."),
-        ok: flashOk,
-      }));
+    let html = whatsappPage({ user: session.user, state, ok: flashOk, error: flashErr || (!st.ok && !flashOk ? state.lastError : null) });
+    if (url.searchParams.get("embed") === "1") {
+      html = html.replace('</style>', '.wrap.wide{max-width:none;margin:0;padding:0}body{background:#fafafa;font-size:13px}.top nav,.wrap>.top{display:none}.card{box-shadow:none;border:1px solid #ededed;border-radius:12px;padding:0 16px;background:#fff!important}.card>p,.card>.top,.card>table,.card>div:not(.card){padding:12px 0;margin:0;border-bottom:1px solid #eee}.card>p:last-child,.card>table:last-child{border-bottom:0}.card .top{display:flex!important;align-items:center;justify-content:space-between}.card h2{font-size:13px!important}button{border-radius:999px;font-size:13px;padding:8px 14px}.pill{border-radius:999px}.hint{font-size:12px}img{max-width:100%;height:auto}</style>').replace(/action="(\/whatsapp\/[^"]+)"/g, 'action="$1?embed=1"');
     }
-    return sendHtml(res, 200, whatsappPage({ user: session.user, state, ok: flashOk, error: flashErr }));
+    return sendHtml(res, 200, html);
   }
 
   if (req.method !== "POST") { res.writeHead(405, { allow: "GET, POST" }); return res.end(); }
 
   const go = (msg, isError) =>
-    redirect(res, "/whatsapp?" + (isError ? "error=" : "ok=") + encodeURIComponent(msg));
+    redirect(res, "/whatsapp?" + (url.searchParams.get("embed") === "1" ? "embed=1&" : "") + (isError ? "error=" : "ok=") + encodeURIComponent(msg));
 
+  if (path === '/whatsapp/role-menu' || path === '/whatsapp/admin-password') {
+    let form; try { form=parseForm(await readBody(req)); } catch { return go('Could not read the form.',true); }
+    const isPassword=path.endsWith('admin-password');
+    const body=isPassword ? {password:form.password} : {prompt:form.prompt,admin:form.admin,client:form.client,namePrompt:form.namePrompt,clientPrompt:form.clientPrompt,clientOptions:String(form.clientOptions || '').split(/\r?\n/)};
+    const result=await fetchWhatsappJson(isPassword ? '/admin-password' : '/role-menu',{method:'POST',body});
+    if (!result.ok) return go(result.json?.error || 'Could not save settings.',true);
+    return go(isPassword ? 'Admin password saved. Choose a role again to continue.' : 'Role menu saved.',false);
+  }
+  if (path === '/whatsapp/profile' || path === '/whatsapp/access-password') {
+    let form; try { form = parseForm(await readBody(req)); } catch { return go('Could not read the form.', true); }
+    const password = path.endsWith('access-password');
+    const st = await fetchWhatsappJson(password ? '/access-password' : '/profile', {method:'POST',body:password ? {password:form.password} : {persona:form.persona}});
+    if (!st.ok) return go(st.json?.error || 'Could not save settings.', true);
+    return go(password ? 'Access password updated. All phones must verify again.' : 'Bot profile saved.', false);
+  }
+  if (path === "/whatsapp/greeting") {
+    let form; try { form = parseForm(await readBody(req)); } catch { return go("Could not read the form.", true); }
+    const st = await fetchWhatsappJson('/greeting', { method:'POST', body:{ trigger:form.trigger, message:form.message, options:String(form.options || '').split(/\r?\n/) } });
+    if (!st.ok) return go(st.json?.error || 'Could not save greeting settings.', true);
+    return go('Greeting settings saved.', false);
+  }
   if (path === "/whatsapp/pairing/new") {
     const st = await fetchWhatsappJson("/pairing/new", { method: "POST", body: {} });
     if (!st.ok) return go("Could not create a new link code. Is the WhatsApp bridge running?", true);
@@ -350,7 +375,7 @@ function proxyToUpstream(req, res, kind) {
   const headers = kind === "books"
     ? rewriteHeadersForBooks(req.headers, BOOKS_HOST)
     : rewriteHeadersForOmb(req.headers, OMB_HOST);
-  proxyHttp(req, res, { target, headers, pathAndQuery: pathAndQuery(req) });
+  proxyHttp(req, res, { target, headers, pathAndQuery: pathAndQuery(req), allowSameOriginFrame: kind === 'omb' && pathOf(req) === '/' });
 }
 
 const server = http.createServer(async (req, res) => {
@@ -370,6 +395,26 @@ const server = http.createServer(async (req, res) => {
     if (!session) return;
     if (session.user.mustChangePassword && !path.startsWith("/change-password")) {
       return redirect(res, "/change-password");
+    }
+
+    if (path === "/auth/session" && req.method === "GET") {
+      return send(res, 200, JSON.stringify({ role: session.user.role }), { "content-type": "application/json", "cache-control": "no-store" });
+    }
+    if (path === '/auth/site-settings') {
+      if (req.method === 'GET') {
+        const row = db.prepare('SELECT value FROM site_settings WHERE id=1').get();
+        return send(res, 200, row?.value || JSON.stringify({name:'JournalBot', logo:'', theme:'light'}), { 'content-type':'application/json', 'cache-control':'no-store' });
+      }
+      if (req.method === 'POST') {
+        if (session.user.role !== 'admin') return send(res, 403, 'Admin access required', { 'content-type':'text/plain' });
+        let value; try { value = JSON.parse(await readBody(req)); } catch { return send(res, 400, 'Invalid settings', { 'content-type':'text/plain' }); }
+        const name = String(value.name || '').trim(), logo = String(value.logo || ''), theme = value.theme;
+        if (!name || name.length > 80 || !['light','dark'].includes(theme) || (logo && (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(logo) || logo.length > 700000))) return send(res, 400, 'Invalid site settings', { 'content-type':'text/plain' });
+        const stored = JSON.stringify({ name, logo, theme });
+        db.prepare('INSERT INTO site_settings (id,value) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value').run(stored);
+        return send(res, 200, stored, { 'content-type':'application/json', 'cache-control':'no-store' });
+      }
+      return send(res, 405, 'Method not allowed', { 'content-type':'text/plain' });
     }
 
     if (path === "/books" || path.startsWith("/books/")) {

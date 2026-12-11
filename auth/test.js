@@ -168,7 +168,7 @@ const omb = http.createServer((req, res) => {
   lastOmbHeaders = { ...req.headers };
   lastOmbPath = req.url;
   if (req.headers.upgrade) return; // handled below
-  res.writeHead(200, { "content-type": "application/json", "x-upstream": "omb" });
+  res.writeHead(200, { "content-type": "application/json", "x-upstream": "omb", "x-frame-options": "DENY", "content-security-policy": "default-src 'self'; frame-ancestors 'none'" });
   res.end(JSON.stringify({ ok: true, path: req.url, host: req.headers.host }));
 });
 omb.on("upgrade", (req, socket) => {
@@ -321,10 +321,21 @@ await test("books page proxies when signed in", async () => {
   assert.match(res.body, /Books OK/);
 });
 
+await test("chat page allows same-origin embedding without changing other responses", async () => {
+  const headers = { cookie: adminCookie, accept: "text/html" };
+  const page = await req(gatewayPort, "GET", "/", { headers });
+  assert.equal(page.status, 200);
+  assert.equal(page.headers['x-frame-options'], 'SAMEORIGIN');
+  assert.match(page.headers['content-security-policy'], /frame-ancestors 'self'/);
+  assert.match(page.headers['content-security-policy'], /default-src 'self'/);
+  const other = await req(gatewayPort, "GET", "/api/health", { headers });
+  assert.equal(other.headers['x-frame-options'], 'DENY');
+});
+
 await test("admin can open /users and add staff", async () => {
   const page = await req(gatewayPort, "GET", "/users", { headers: { cookie: adminCookie, accept: "text/html" } });
   assert.equal(page.status, 200);
-  assert.match(page.body, /Add a person/);
+  assert.match(page.body, /Add person/);
   const body = "username=sam&displayName=Sam+Staff&password=staffpass1&role=staff";
   const res = await req(gatewayPort, "POST", "/users/add", {
     headers: {
@@ -346,6 +357,7 @@ await test("staff can sign in but cannot open /users", async () => {
     body,
   });
   assert.equal(res.status, 302);
+  assert.equal(res.headers.location, "/");
   staffCookie = cookieFrom(res);
   assert.ok(staffCookie);
   const denied = await req(gatewayPort, "GET", "/users", { headers: { cookie: staffCookie, accept: "text/html" } });

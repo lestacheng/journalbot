@@ -14,7 +14,7 @@ export function createOmbClient({
   const [hostname, portStr] = String(baseHost).replace(/^https?:\/\//, "").split(":");
   const port = Number(portStr) || 8799;
 
-  async function request(path, { method = "GET", body, timeoutMs = 60_000 } = {}) {
+  async function requestOnce(path, { method = "GET", body, timeoutMs = 60_000, contentType = "application/json" } = {}) {
     if (fetchImpl) {
       const res = await fetchImpl(path, {
         method,
@@ -38,7 +38,7 @@ export function createOmbClient({
     }
 
     return new Promise((resolve, reject) => {
-      const payload = body != null ? Buffer.from(typeof body === "string" ? body : JSON.stringify(body)) : null;
+      const payload = body != null ? (Buffer.isBuffer(body) ? body : Buffer.from(typeof body === "string" ? body : JSON.stringify(body))) : null;
       const req = http.request(
         {
           hostname: hostname || "127.0.0.1",
@@ -49,7 +49,7 @@ export function createOmbClient({
             host: hostHeader,
             accept: "application/json",
             ...(payload
-              ? { "content-type": "application/json", "content-length": payload.length }
+              ? { "content-type": contentType, "content-length": payload.length }
               : {}),
           },
         },
@@ -80,6 +80,17 @@ export function createOmbClient({
     });
   }
 
+  async function request(path, options = {}) {
+    const deadline = Date.now() + 90_000;
+    for (;;) {
+      try { return await requestOnce(path, options); }
+      catch (error) {
+        if (error.code !== 'ECONNREFUSED' || Date.now() >= deadline) throw error;
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
+    }
+  }
+
   function newSendId() {
     return "wa-" + randomBytes(12).toString("base64url");
   }
@@ -99,8 +110,8 @@ export function createOmbClient({
     return bots[0];
   }
 
-  async function ensureThread(store) {
-    const snap = store.get();
+  async function ensureThread(store, phone) {
+    const snap = phone ? (store.phoneThread(phone) || {}) : store.get();
     const bot = await pickBot();
     if (snap.threadId && snap.botId === bot.id) {
       // Confirm the thread still exists by reading messages (404 → make a new one).
@@ -117,7 +128,7 @@ export function createOmbClient({
     });
     const threadId = created?.task?.threadId;
     if (!threadId) throw new Error("JournalBot did not create a WhatsApp conversation.");
-    store.setBotAndThread(bot.id, threadId);
+    if (phone) store.setPhoneThread(phone, bot.id, threadId); else store.setBotAndThread(bot.id, threadId);
     return { bot, threadId };
   }
 
@@ -149,14 +160,33 @@ export function createOmbClient({
     overallTimeoutMs = Number(process.env.JOURNALBOT_WHATSAPP_TIMEOUT_MS || 180_000),
     workingPingMs = 20_000,
     onWorking = null,
+    image = null,
+    document = null,
+    phone = null,
+    client = null,
+    persona = '',
   } = {}) {
-    const { bot, threadId } = await ensureThread(store);
+    const { bot, threadId } = await ensureThread(store, phone);
     const sendId = newSendId();
     const started = Date.now();
 
+    let messageText = !phone ? String(text) : client ? `Selected client: ${client.name} (ID ${client.id}). Use this client for accounting requests. Ask for confirmation before creating, issuing, modifying, or deleting accounting records.\n\n${String(text)}` : `No client has been selected. Ask which client to use before accessing or changing accounting records.\n\n${String(text)}`;
+    if (phone && persona) messageText = `Assistant profile (set by the administrator):\n${persona}\n\nUser message:\n${messageText}`;
+    if (image) {
+      const uploaded = await request('/api/attachments', { method:'POST', body:image.data, contentType:image.mime });
+      if (typeof uploaded.path !== 'string' || !uploaded.path) throw new Error('Image upload did not return a path');
+      const escapedPath = uploaded.path.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+      messageText += `\n\n<attached-image path="${escapedPath}" name="whatsapp-photo" />`;
+    }
+    if (document) {
+      const uploaded = await request('/api/files?name=' + encodeURIComponent(document.name), { method:'POST', body:document.data, contentType:document.mime });
+      if (typeof uploaded.path !== 'string' || !uploaded.path) throw new Error('Document upload did not return a path');
+      const escapeAttribute = value => String(value).replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+      messageText += `\n\n<attached-file path="${escapeAttribute(uploaded.path)}" name="${escapeAttribute(document.name)}" />`;
+    }
     const receipt = await request("/api/bots/" + encodeURIComponent(bot.id) + "/messages", {
       method: "POST",
-      body: { text: String(text), threadId, sendId },
+      body: { text: messageText, threadId, sendId },
       timeoutMs: 60_000,
     });
     const since = typeof receipt?.at === "number" ? receipt.at : started;
@@ -202,7 +232,7 @@ export function createOmbClient({
       return {
         status: "needs-you",
         threadId,
-        text: "JournalBot needs your approval in the web app before it can continue. Open JournalBot, check the chat, and approve or answer there. Then message me again.",
+        text: "JournalBot 需要你到網頁版確認或回覆，完成後請再傳訊息。",
       };
     }
     const reply = latestBotText(messages);
@@ -211,13 +241,13 @@ export function createOmbClient({
       return {
         status: "failed",
         threadId,
-        text: "JournalBot could not finish that. Please try again, or open the chat page for details.",
+        text: "抱歉，暫時未能完成，請稍後再試或到網頁版查看。",
       };
     }
     return {
       status: "timed-out",
       threadId,
-      text: "JournalBot is still working. Open the chat page if you want to watch it, or send another message later.",
+      text: "JournalBot 仲處理緊，你可以到網頁版查看，或者稍後再傳訊息。",
     };
   }
 

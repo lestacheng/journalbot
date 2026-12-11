@@ -92,7 +92,7 @@ function parseTarget(target) {
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
  */
-export function proxyHttp(req, res, { target, headers, pathAndQuery }) {
+export function proxyHttp(req, res, { target, headers, pathAndQuery, allowSameOriginFrame = false }) {
   const t = parseTarget(target);
   const lib = t.protocol === "https" ? https : http;
   const upstream = lib.request(
@@ -105,6 +105,15 @@ export function proxyHttp(req, res, { target, headers, pathAndQuery }) {
     },
     (up) => {
       const outHeaders = { ...up.headers };
+      if (allowSameOriginFrame) {
+        outHeaders['x-frame-options'] = 'SAMEORIGIN';
+        const policy = outHeaders['content-security-policy'];
+        if (policy) {
+          const directives = String(policy).split(';').map((part) => part.trim()).filter(Boolean).filter((part) => !/^frame-ancestors(?:\s|$)/i.test(part));
+          directives.push("frame-ancestors 'self'");
+          outHeaders['content-security-policy'] = directives.join('; ');
+        }
+      }
       // Hop-by-hop
       delete outHeaders["transfer-encoding"];
       delete outHeaders["connection"];

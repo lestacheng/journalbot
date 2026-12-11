@@ -58,6 +58,27 @@ export class Trade {
     type = String(type).toLowerCase();
     return rows.filter((r) => r.type === type || r.type === "both");
   }
+  updateContact(clientRef, id, name) {
+    const c = this.ledger.getClient(clientRef);
+    const contact = this.db.prepare('SELECT * FROM contacts WHERE client_id=? AND id=?').get(c.id, Number(id));
+    if (!contact) fail('Contact not found');
+    name = String(name || '').trim();
+    if (!name) fail('The contact needs a name');
+    if (this.db.prepare('SELECT id FROM contacts WHERE client_id=? AND lower(name)=lower(?) AND id<>?').get(c.id, name, contact.id)) fail('A contact with this name already exists');
+    if (name !== contact.name && this.db.prepare('SELECT id FROM documents WHERE contact_id=? LIMIT 1').get(contact.id)) fail('This contact is used by an invoice or bill and cannot be renamed');
+    this.db.prepare('UPDATE contacts SET name=? WHERE id=?').run(name, contact.id);
+    return { id: contact.id, name, type: contact.type };
+  }
+  deleteContact(clientRef, id, type) {
+    const c = this.ledger.getClient(clientRef);
+    const contact = this.db.prepare('SELECT * FROM contacts WHERE client_id=? AND id=?').get(c.id, Number(id));
+    if (!contact || !['customer', 'supplier'].includes(type) || ![type, 'both'].includes(contact.type)) fail('Contact not found');
+    const kind = type === 'customer' ? 'invoice' : 'bill';
+    if (this.db.prepare('SELECT id FROM documents WHERE contact_id=? AND kind=? LIMIT 1').get(contact.id, kind)) fail('This contact is used by an invoice or bill and cannot be removed');
+    if (contact.type === 'both') this.db.prepare('UPDATE contacts SET type=? WHERE id=?').run(type === 'customer' ? 'supplier' : 'customer', contact.id);
+    else this.db.prepare('DELETE FROM contacts WHERE id=?').run(contact.id);
+    return { deleted: true };
+  }
   #contact(client, ref, kind, createIfMissing = false) {
     const k = KINDS[kind];
     const party = k.party.toLowerCase();

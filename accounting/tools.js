@@ -67,6 +67,8 @@ export const TOOLS = [
     inputSchema: { type: "object", properties: { client, name: { type: "string" }, type: { type: "string", enum: ["customer", "supplier", "both"] } }, required: ["client", "name", "type"] } },
   { name: "list_contacts", description: "List a client's customers and suppliers.",
     inputSchema: { type: "object", properties: { client, type: { type: "string", enum: ["customer", "supplier", "both"] } }, required: ["client"] } },
+  { name: "update_contact", description: "Rename a contact that has no invoices or bills.", inputSchema: { type: "object", properties: { client, id: { type: "integer" }, name: { type: "string" } }, required: ["client", "id", "name"] } },
+  { name: "delete_contact", description: "Remove a customer or supplier with no related documents.", inputSchema: { type: "object", properties: { client, id: { type: "integer" }, type: { type: "string", enum: ["customer", "supplier"] } }, required: ["client", "id", "type"] } },
 
   // ---------- sales invoices ----------
   { name: "draft_invoice", description: "Prepare a DRAFT sales invoice to a customer (number is automatic if not given). Nothing goes into the books yet. Show the draft to the person and get their OK before issuing it. If the customer is new, they are added automatically.",
@@ -157,6 +159,8 @@ export function callTool(ledger, name, a = {}) {
     // contacts
     case "add_contact": return mods(ledger).trade.addContact(a.client, a.name, a.type);
     case "list_contacts": return mods(ledger).trade.listContacts(a.client, a);
+    case "update_contact": return mods(ledger).trade.updateContact(a.client, a.id, a.name);
+    case "delete_contact": return mods(ledger).trade.deleteContact(a.client, a.id, a.type);
     // invoices
     case "draft_invoice": return mods(ledger).trade.createDraft(a.client, "invoice", { ...a, contact: a.customer });
     case "update_draft_invoice": return mods(ledger).trade.updateDraft(a.client, "invoice", a.number, { ...a, contact: a.customer });

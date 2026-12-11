@@ -36,7 +36,7 @@
   details summary { cursor:pointer; }
 
   /* Left rail: floating pill (light theme), expanded with labels, collapsed to an icon-only pill. */
-  .app { display:flex; min-height:100vh; }
+  .app { display:flex; min-height:100vh; background:#F5F5F5; }
   .rail {
     --rail-w:264px; --rail-w-collapsed:76px; --rail-gap:14px;
     --rail-ease:cubic-bezier(.2,.7,.2,1); --rail-dur:.34s;
@@ -70,6 +70,36 @@
   .rail nav button:hover { background:#e9ebef; }
   .rail nav button.on { background:#e6f1ed; color:var(--accent); font-weight:600; }
   .rail-foot { margin-top:auto; display:flex; flex-direction:column; align-items:center; gap:10px; padding:14px 4px 18px; }
+  .admin-button { display:flex; align-items:center; gap:10px; width:100%; min-height:40px; padding:7px 10px; border:0; border-radius:999px; background:transparent; color:var(--ink); font:inherit; font-weight:600; cursor:pointer; }
+  .admin-button:hover { background:#e9ebef; }
+  .admin-button svg { width:20px; height:20px; flex:0 0 20px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .admin-button[hidden] { display:none; }
+  .rail.collapsed .admin-button span { display:none; }
+  .books-dialog.admin-dialog { width:70vw; height:90vh; max-height:none; padding:0; display:flex; flex-direction:column; overflow:hidden; }
+  .books-dialog.admin-dialog[hidden] { display:none; }
+  .admin-dialog .books-dialog-head { position:absolute; top:18px; right:18px; z-index:2; padding:0; margin:0; border:0; }
+  .admin-dialog .books-dialog-head h2 { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+  .admin-dialog #booksDialogBody { flex:1; min-height:0; }
+  .admin-layout { display:flex; height:100%; }
+  .admin-tabs { display:flex; flex-direction:column; flex:0 0 190px; gap:2px; padding:14px 10px; border-right:1px solid var(--line); overflow:auto; }
+  .admin-tabs button { border:1px solid transparent; border-radius:10px; background:transparent; padding:8px 12px; text-align:left; color:var(--ink); font:inherit; cursor:pointer; }
+  .admin-tabs button:hover { background:transparent; font-weight:700; }
+  .admin-tabs button[aria-selected="true"] { background:#e6f1ed; border-color:#cfe1da; color:var(--accent); font-weight:600; }
+  .admin-content { flex:1; min-width:0; padding:28px 64px 28px 32px; overflow:auto; }
+  .admin-content h3 { margin:0 0 16px; font-size:20px; }
+  .contact-tabs { display:flex; gap:8px; margin:0 0 20px; }
+  .contact-tabs button[aria-selected="true"] { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .contact-table { overflow-x:auto; border:1px solid var(--line); border-radius:16px; }
+  .contact-table th,.contact-table td { padding:13px 16px; vertical-align:middle; }
+  .contact-table tbody tr:last-child td { border-bottom:0; }
+  .contact-table td:last-child { width:140px; white-space:nowrap; text-align:right; }
+  .contact-table input { width:100%; max-width:420px; }
+  .contact-icon { border:0; background:transparent; padding:7px 10px; color:var(--ink); cursor:pointer; font-size:18px; }
+  .contact-icon:hover { color:var(--accent); }
+  .contact-icon[data-contact-action="save"], .contact-icon[data-client-action="save"] { color:#1f6f5c; }
+  .contact-icon[data-contact-action="cancel"], .contact-icon[data-client-action="cancel"], .contact-icon[data-client-action="delete"] { color:#b91c1c; }
+  .admin-users-frame { width:100%; height:100%; min-height:580px; border:0; display:block; }
+  @media (max-width:600px) { .admin-tabs { flex-basis:110px; padding:12px 6px; } .admin-tabs button { padding:9px 8px; } .admin-content { padding:20px 14px; } }
   .profile-wrap { position:relative; width:100%; display:flex; justify-content:center; }
   .profile-button { display:flex; align-items:center; gap:10px; width:100%; min-height:44px; padding:4px 8px; border:0; border-radius:999px; background:transparent; color:var(--ink); cursor:pointer; text-align:left; }
   .profile-button:hover,.profile-button[aria-expanded="true"] { background:#e9ebef; }
@@ -149,6 +179,23 @@
   .metric-value { margin:18px 0 4px; font-size:clamp(22px,2.3vw,30px); font-weight:650; letter-spacing:-.04em; font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .metric-note { margin:0; font-size:12px; opacity:.78; }
   .dashboard-panels { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(280px,.75fr); gap:16px; }
+  .dashboard-charts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-bottom:16px; }
+  .dashboard-chart { min-width:0; padding:22px; border:1px solid var(--line); border-radius:20px; background:var(--card); }
+  .dashboard-chart h2 { font-size:15px; margin:0; padding-left:12px; border-left:4px solid var(--accent); }
+  .chart-caption { color:var(--muted); font-size:12px; margin:8px 0 18px; }
+  .chart-donut-layout { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:28px; min-height:190px; }
+  .chart-donut { width:164px; height:164px; border-radius:50%; display:grid; place-items:center; background:conic-gradient(var(--accent) 0 var(--share), color-mix(in srgb,var(--accent) 25%,var(--card)) var(--share) 100%); }
+  .chart-donut-hole { width:112px; height:112px; display:flex; flex-direction:column; align-items:center; justify-content:center; border-radius:50%; background:var(--card); font-size:12px; color:var(--muted); }
+  .chart-donut-hole strong { color:var(--ink); font-size:17px; }
+  .chart-legend { display:grid; gap:10px; font-size:13px; }
+  .chart-legend span::before { content:''; display:inline-block; width:9px; height:9px; margin-right:8px; border-radius:50%; background:var(--accent); }
+  .chart-legend span + span::before { background:color-mix(in srgb,var(--accent) 25%,var(--card)); }
+  .chart-bars { display:grid; gap:18px; padding:20px 0 8px; }
+  .chart-bar-label { display:flex; justify-content:space-between; gap:10px; margin-bottom:7px; font-size:13px; }
+  .chart-track { height:18px; border-radius:999px; background:color-mix(in srgb,var(--ink) 8%,var(--card)); overflow:hidden; }
+  .chart-fill { height:100%; border-radius:999px; background:var(--accent); }
+  .chart-fill.secondary { background:color-mix(in srgb,var(--accent) 45%,var(--card)); }
+  @media(max-width:800px) { .dashboard-charts { grid-template-columns:1fr; } }
   .dashboard-panel { min-width:0; padding:20px; border:1px solid rgba(255,255,255,.7); border-radius:24px; background:rgba(255,255,255,.68); box-shadow:0 10px 26px rgba(29,36,51,.05); }
   .panel-heading { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:14px; }
   .panel-heading h2 { font-size:16px; }
@@ -242,6 +289,78 @@
   .client-table-link { padding:0; border:0; background:transparent; color:var(--ink); font:inherit; font-weight:600; text-align:left; cursor:pointer; }
   .client-table-link:hover { color:var(--accent); text-decoration:underline; }
   .client-current { max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:8px 12px; border-radius:999px; background:rgba(255,255,255,.7); color:var(--ink); font-size:13px; font-weight:600; }
+  .invoice-heading { display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:12px; margin-bottom:20px; }
+  .invoice-heading h1 { margin:0; font-size:24px; letter-spacing:-.03em; }
+  .invoice-heading .sub { margin:4px 0 0; }
+  .invoice-heading .page-actions { margin:0; }
+  .invoice-filters { display:flex; flex-wrap:wrap; gap:10px; margin:0 0 16px; }
+  .invoice-filters .page-actions { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 0 auto; align-items:center; }
+  .invoice-filters input[type="search"] { min-height:42px; width:210px; padding:9px 12px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink); }
+  .invoice-filters select, .invoice-filters .date-range-trigger { min-height:42px; padding:9px 36px 9px 16px; border:1px solid var(--line); border-radius:999px; background-color:#fff; font-size:13px; font-weight:600; }
+  .invoice-filters select { appearance:none; cursor:pointer; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23374151' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:right 14px center; background-size:14px; }
+  .invoice-filters .date-range-trigger { padding-right:16px; }
+  .invoice-filters .date-range-popover { right:auto; left:0; }
+  .invoice-list { padding:0 20px; border:1px solid var(--line); border-radius:20px; background:#fff; overflow-x:auto; }
+  .invoice-list table { min-width:950px; }
+  .invoice-list th { padding:18px 12px; font-size:12px; letter-spacing:0; text-transform:none; white-space:nowrap; }
+  .invoice-list td { padding:20px 12px; vertical-align:middle; }
+  .invoice-list tbody tr:last-child td { border-bottom:0; }
+  .invoice-list .invoice-number { display:block; font-weight:700; white-space:nowrap; }
+  .invoice-list .invoice-detail { display:block; margin-top:4px; color:var(--muted); font-size:12px; }
+  .invoice-list .pill { padding:4px 10px; font-weight:600; text-transform:capitalize; }
+  .invoice-list .row-actions { min-width:120px; }
+  .invoice-empty { padding:26px 12px; margin:0; color:var(--muted); }
+  .clients-list { padding:0 20px; border:1px solid var(--line); border-radius:20px; background:#fff; overflow-x:auto; }
+  .clients-list table { min-width:520px; }
+  .clients-list th { padding:18px 12px; font-size:12px; letter-spacing:0; text-transform:none; }
+  .clients-list td { padding:20px 12px; vertical-align:middle; }
+  .clients-list tbody tr:last-child td { border-bottom:0; }
+  .clients-list .client-table-link { font-size:15px; }
+  .clients-list .client-currency { color:var(--muted); font-variant-numeric:tabular-nums; }
+  .files-browser { display:grid; grid-template-columns:200px minmax(0,1fr); min-height:380px; border:1px solid var(--line); border-radius:22px; overflow:hidden; background:var(--card); }
+  .files-folders { padding:14px; border-right:1px solid var(--line); }
+  .files-folders button { display:block; width:100%; border:0; border-radius:999px; background:transparent; color:var(--ink); text-align:left; padding:10px 12px; cursor:pointer; }
+  .files-folders button[aria-current="true"] { background:color-mix(in srgb,var(--accent) 12%,var(--card)); font-weight:600; }
+  .files-main { padding:18px; min-width:0; overflow:auto; }
+  .files-toolbar { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:18px; }
+  .files-main table { min-width:520px; }
+  .files-main td { vertical-align:middle; padding:14px 8px; }
+  .files-main select { width:auto; max-width:170px; margin:0; }
+  @media(max-width:700px) { .files-browser { grid-template-columns:1fr; } .files-folders { border-right:0; border-bottom:1px solid var(--line); } }
+  .clients-list .client-selected { color:var(--accent); font-weight:600; }
+  .bank-table { padding:0 20px; border:1px solid var(--line); border-radius:20px; background:#fff; overflow-x:auto; }
+  .bank-table table { min-width:680px; }
+  .bank-table th { padding:18px 12px; font-size:12px; letter-spacing:0; text-transform:none; white-space:nowrap; }
+  .bank-table td { padding:18px 12px; vertical-align:middle; }
+  .bank-table tbody tr:last-child td { border-bottom:0; }
+  .journal-entry { padding:0; overflow:hidden; border-radius:4px; box-shadow:0 3px 16px rgba(29,36,51,.04); }
+  .journal-entry + .journal-entry { margin-top:72px; }
+  .journal-entry-head { display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:16px; padding:32px 40px 22px; }
+  .journal-entry-head h2 { font-size:18px; letter-spacing:-.02em; }
+  .journal-entry-head .sub { margin:5px 0 0; }
+  .journal-entry-meta { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:14px; font-size:12px; }
+  .journal-entry-meta .pill { padding:4px 10px; font-weight:600; text-transform:capitalize; }
+  .journal-entry-table { overflow-x:auto; padding:0 40px 32px; }
+  .journal-entry-table table { min-width:560px; }
+  .journal-entry-table th { padding:9px 10px; border-top:1px solid #66716d; border-bottom:1px solid #66716d; background:#fff; color:#49534f; text-transform:none; letter-spacing:0; }
+  .journal-entry-table td { padding:8px 10px; border-bottom:1px solid #eef0ef; vertical-align:middle; }
+  .journal-entry-table tr.total td { border-top:1px solid #66716d; border-bottom:3px double #66716d; background:#fff; }
+  @media (max-width:700px) { .journal-entry-head { padding:20px 18px; } .journal-entry-table { padding:0 18px 20px; } }
+  main.report-page .card { padding:36px 40px; border-radius:4px; background:#fff; box-shadow:0 3px 16px rgba(29,36,51,.04); }
+  main.report-page .card h2 { font-size:20px; font-weight:700; text-align:center; }
+  main.report-page .card > .sub { margin:6px 0 30px; line-height:1.6; text-align:center; }
+  main.report-page h3 { margin:28px 0 8px; font-size:14px; font-weight:700; }
+  main.report-page table + h3 { margin-top:72px; }
+  main.report-page table { display:block; overflow-x:auto; border:0; border-radius:0; border-collapse:separate; border-spacing:0; }
+  main.report-page thead, main.report-page tbody { display:table; width:100%; table-layout:fixed; }
+  main.report-page th { padding:9px 10px; border-top:1px solid #66716d; border-bottom:1px solid #66716d; background:#fff; color:#49534f; font-size:12px; text-transform:none; letter-spacing:0; }
+  main.report-page td { padding:8px 10px; border-bottom:1px solid #eef0ef; vertical-align:middle; overflow-wrap:anywhere; }
+  main.report-page tbody tr:last-child td { border-bottom:0; }
+  main.report-page tr.total td { border-top:1px solid #66716d; border-bottom:3px double #66716d !important; background:#fff; }
+  main.report-page tr.group td { background:#fff; border-bottom:1px solid #cbd2cf; }
+  main.report-page .report-result { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; padding:14px 10px; margin:24px 0 0; border-top:1px solid #66716d; border-bottom:3px double #66716d; font-weight:700; }
+  main.report-page .num { white-space:nowrap; }
+  @media (max-width:700px) { main.report-page .card { padding:18px; } main.report-page thead, main.report-page tbody { min-width:600px; } }
   @media (max-width:900px) { .dashboard-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
   @media (max-width:1000px) { .dashboard-lower { grid-template-columns:1fr; } }
   @media (max-width:640px) { .dashboard-grid,.dashboard-panels { grid-template-columns:1fr; } .status-chip { padding:2px 8px; } .dashboard-intro { align-items:flex-start; flex-direction:column; } .metric-card { min-height:120px; } }
@@ -249,23 +368,282 @@
     .rail, .rail *, .rail .group::after { transition:none !important; }
     .rail .rail-subnav { transition:max-height .28s cubic-bezier(.2,.7,.2,1), opacity .2s ease, transform .28s ease, margin .28s ease, border-color .2s ease !important; }
   }
+  /* Workspace palette and flat navigation. */
+  :root { --ink:#242b35; --muted:#7a818e; --line:#e1e3e8; --accent:#1a9d78; --bg:#eceef3; }
+  .rail { --rail-w:220px; --rail-w-collapsed:68px; margin:14px 12px 14px 14px; padding:0 12px; height:calc(100vh - 28px); top:14px; border:1px solid var(--line); border-radius:38px; background:#fff; box-shadow:0 1px 2px rgba(29,36,51,.04), 0 10px 28px -14px rgba(29,36,51,.18); }
+  .rail-head { padding:20px 6px 22px; }
+  .logo { width:30px; height:30px; flex-basis:30px; border-radius:5px; background:#25c99b; font-size:11px; }
+  .brand-text { font-size:14px; }
+  .rail nav button, .rail-sections button { gap:10px; padding:9px 10px; border-radius:999px; color:#343b45; font-size:13px; font-weight:400; }
+  .rail nav button svg, .rail-sections svg { width:18px; height:18px; flex-basis:18px; stroke-width:1.6; }
+  .rail nav button:hover, .rail-sections button:hover { background:#f4f4f5; }
+  .rail nav button.on, .rail-sections button.on { background:#f0f0f1; color:#222831; font-weight:600; }
+  .rail-toggle { border:0; border-radius:5px; background:transparent; }
+  .admin-button, .profile-button { border-radius:999px; font-size:13px; }
+  .profile-avatar { border-radius:6px; background:#e7eaf0; color:#505d72; }
+  .content { background:#F5F5F5; }
+  .page-chrome { min-height:58px; padding:12px 24px; background:#fff; border-bottom:1px solid var(--line); }
+  .content main { max-width:none; padding:24px; }
+  .btn, .date-range-trigger, .page-chrome .client-picker select, .page-chrome select, .invoice-filters select, .invoice-filters .date-range-trigger { border-radius:6px; border-color:#dfe2e8; }
+  .btn.primary { background:#252e3b; border-color:#252e3b; }
+  .btn.primary:hover { background:#3c4654; }
+  .card, .dashboard-panel, .invoice-list, .clients-list, .bank-table, .contact-table { border-color:#dfe2e8; border-radius:10px; background:#fff; box-shadow:none; }
+  .dashboard-panel { padding:18px; }
+  .metric-card, .metric-card.green-deep, .metric-card.green, .metric-card.green-soft, .metric-card.green-pale { min-height:120px; padding:18px; border:1px solid #dfe2e8; border-radius:10px; background:#fff; color:#242b35; box-shadow:none; }
+  .metric-card .metric-label, .metric-card .metric-note { color:#78818f; opacity:1; }
+  .shortcut, .attention-item { border-radius:8px; }
+  .books-dialog.admin-dialog { border-radius:12px; background:#eceef3; }
+  .admin-tabs { background:#fff; border-color:#dfe2e8; }
+  .admin-tabs button { border-radius:6px; }
+  .admin-tabs button[aria-selected="true"] { background:#f0f0f1; border-color:transparent; color:#242b35; }
+  .admin-content { background:#f4f5f8; }
+  .contact-tabs button[aria-selected="true"] { background:#fff; border-color:#dfe2e8; color:#242b35; box-shadow:0 1px 2px rgba(0,0,0,.08); }
+  .rail.collapsed .rail-sections button { padding:9px; }
+  .chat-view { height:calc(100vh - 58px); background:#fff; }
+  .chat-view[hidden] { display:none; }
+  .chat-view iframe { width:100%; height:100%; border:0; display:block; }
+  .rail-client { width:100%; }
+  .rail-client select { width:100%; font-size:12px; padding:9px 6px; }
+  .rail.collapsed .rail-client select { font-size:0; padding:8px 2px; }
+  .rail.collapsed .rail-subnav { display:none; }
+  .profile-avatar { border-radius:50%; }
+  .rail-client { position:relative; }
+  .rail-client-icon { display:none; }
+  .rail.collapsed .rail-client { width:40px; height:40px; display:grid; place-items:center; }
+  .rail.collapsed .rail-client-icon { display:block; width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.6; pointer-events:none; }
+  .rail.collapsed .rail-client select { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; font-size:16px; }
+  .rail.collapsed .rail-client:focus-within { outline:2px solid var(--accent); outline-offset:2px; border-radius:8px; }
+  .app > .rail-toggle { position:fixed; z-index:20; top:28px; left:234px; margin:0; transform:translateX(-50%); width:28px; height:36px; border:1px solid var(--line); border-radius:999px; background:var(--card); box-shadow:0 1px 5px rgba(0,0,0,.08); transition:left var(--rail-dur, .34s) var(--rail-ease, ease), background-color .2s; }
+  .rail.collapsed + .rail-toggle { left:82px; }
+  .rail.collapsed + .rail-toggle svg { transform:rotate(180deg); }
+  .page-filters { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:0 24px; }
+  .page-filters .page-actions { margin:0 0 0 auto; }
+  #pageActionSlot { margin-left:auto; }
+  .module-search, .module-status { min-height:42px; padding:9px 12px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink); font:inherit; }
+  .module-search { width:210px; }
+  .module-filter-note { margin:8px 24px 0; color:var(--muted); font-size:12px; }
+  main.module-list:not(.report-page) .bank-table { border:1px solid var(--line); border-radius:10px; overflow-x:auto; }
+  main.module-list:not(.report-page) .bank-table th, main.module-list:not(.report-page) .bank-table td { padding:16px 12px; vertical-align:middle; }
+  main.module-list:not(.report-page) .bank-table th { text-transform:none; letter-spacing:0; }
+  .page-title { margin:0; min-height:64px; padding:20px 80px 12px 24px; font-size:24px; line-height:32px; }
+  .content.has-chat-control .dashboard-intro, .content.has-chat-control .invoice-heading { display:none; }
+  .content.has-chat-control main { padding-top:20px; }
+  .chat-view { height:100vh; }
+  .content { --chat-panel-width:min(462px, 42vw); transition:padding-right .25s ease; }
+  .content.has-chat-control { padding-top:0; }
+  .content.has-chat-control.invoice-page { padding-top:0; }
+  .invoice-page .invoice-heading { min-height:40px; padding-right:60px; align-items:flex-start; }
+  .invoice-page .invoice-filters { align-items:center; gap:10px; margin-bottom:20px; }
+  .invoice-page .invoice-filters select, .invoice-page .invoice-filters .date-range-trigger, .invoice-page .invoice-filters .btn { min-height:42px; border-radius:999px; }
+  .invoice-page .invoice-filters .btn { padding:9px 18px; }
+  .invoice-page .invoice-list { border-radius:22px; padding:0 22px; }
+  .invoice-page .invoice-list th { padding:18px 12px; }
+  .invoice-page .invoice-list td { padding:20px 12px; }
+  .invoice-page .invoice-list .row-actions .btn { border-radius:999px; }
+  /* Shared module controls and list containers. */
+  .content .page-filters .date-range-trigger, .content .page-filters select, .content .page-filters .module-search, .content .page-filters .btn,
+  .content main .invoice-filters select, .content main .invoice-filters input[type="search"], .content main .invoice-filters .date-range-trigger,
+  .content main .btn { border-radius:999px; }
+  .content .page-filters .date-range-trigger, .content .page-filters select, .content .page-filters .btn { min-height:42px; }
+  .content main .invoice-list, .content main .clients-list, .content main .bank-table,
+  .content main.module-list:not(.report-page) .bank-table, .content main.report-page .card,
+  .content main .journal-entry { border-radius:22px; }
+  .content main .invoice-list th, .content main .bank-table th { padding:18px 12px; }
+  .content main .invoice-list td, .content main .bank-table td { padding:20px 12px; }
+  .content.chat-panel-open { padding-right:var(--chat-panel-width); }
+  .chat-view.side-panel { position:fixed; z-index:12; top:0; right:0; width:var(--chat-panel-width); height:100vh; border-left:1px solid var(--line); box-shadow:-8px 0 24px rgba(0,0,0,.06); transform:translateX(100%); visibility:hidden; transition:transform .25s ease, visibility 0s linear .25s; }
+  .chat-panel-open .chat-view.side-panel { transform:translateX(0); visibility:visible; transition:transform .25s ease; }
+  .chat-resize { display:none; position:absolute; z-index:2; top:0; bottom:0; left:-5px; width:10px; cursor:col-resize; touch-action:none; }
+  .side-panel .chat-resize { display:block; }
+  .chat-resize:hover, .chat-resize:focus-visible { background:var(--accent); opacity:.45; }
+  .chat-resizing iframe { pointer-events:none; }
+  .chat-resizing .chat-view, .chat-resizing.content { transition:none; }
+  .invoice-chat-toggle { position:fixed; z-index:13; right:20px; top:20px; width:36px; height:36px; display:grid; place-items:center; padding:0; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--ink); box-shadow:0 2px 8px rgba(0,0,0,.08); cursor:pointer; transition:right .25s ease; }
+  .invoice-chat-toggle svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+  .invoice-chat-toggle[hidden] { display:none; }
+  .chat-panel-open .invoice-chat-toggle { right:calc(var(--chat-panel-width) + 16px); }
+  @media(max-width:750px) { .content { --chat-panel-width:min(462px, 85vw); } .content.chat-panel-open { padding-right:0; } .chat-panel-open .invoice-chat-toggle { right:calc(var(--chat-panel-width) + 4px); } }
+  @media(prefers-reduced-motion:reduce) { .content, .chat-view.side-panel, .invoice-chat-toggle { transition:none !important; } }
+  .logo img { width:100%; height:100%; object-fit:contain; border-radius:5px; background:#fff; }
+  html[data-theme="dark"] { color-scheme:dark; --ink:#e8eaf0; --muted:#a8afbd; --line:#3a414e; --bg:#171b22; --card:#252b35; --accent:#56d6ad; }
+  html[data-theme="dark"] body, html[data-theme="dark"] .content { background:#171b22; color:var(--ink); }
+  html[data-theme="dark"] .app { background:#171b22; }
+  html[data-theme="dark"] .rail, html[data-theme="dark"] .admin-tabs, html[data-theme="dark"] .card, html[data-theme="dark"] .dashboard-panel, html[data-theme="dark"] .metric-card, html[data-theme="dark"] .invoice-list, html[data-theme="dark"] .clients-list, html[data-theme="dark"] .bank-table, html[data-theme="dark"] .contact-table, html[data-theme="dark"] .books-dialog, html[data-theme="dark"] .date-range-popover { background:#252b35; color:var(--ink); border-color:var(--line); }
+  html[data-theme="dark"] .admin-content, html[data-theme="dark"] .books-dialog.admin-dialog { background:#1c2129; }
+  html[data-theme="dark"] .rail nav button, html[data-theme="dark"] .brand-text, html[data-theme="dark"] .admin-button, html[data-theme="dark"] .profile-button, html[data-theme="dark"] .admin-tabs button, html[data-theme="dark"] .client-table-link { color:var(--ink); }
+  html[data-theme="dark"] .rail nav button.on, html[data-theme="dark"] .rail nav button:hover, html[data-theme="dark"] .admin-tabs button[aria-selected="true"], html[data-theme="dark"] .profile-button:hover { background:#3a4350; color:#fff; }
+  html[data-theme="dark"] .btn, html[data-theme="dark"] select, html[data-theme="dark"] input, html[data-theme="dark"] .date-range-trigger, html[data-theme="dark"] .shortcut { background:#303743; color:var(--ink); border-color:#4a5260; }
+  html[data-theme="dark"] .btn.primary { background:#187a60; color:#fff; }
+  #siteSettingsForm input[type="checkbox"] { width:auto; }
+  html[data-theme="dark"] .profile-menu, html[data-theme="dark"] .setting-link, html[data-theme="dark"] .language-options, html[data-theme="dark"] .profile-menu a, html[data-theme="dark"] .profile-menu button { background:#303743; color:var(--ink); }
+  html[data-theme="dark"] .dashboard-title, html[data-theme="dark"] .invoice-heading h1, html[data-theme="dark"] .metric-card .metric-value, html[data-theme="dark"] .date-range-label { color:var(--ink); }
+  html[data-theme="dark"] main.report-page .card, html[data-theme="dark"] main.report-page th, html[data-theme="dark"] main.report-page tr.total td, html[data-theme="dark"] main.report-page tr.group td, html[data-theme="dark"] .journal-entry-table th, html[data-theme="dark"] .journal-entry-table tr.total td { background:#252b35; color:var(--ink); }
+  html[data-appearance] .content { background:var(--appearance-bg); }
+  /* Gutter around the floating left rail. Do not set .rail here: the inside of the rail stays the card color. */
+  html[data-appearance] body { background:var(--appearance-side, var(--appearance-bg)); }
+  html[data-appearance] .app { background:var(--appearance-bg); }
+  html[data-appearance] .rail, html[data-appearance] .card, html[data-appearance] .dashboard-panel, html[data-appearance] .metric-card, html[data-appearance] .invoice-list, html[data-appearance] .clients-list, html[data-appearance] .contact-table, html[data-appearance] .bank-table { background:var(--appearance-card); color:var(--ink); }
+  .appearance-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(115px,1fr)); gap:16px 12px; padding:16px 0; }
+  .appearance-choice { border:0; background:none; padding:0; text-align:left; color:var(--ink); cursor:pointer; font:inherit; }
+  .appearance-preview { display:block; height:75px; border:2px solid transparent; border-radius:8px; background:linear-gradient(90deg,var(--preview-side) 30%,var(--preview-bg) 30%); position:relative; margin-bottom:5px; }
+  .appearance-preview:after { content:""; position:absolute; left:37%; top:30%; width:53%; height:28%; border-radius:5px; background:var(--preview-card); box-shadow:0 18px 0 -6px var(--preview-accent); }
+  .appearance-choice[aria-pressed="true"] .appearance-preview { border-color:var(--ink); }
+  .appearance-modes { display:flex; gap:2px; background:var(--line); border-radius:999px; padding:3px; }
+  .appearance-modes button { border:0; border-radius:999px; background:transparent; padding:6px 10px; color:var(--ink); cursor:pointer; }
+  .appearance-modes button[aria-pressed="true"] { background:var(--card); }
+  /* Admin settings: compact navigation and grouped setting rows. */
+  .books-dialog.admin-dialog { background:#fafafa; border:1px solid #dedede; border-radius:14px; box-shadow:0 12px 45px rgba(0,0,0,.18); }
+  .admin-tabs { flex-basis:220px; gap:2px; padding:24px 12px; background:#fafafa; border-color:#eeeeef; }
+  .admin-tabs button { display:flex; align-items:center; gap:12px; min-height:36px; padding:7px 12px; border:0; border-radius:8px; font-size:13px; }
+  .admin-tabs button:hover { background:#f0f0f0; font-weight:400; }
+  .admin-tabs button[aria-selected="true"] { background:#eaeaea; color:#222; font-weight:600; }
+  .admin-tabs svg { width:17px; height:17px; flex:0 0 17px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; color:#717171; }
+  .admin-content { padding:28px 64px 40px 32px; background:#fafafa; }
+  .admin-content h3 { margin:0 0 6px; font-size:18px; letter-spacing:-.02em; }
+  .admin-caption { margin:0 0 28px; font-size:12px; color:#777; }
+  .admin-section-title { margin:24px 0 10px; font-size:13px; font-weight:600; }
+  .admin-settings-group { border:1px solid #ededed; border-radius:12px; background:#fff; padding:0 16px; }
+  .admin-settings-row { display:flex; align-items:center; justify-content:space-between; gap:18px; min-height:60px; padding:12px 0; border-bottom:1px solid #eee; }
+  .admin-settings-row:last-child { border-bottom:0; }
+  .admin-settings-label { font-size:13px; font-weight:500; color:var(--ink); }
+  .admin-settings-help { display:block; margin-top:3px; color:var(--muted); font-size:12px; font-weight:400; }
+  .admin-settings-row input:not([type=checkbox]), .admin-settings-row select { width:min(260px, 48%); padding:8px 10px; font-size:13px; border-radius:8px; }
+  .admin-settings-row input[type=file] { width:min(300px, 50%); }
+  .admin-settings-row input[type=checkbox] { width:auto; }
+  .admin-settings-actions { display:flex; justify-content:flex-end; margin-top:16px; }
+  .admin-content .contact-tabs { display:flex; gap:4px; margin:0 0 18px; padding:3px; width:max-content; border:1px solid #ededed; border-radius:9px; background:#f5f5f5; }
+  .admin-content .contact-tabs button { min-height:32px; padding:6px 13px; border:0; border-radius:6px; background:transparent; color:#666; font-size:13px; }
+  .admin-content .contact-tabs button[aria-selected="true"] { background:#fff; color:var(--ink); box-shadow:0 1px 2px rgba(0,0,0,.08); }
+  .admin-content .page-actions { display:flex; justify-content:flex-end; margin:0 0 10px; }
+  .admin-content .contact-table { overflow-x:auto; border:1px solid #ededed; border-radius:12px; background:#fff; padding:0 16px; }
+  .admin-content .contact-table table { min-width:400px; border-collapse:collapse; }
+  .admin-content .contact-table th { padding:11px 8px; border-bottom:1px solid #e9e9e9; color:#777; font-size:11px; font-weight:600; letter-spacing:.03em; text-transform:uppercase; }
+  .admin-content .contact-table td { padding:13px 8px; border-bottom:1px solid #eeeeee; vertical-align:middle; }
+  .admin-content .contact-table tbody tr:last-child td { border-bottom:0; }
+  .admin-content .contact-table td:first-child { font-size:13px; font-weight:500; }
+  .admin-content .contact-table td:last-child { width:100px; text-align:right; }
+  .admin-content .contact-table .contact-icon { padding:6px 8px; border-radius:6px; font-size:16px; }
+  .admin-content .contact-table .contact-icon:hover { background:#f4f4f4; }
+  .admin-content .contact-table input { max-width:none; min-height:36px; border-radius:7px; }
+  html[data-theme="dark"] .admin-content .contact-tabs, html[data-appearance="Midnight"] .admin-content .contact-tabs { background:#252b35; border-color:#3a414e; }
+  html[data-theme="dark"] .admin-content .contact-tabs button[aria-selected="true"], html[data-appearance="Midnight"] .admin-content .contact-tabs button[aria-selected="true"] { background:#303743; color:var(--ink); }
+  html[data-theme="dark"] .admin-content .contact-table { background:#252b35; border-color:#3a414e; }
+  html[data-theme="dark"] .admin-content .contact-table th, html[data-theme="dark"] .admin-content .contact-table td { border-color:#3a414e; }
+  .admin-content .btn, .admin-content .setting-link { border-radius:999px; }
+  .admin-content .contact-tabs, .admin-content .contact-tabs button, .admin-content .contact-icon,
+  .admin-content .appearance-modes button, .admin-content .language-options button { border-radius:999px; }
+  .admin-content .contact-table, .admin-content .clients-list { border-radius:22px; }
+  .admin-dialog .books-dialog-close { background:transparent; color:#777; }
+  .admin-dialog .books-dialog-close:hover { background:#ededed; }
+  html[data-theme="dark"] .books-dialog.admin-dialog, html[data-theme="dark"] .admin-content, html[data-theme="dark"] .admin-tabs { background:#20242b; border-color:#363b43; }
+  html[data-theme="dark"] .admin-settings-group { background:#2a3039; border-color:#3a4049; }
+  html[data-theme="dark"] .admin-settings-row { border-color:#3a4049; }
+  html[data-theme="dark"] .admin-tabs button[aria-selected="true"], html[data-theme="dark"] .admin-tabs button:hover { background:#383e47; color:#fff; }
+  @media(max-width:900px) { .books-dialog.admin-dialog { width:calc(100vw - 24px); } }
+  @media(max-width:600px) { .admin-tabs { flex-basis:112px; padding:16px 6px; } .admin-tabs button { gap:6px; padding:8px 6px; font-size:12px; } .admin-content { padding:24px 40px 24px 14px; } .admin-settings-row { align-items:flex-start; flex-direction:column; gap:8px; } .admin-settings-row input:not([type=checkbox]), .admin-settings-row select, .admin-settings-row input[type=file] { width:100%; } }
+
+  /* ---- Mobile / tablet responsive shell ---- */
+  .mobile-menu-btn, .rail-backdrop { display:none; }
+  .mobile-menu-btn {
+    position:fixed; z-index:45; top:max(12px, env(safe-area-inset-top)); left:max(12px, env(safe-area-inset-left));
+    width:44px; height:44px; place-items:center; border:1px solid var(--line); border-radius:14px;
+    background:var(--card); color:var(--ink); box-shadow:0 4px 14px rgba(29,36,51,.12); cursor:pointer;
+  }
+  .mobile-menu-btn svg { width:20px; height:20px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .rail-backdrop { position:fixed; inset:0; z-index:35; border:0; padding:0; background:rgba(29,36,51,.34); cursor:pointer; }
+  html[data-theme="dark"] .mobile-menu-btn { background:#252b35; border-color:#3a414e; }
+  @media (max-width:900px) {
+    .app { min-height:100dvh; }
+    .mobile-menu-btn { display:grid; }
+    .rail-backdrop { display:block; opacity:0; pointer-events:none; transition:opacity .2s ease; }
+    body.rail-mobile-open .rail-backdrop { opacity:1; pointer-events:auto; }
+    .rail {
+      position:fixed; z-index:40; left:max(10px, env(safe-area-inset-left)); top:max(10px, env(safe-area-inset-top));
+      bottom:max(10px, env(safe-area-inset-bottom)); width:min(280px, calc(100vw - 28px)); flex:0 0 auto;
+      height:auto; margin:0; border-radius:38px; padding:0 12px;
+      transform:translateX(calc(-100% - 24px)); transition:transform .28s cubic-bezier(.2,.7,.2,1);
+      box-shadow:0 16px 40px rgba(29,36,51,.22);
+    }
+    .rail.collapsed { width:min(280px, calc(100vw - 28px)); flex-basis:auto; padding:0 12px; }
+    .rail.collapsed .brand-text, .rail.collapsed .label, .rail.collapsed .profile-name { max-width:220px; opacity:1; transform:none; }
+    .rail.collapsed .rail-sections button { justify-content:flex-start; gap:10px; padding:9px 10px; }
+    .rail.collapsed .rail-client { width:100%; height:auto; display:block; }
+    .rail.collapsed .rail-client-icon { display:none; }
+    .rail.collapsed .rail-client select { position:static; opacity:1; font-size:12px; padding:9px 6px; }
+    .rail.collapsed .admin-button span { display:inline; }
+    .rail.collapsed .rail-subnav { display:flex; }
+    body.rail-mobile-open .rail { transform:translateX(0); }
+    .app > .rail-toggle { display:none; }
+    .content { width:100%; min-width:0; }
+    .page-title { min-height:auto; padding:18px 16px 10px 64px; font-size:22px; line-height:1.2; }
+    .page-filters { padding:0 16px; gap:8px; }
+    .page-filters .page-actions, #pageActionSlot { margin-left:0; width:100%; }
+    #pageActionSlot .page-actions, .page-actions { width:100%; }
+    #pageActionSlot .btn, .page-actions .btn { min-height:44px; }
+    .module-search, .module-status { width:100%; min-height:44px; font-size:16px; }
+    .date-range-trigger { min-height:44px; }
+    .date-range-popover { left:0; right:auto; min-width:min(300px, calc(100vw - 32px)); }
+    .date-range-fields input { width:100%; min-height:44px; font-size:16px; }
+    .content main { padding:16px; }
+    .module-filter-note { margin:8px 16px 0; }
+    .invoice-filters { gap:8px; }
+    .invoice-filters input[type="search"], .invoice-filters select, .invoice-filters .date-range-trigger { width:100%; min-height:44px; font-size:16px; }
+    .invoice-filters .page-actions { margin-left:0; width:100%; }
+    .form-row { grid-template-columns:1fr; }
+    .books-dialog { width:calc(100vw - 20px); max-height:calc(100dvh - 24px); border-radius:22px; }
+    .books-dialog.wide, .books-dialog.admin-dialog { width:calc(100vw - 16px); height:calc(100dvh - 16px); max-height:none; border-radius:22px; }
+    .admin-layout { flex-direction:column; height:100%; }
+    .admin-tabs { flex:0 0 auto; flex-direction:row; overflow-x:auto; border-right:0; border-bottom:1px solid var(--line); padding:10px; gap:6px; }
+    .admin-tabs button { flex:0 0 auto; white-space:nowrap; min-height:40px; }
+    .admin-content { padding:18px 14px 28px; }
+    .admin-users-frame { min-height:70dvh; }
+    .invoice-chat-toggle { top:max(12px, env(safe-area-inset-top)); right:max(12px, env(safe-area-inset-right)); width:44px; height:44px; }
+    .content { --chat-panel-width:100vw; }
+    .content.chat-panel-open { padding-right:0; }
+    .chat-view.side-panel { width:100vw; border-left:0; }
+    .chat-panel-open .invoice-chat-toggle { right:max(12px, env(safe-area-inset-right)); }
+    .chat-resize { display:none !important; }
+    .metric-value { white-space:normal; }
+    .profile-menu { left:0; right:0; width:auto; }
+  }
+  @media (max-width:640px) {
+    .dashboard-grid, .dashboard-panels, .dashboard-charts, .dashboard-lower { grid-template-columns:1fr; }
+    .page-title { font-size:20px; padding-right:16px; }
+    .content main { padding:12px; }
+    .invoice-list, .clients-list, .bank-table, .contact-table { padding:0 10px; border-radius:16px; }
+    .invoice-list th, .invoice-list td, .clients-list th, .clients-list td, .bank-table th, .bank-table td { padding:14px 8px; }
+    .journal-entry-head { padding:18px 14px; }
+    .journal-entry-table { padding:0 14px 18px; }
+    main.report-page .card { padding:16px 12px; }
+    .shortcut-grid { grid-template-columns:1fr 1fr; }
+    .row-actions { width:100%; }
+    .row-actions .btn { min-height:40px; }
+    .btn, .date-range-trigger { min-height:44px; }
+  }
+  @media (max-width:430px) {
+    .login-form h1, .dashboard-title { font-size:24px; }
+    .metric-card { min-height:110px; padding:14px; }
+    .rail { border-radius:32px; }
+  }
 </style>
 </head>
 <body>
 <div class="app">
+<button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-controls="rail" aria-expanded="false" aria-label="Open menu" title="Open menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<button type="button" class="rail-backdrop" id="railBackdrop" aria-label="Close menu" hidden></button>
 <aside class="rail" id="rail">
   <div class="rail-head">
     <div class="logo" title="JournalBot Books">JB</div>
     <div class="brand-text">JournalBot Books</div>
-    <button class="rail-toggle" id="railToggle" type="button" aria-label="Collapse or expand the menu" title="Collapse or expand the menu" data-i18n-attr="aria-label:rail.toggle;title:rail.toggle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
   </div>
   <nav id="tabs" class="rail-sections" aria-label="Books sections">
+    <button data-section="chat" title="Chat" data-i18n-attr="title:nav.chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v12H9l-5 4z"/><path d="M8 9h8M8 12h5"/></svg><span class="label" data-i18n="nav.chat">Chat</span></button>
     <button data-section="overview" title="Dashboard" data-i18n-attr="title:nav.dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 6-7"/></svg><span class="label" data-i18n="nav.dashboard">Dashboard</span></button>
+    <button data-section="clients" title="Clients" data-i18n-attr="title:nav.clients"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M8 5V3h8v2M3 11h18"/></svg><span class="label" data-i18n="nav.clients">Clients</span></button>
     <button data-section="sales" title="Sales" data-i18n-attr="title:nav.sales"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6"/><path d="M9 12h6"/></svg><span class="label" data-i18n="nav.sales">Sales</span></button>
     <button data-section="purchases" title="Purchases" data-i18n-attr="title:nav.purchases"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6.5 12h.01"/><path d="M17.5 12h.01"/></svg><span class="label" data-i18n="nav.purchases">Purchases</span></button>
     <button data-section="banking" title="Banking" data-i18n-attr="title:nav.banking"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10l9-6 9 6"/><path d="M5 10v8"/><path d="M9 10v8"/><path d="M15 10v8"/><path d="M19 10v8"/><path d="M3 21h18"/></svg><span class="label" data-i18n="nav.banking">Banking</span></button>
     <button data-section="accounting" title="Accounting" data-i18n-attr="title:nav.accounting"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><path d="M9 8h6"/></svg><span class="label" data-i18n="nav.accounting">Accounting</span></button>
-    <button data-section="clients" title="Clients" data-i18n-attr="title:nav.clients"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-1a6 6 0 0 1 12 0v1z"/><path d="M16 5.5a3 3 0 0 1 0 5.8M18 14a5 5 0 0 1 3 4.5V20"/></svg><span class="label" data-i18n="nav.clients">Clients</span></button>
     <button data-section="reports" title="Reports" data-i18n-attr="title:nav.reports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5"/><path d="M4 19h17"/><path d="M7 15l4-4 3 2 6-7"/></svg><span class="label" data-i18n="nav.reports">Reports</span></button>
   </nav>
   <nav id="old-tabs" hidden style="display:none">
@@ -284,6 +662,8 @@
     <button data-tab="bank" title="Bank reconciliation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10l9-6 9 6"/><path d="M5 10v8"/><path d="M9.5 10v8"/><path d="M14.5 10v8"/><path d="M19 10v8"/><path d="M3 21h18"/></svg><span class="label">Bank reconciliation</span></button>
   </nav>
   <div class="rail-foot">
+    <label class="rail-client"><svg class="rail-client-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg><select id="client" aria-label="Client"></select></label>
+    <button type="button" class="admin-button" id="adminToggle" aria-label="Admin" title="Admin" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v5c0 5 3.2 8 8 10 4.8-2 8-5 8-10V6z"/><path d="M9 12l2 2 4-4"/></svg><span>Admin</span></button>
     <div class="profile-wrap">
       <div class="profile-menu" id="profileMenu" role="menu" hidden>
         <a href="/change-password" role="menuitem" data-menu-label="profile">My Profile</a>
@@ -300,10 +680,10 @@
     </div>
   </div>
 </aside>
+<button class="rail-toggle" id="railToggle" type="button" aria-label="Collapse or expand the menu" title="Collapse or expand the menu" data-i18n-attr="aria-label:rail.toggle;title:rail.toggle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
 <div class="content">
-<div id="pageChrome" class="page-chrome">
-  <div class="toolbar-controls page-chrome-controls">
-    <label class="client-picker"><span data-i18n="top.client">Client</span> <select id="client"></select></label>
+<h1 id="pageTitle" class="page-title"></h1>
+<div class="page-filters">
     <div class="date-pickers" id="datePickers">
       <div class="date-range-picker" id="dateRangePicker">
         <button class="date-range-trigger" id="dateRangeToggle" type="button" aria-expanded="false" aria-controls="dateRangePopover">
@@ -322,11 +702,13 @@
       <label id="acctWrap" hidden><span data-i18n="top.account">Account</span> <select id="account"></select></label>
       <label id="bankWrap" hidden><span data-i18n="top.bank">Bank account</span> <select id="bank"></select></label>
     </div>
-  </div>
-  <button class="top-notifications" id="topNotifications" type="button" aria-label="Notifications" title="Notifications" data-i18n-attr="aria-label:menu.notifications;title:menu.notifications">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
-  </button>
+    <select id="moduleStatus" class="module-status" aria-label="Journal status" hidden><option value="">Status: All</option><option value="draft">Draft</option><option value="posted">Posted</option></select>
+    <input id="moduleSearch" class="module-search" type="search" aria-label="Search this page" placeholder="Search" hidden>
+    <div id="pageActionSlot"></div>
 </div>
+<p id="moduleFilterNote" class="module-filter-note" hidden></p>
+<div id="chatView" class="chat-view" hidden><div id="chatResize" class="chat-resize" role="separator" aria-label="Resize chat panel" aria-orientation="vertical" tabindex="0"></div><iframe id="chatFrame" title="Chat" allow="clipboard-write"></iframe></div>
+<button id="invoiceChatToggle" class="invoice-chat-toggle" type="button" aria-controls="chatView" aria-expanded="false" aria-label="Open chat" title="Open chat" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M9 9l3 3-3 3"/></svg></button>
 <main id="main"><p class="empty" data-i18n="common.loading">Loading…</p></main>
 <div class="profile-notice" id="profileNotice" role="status" hidden></div>
 </div>
@@ -339,12 +721,15 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let tab = "dashboard";
+let fileFolder = null;
 let activeSection = "overview";
 let expandedSection = null;
 let clientList = [];
+const documentFilters = { invoices:{status:"", payment:""}, bills:{status:"", payment:"", search:""} };
 const sections = [
+  { id:"chat", directTab:"chat", tabs:[] },
   { id:"overview", directTab:"dashboard", tabs:[] },
-  { id:"clients", tabs:[["clients","nav.clientList"]] },
+  { id:"clients", tabs:[["clients","nav.clientList"],["files","nav.files"]] },
   { id:"sales", tabs:[["invoices","nav.invoices"]] },
   { id:"purchases", tabs:[["bills","nav.bills"]] },
   { id:"banking", tabs:[["bank","nav.bank"]] },
@@ -362,13 +747,54 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const fmt = (n) => n === undefined || n === null ? "" : Number(n).toLocaleString("en-HK", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const range = () => ({ from: $("from").value, to: $("to").value });
 let openPanel = null;
+let adminTab = 'General';
+let siteSettings = { name:'JournalBot', logo:'', theme:'light' };
+const appearanceThemes = {
+  Midnight:['#101112','#18191b','#292b30','#1685ff',1], Atelier:['#f8f4ee','#f1e9df','#ffffff','#a65e29',0], Foundry:['#17130f','#211b14','#30271c','#d89537',1], Lagoon:['#e3f0ef','#d2e7e5','#ffffff','#087f7c',0], Graphite:['#1b2025','#252b31','#303740','#5888bb',1], Linen:['#edf1f5','#e2e8ee','#ffffff','#436b97',0], Dusk:['#1d1821','#28202d','#362a3d','#9a70a7',1], Daylight:['#f5f5f5','#ffffff','#ffffff','#1685ff',0], Meadow:['#f4f7f5','#e2ebe5','#ffffff','#168351',0], Pop:['#fff4e8','#f2e3cf','#ffffff','#9855ff',0], Halloween:['#1e1726','#2b2035','#382b43','#ff8700',1], Diwali:['#181329','#27213d','#342b4c','#f8a817',1], Aurora:['#101714','#15231b','#23362b','#29bd6a',1]
+};
+let appearance = (() => { try { return JSON.parse(localStorage.getItem('journalbot-appearance')) || {}; } catch { return {}; } })();
+let showAppearanceThemes = true;
+function applyAppearance() {
+  const theme = appearanceThemes[appearance.theme];
+  const mode = appearance.mode || (theme ? (theme[4] ? 'dark' : 'light') : siteSettings.theme);
+  const dark = mode === 'system' ? matchMedia('(prefers-color-scheme: dark)').matches : mode === 'dark';
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  if (theme) {
+    const root = document.documentElement; root.dataset.appearance = appearance.theme;
+    root.style.setProperty('--appearance-bg', dark === Boolean(theme[4]) ? theme[0] : (dark ? '#171b22' : '#f5f5f5')); root.style.setProperty('--appearance-side', dark === Boolean(theme[4]) ? theme[1] : (dark ? '#171b22' : '#f5f5f5')); root.style.setProperty('--appearance-card', dark === Boolean(theme[4]) ? theme[2] : (dark ? '#252b35' : '#ffffff')); root.style.setProperty('--accent', theme[3]);
+  } else { delete document.documentElement.dataset.appearance; document.documentElement.style.removeProperty('--accent'); }
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyAppearance);
+function applySiteSettings() {
+  applyAppearance();
+  document.querySelector('.brand-text').textContent = siteSettings.name;
+  const logo = document.querySelector('.logo');
+  logo.textContent = '';
+  if (siteSettings.logo) { const img = document.createElement('img'); img.src = siteSettings.logo; img.alt = ''; logo.append(img); }
+  else logo.textContent = siteSettings.name.slice(0,2).toUpperCase();
+  document.title = siteSettings.name + ' Books';
+}
+fetch('/auth/site-settings').then(r => r.ok ? r.json() : null).then(settings => { if (settings) { siteSettings = settings; applySiteSettings(); } }).catch(() => {});
+let clientEditing = null;
+let contactType = 'supplier', contactRows = [], contactEditing = null, contactRequest = 0;
+async function loadAdminContacts() {
+  const request = ++contactRequest, client = clientId(), type = contactType;
+  if (!client) { contactRows = []; if (openPanel === 'admin' && adminTab === 'Data') renderPanel('admin'); return; }
+  try {
+    const rows = await api('list_contacts', { client, type });
+    if (request !== contactRequest || client !== clientId() || type !== contactType) return;
+    contactRows = rows;
+    if (openPanel === 'admin' && adminTab === 'Data') renderPanel('admin');
+  } catch (e) { showNotice(e.message, false); }
+}
+let returnToAdmin = false;
 
 // ---------- Language (EN / 繁中), remembered in this browser ----------
 const I18N = {
   en: {
     "menu.account": "Account", "menu.profile": "My Profile", "menu.settings": "Settings", "menu.notifications": "Notification", "menu.language": "Language", "menu.logout": "Log out",
     "account.openMenu": "Open profile menu", "rail.toggle": "Collapse or expand the menu", "common.close": "Close", "common.loading": "Loading…",
-    "nav.dashboard": "Dashboard", "nav.clients": "Clients", "nav.sales": "Sales", "nav.purchases": "Purchases", "nav.banking": "Banking", "nav.accounting": "Accounting", "nav.reports": "Reports",
+    "nav.files": "Files", "nav.chat": "Chat", "nav.dashboard": "Dashboard", "nav.clients": "Clients", "nav.sales": "Sales", "nav.purchases": "Purchases", "nav.banking": "Banking", "nav.accounting": "Accounting", "nav.reports": "Reports",
     "nav.clientList": "Client list", "nav.invoices": "Invoices", "nav.bills": "Bills", "nav.bank": "Bank reconciliation", "nav.journal": "Journal", "nav.ledger": "General ledger", "nav.coa": "Chart of accounts",
     "nav.pl": "Profit & loss", "nav.bs": "Balance sheet", "nav.tb": "Trial balance", "nav.ar": "Receivables ageing", "nav.ap": "Payables ageing",
     "top.client": "Client", "top.from": "From", "top.to": "To / as of", "top.account": "Account", "top.bank": "Bank account",
@@ -401,6 +827,7 @@ const I18N = {
     "docs.hintInvoices": "Create drafts here, then issue and record payments. Issued invoices are voided, not deleted.",
     "docs.hintBills": "Create drafts here, then issue and record payments. Issued bills are voided, not deleted.",
     "docs.noneInvoices": "No invoices in this period.", "docs.noneBills": "No bills in this period.", "docs.voidedBy": "(voided by #{no})",
+    "docs.allStatuses": "Status: All", "docs.allPayments": "Payment: All", "docs.noMatches": "No invoices match these filters.",
     "age.arTitle": "Accounts receivable ageing", "age.apTitle": "Accounts payable ageing", "age.customerInvoice": "Customer / invoice", "age.supplierBill": "Supplier / bill",
     "age.notYetDue": "Not yet due", "age.d1": "1-30 days", "age.d2": "31-60 days", "age.d3": "61-90 days", "age.d4": "Over 90 days", "age.totalOwed": "Total owed", "age.total": "Total",
     "age.due": "due {date}", "age.overdue": "{n} days overdue", "age.none": "Nothing outstanding as of this date.",
@@ -450,7 +877,7 @@ const I18N = {
   tc: {
     "menu.account": "帳戶", "menu.profile": "我的個人資料", "menu.settings": "設定", "menu.notifications": "通知", "menu.language": "語言", "menu.logout": "登出",
     "account.openMenu": "開啟帳戶選單", "rail.toggle": "收合或展開選單", "common.close": "關閉", "common.loading": "載入中…",
-    "nav.dashboard": "儀表板", "nav.clients": "客戶", "nav.sales": "銷售", "nav.purchases": "採購", "nav.banking": "銀行", "nav.accounting": "會計", "nav.reports": "報表",
+    "nav.files": "檔案", "nav.chat": "聊天", "nav.dashboard": "儀表板", "nav.clients": "客戶", "nav.sales": "銷售", "nav.purchases": "採購", "nav.banking": "銀行", "nav.accounting": "會計", "nav.reports": "報表",
     "nav.clientList": "客戶列表", "nav.invoices": "發票", "nav.bills": "帳單", "nav.bank": "銀行對賬", "nav.journal": "日記賬", "nav.ledger": "總分類賬", "nav.coa": "會計科目表",
     "nav.pl": "損益表", "nav.bs": "資產負債表", "nav.tb": "試算表", "nav.ar": "應收賬款賬齡", "nav.ap": "應付賬款賬齡",
     "top.client": "客戶", "top.from": "由", "top.to": "至 / 截至", "top.account": "科目", "top.bank": "銀行帳戶",
@@ -483,6 +910,7 @@ const I18N = {
     "docs.hintInvoices": "可在此建立草稿，然後發出並記錄付款。已發出的發票只可作廢，不會刪除。",
     "docs.hintBills": "可在此建立草稿，然後記錄並付款。已入賬的帳單只可作廢，不會刪除。",
     "docs.noneInvoices": "本期沒有發票。", "docs.noneBills": "本期沒有帳單。", "docs.voidedBy": "（已由 #{no} 作廢）",
+    "docs.allStatuses": "狀態：全部", "docs.allPayments": "付款：全部", "docs.noMatches": "沒有符合篩選條件的發票。",
     "age.arTitle": "應收賬款賬齡分析", "age.apTitle": "應付賬款賬齡分析", "age.customerInvoice": "客戶 / 發票", "age.supplierBill": "供應商 / 帳單",
     "age.notYetDue": "未到期", "age.d1": "1-30 日", "age.d2": "31-60 日", "age.d3": "61-90 日", "age.d4": "90 日以上", "age.totalOwed": "尚欠總額", "age.total": "合計",
     "age.due": "到期 {date}", "age.overdue": "逾期 {n} 日", "age.none": "截至此日沒有未清款項。",
@@ -655,6 +1083,7 @@ async function loadClients() {
   sel.innerHTML = clients.map((c) => `<option value="${c.id}">${esc(c.name)} (${esc(c.currency)})</option>`).join("");
 
   if (prev && clients.some((c) => String(c.id) === String(prev))) sel.value = prev;
+  sel.title = sel.selectedOptions[0]?.textContent || 'Client';
 
   if (sel.value) rememberClient(sel.value);
 
@@ -740,6 +1169,8 @@ function showNotice(msg, ok) {
 }
 function openCrudDialog(title, bodyHtml, wide) {
   const dialog = $('booksDialog'), overlay = $('booksOverlay'), body = $('booksDialogBody');
+  returnToAdmin = openPanel === 'admin';
+  dialog.classList.remove('admin-dialog');
   openPanel = 'crud';
   dialog.classList.toggle('wide', !!wide);
   $('booksDialogTitle').textContent = title;
@@ -749,6 +1180,7 @@ function openCrudDialog(title, bodyHtml, wide) {
 }
 function closeCrudDialog() {
   const dialog = $('booksDialog');
+  if (returnToAdmin) { returnToAdmin = false; openPanel = 'admin'; dialog.classList.add('admin-dialog'); renderPanel('admin'); return; }
   openPanel = null; dialog.hidden = true; $('booksOverlay').hidden = true; dialog.classList.remove('wide');
 }
 const field = (label, input) => '<label>' + esc(label) + input + '</label>';
@@ -770,7 +1202,7 @@ async function crudNewClient() {
     try {
       const created = await apiWrite('create_client', { name: fd.get('name'), currency: fd.get('currency') || 'HKD' });
       closeCrudDialog(); showNotice(t('crud.saved'), true);
-      await loadClients(); $('client').value = String(created.id); rememberClient(created.id); selectTab('dashboard');
+      await loadClients(); $('client').value = String(created.id); rememberClient(created.id); selectTab('dashboard'); if (openPanel === 'admin') renderPanel('admin');
     } catch (e) { showNotice(e.message, false); }
   };
 }
@@ -786,7 +1218,7 @@ async function crudRenameClient() {
     const name = new FormData(ev.target).get('name');
     try {
       await apiWrite('rename_client', { client: c.id, name });
-      closeCrudDialog(); showNotice(t('crud.saved'), true); await loadClients(); render();
+      closeCrudDialog(); showNotice(t('crud.saved'), true); await loadClients(); render(); if (openPanel === 'admin') renderPanel('admin');
     } catch (e) { showNotice(e.message, false); }
   };
 }
@@ -796,7 +1228,7 @@ async function crudDeleteClient() {
   if (!confirm(t('crud.confirmDeleteClient', { name: c.name }))) return;
   try {
     await apiWrite('delete_client', { client: c.id });
-    showNotice(t('crud.deleted'), true); await loadClients(); selectTab('clients');
+    showNotice(t('crud.deleted'), true); await loadClients(); selectTab('dashboard'); if (openPanel === 'admin') renderPanel('admin');
   } catch (e) { showNotice(e.message, false); }
 }
 
@@ -1019,7 +1451,7 @@ async function crudAutoMatch() {
 document.getElementById('booksDialogBody').addEventListener('click', (ev) => {
   if (ev.target.closest('[data-crud-cancel]')) { closeCrudDialog(); }
 });
-document.getElementById('main').addEventListener('click', async (ev) => {
+document.querySelector('.content').addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-crud]'); if (!b) return;
   const act = b.dataset.crud;
   if (act === 'new-client') return crudNewClient();
@@ -1051,25 +1483,93 @@ document.getElementById('main').addEventListener('click', async (ev) => {
 });
 
 
+let invoiceChatOpen = false;
+function syncChatPanel() {
+  const full = tab === 'chat', side = !full && invoiceChatOpen;
+  const view = $('chatView'), button = $('invoiceChatToggle');
+  view.hidden = false;
+  view.classList.toggle('side-panel', !full);
+  document.querySelector('.content').classList.toggle('chat-panel-open', side);
+  document.querySelector('.content').classList.toggle('has-chat-control', !full);
+  document.querySelector('.content').classList.toggle('invoice-page', tab === 'invoices');
+  const titleKey = full ? 'nav.chat' : tab === 'dashboard' ? 'nav.dashboard' : sections.flatMap(section => section.tabs).find(([id]) => id === tab)?.[1];
+  $('pageTitle').hidden = full;
+  $('pageTitle').textContent = titleKey ? t(titleKey) : '';
+  const searchable = ['bank','journal','ledger','coa','pl','bs','tb','ar','ap'].includes(tab);
+  $('moduleSearch').hidden = !searchable;
+  if (!searchable) $('moduleFilterNote').hidden = true;
+  $('moduleSearch').setAttribute('aria-label', language === 'tc' ? '搜尋此頁' : 'Search this page');
+  $('moduleSearch').placeholder = language === 'tc' ? '搜尋' : 'Search';
+  $('moduleStatus').hidden = tab !== 'journal';
+  $('main').classList.toggle('module-list', searchable);
+  button.hidden = full;
+  button.setAttribute('aria-expanded', String(side));
+  const label = language === 'tc' ? (side ? '收起聊天' : '開啟聊天') : (side ? 'Close chat' : 'Open chat');
+  button.setAttribute('aria-label', label); button.title = label;
+  if ((full || side) && !$('chatFrame').getAttribute('src')) $('chatFrame').src = '/';
+}
+$('invoiceChatToggle').addEventListener('click', () => { invoiceChatOpen = !invoiceChatOpen; syncChatPanel(); });
+const chatContent = document.querySelector('.content');
+function resizeChat(width) {
+  const max = Math.max(200, Math.min(window.innerWidth * .85, window.innerWidth - 60));
+  chatContent.style.setProperty('--chat-panel-width', Math.round(Math.min(max, Math.max(Math.min(280, max), width))) + 'px');
+}
+$('chatResize').addEventListener('pointerdown', (event) => {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  const grip = event.currentTarget; grip.setPointerCapture(event.pointerId); chatContent.classList.add('chat-resizing');
+});
+$('chatResize').addEventListener('pointermove', (event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) resizeChat(window.innerWidth - event.clientX); });
+$('chatResize').addEventListener('lostpointercapture', () => chatContent.classList.remove('chat-resizing'));
+$('chatResize').addEventListener('keydown', (event) => {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  event.preventDefault(); resizeChat($('chatView').getBoundingClientRect().width + (event.key === 'ArrowLeft' ? 20 : -20));
+});
 async function render() {
+  const showingChat = tab === 'chat';
+  syncChatPanel();
+  $('pageActionSlot').replaceChildren();
+  $('main').hidden = showingChat;
+  if (showingChat) { if (!$('chatFrame').getAttribute('src')) $('chatFrame').src = '/'; syncPageChrome(); return; }
+  $('main').classList.toggle('report-page', ['pl','bs','tb','ar','ap','ledger','coa'].includes(tab));
+  // Keep the shared date control alive when the invoice list is re-rendered.
+  if ($('dateRangePicker').parentElement !== $('datePickers')) $('datePickers').prepend($('dateRangePicker'));
   syncPageChrome();
   const client = $("client").value;
   if (client) rememberClient(client);
   if (tab === "clients") {
     await ensurePeriodDates(client);
     syncDateRangeLabel();
+    let whatsappContacts = [], whatsappRequests = [];
+    try { const [contactsResponse, requestsResponse] = await Promise.all([fetch('/books/whatsapp-contacts'), fetch('/books/whatsapp-requests')]); if (!contactsResponse.ok || !requestsResponse.ok) throw new Error('Could not load WhatsApp contacts'); whatsappContacts = await contactsResponse.json(); whatsappRequests = await requestsResponse.json(); }
+    catch (error) { showNotice(error.message, false); }
     const clientRows = clientList.map((item) => ({
       name: item.name, currency: item.currency, id: item.id,
       selected: String(item.id) === client,
     }));
     const emptyClients = clientList.length ? "" : `<p class="empty">${esc(t("clients.none"))}</p>`;
     $("main").innerHTML = `<div class="dashboard"><div class="dashboard-intro"><div><p class="dashboard-kicker">${esc(t("clients.kicker"))}</p><h1 class="dashboard-title">${esc(t("clients.title"))}</h1><p class="dashboard-subtitle">${esc(t("clients.subtitle"))}</p></div></div>` +
-      actionsBar([{act:"new-client", label:t("act.newClient"), cls:"primary"}, {act:"rename-client", label:t("act.rename")}, {act:"delete-client", label:t("act.delete"), cls:"danger"}]) +
-      `<p class="hint">${esc(t("crud.deleteClientHelp"))}</p>${clientRows.length ? table([
-        { label:t("col.client"), html:(row) => `<button type="button" class="client-table-link" data-client-select="${esc(row.id)}">${esc(row.name)}</button>` },
-        { label:t("col.currency"), get:(row) => row.currency },
+      actionsBar([{act:"new-client", label:t("act.newClient"), cls:"primary"}]) +
+      `<p class="hint">${esc(t("crud.deleteClientHelp"))}</p>${clientRows.length ? `<section class="clients-list">${table([
+        { label:t("col.client"), html:(row) => String(row.id) === clientEditing ? `<input id="inlineClientName" aria-label="${esc(t('crud.clientName'))}" value="${esc(row.name)}" required>` : `<button type="button" class="client-table-link" data-client-select="${esc(row.id)}">${esc(row.name)}</button>` },
+        { label:t("col.currency"), html:(row) => `<span class="client-currency">${esc(row.currency)}</span>` },
         { label:t("col.status"), html:(row) => `<button type="button" class="btn small ${row.selected ? "primary" : "ghost"}" data-client-select="${esc(row.id)}">${esc(row.selected ? t("clients.selected") : t("clients.open"))}</button>` },
-      ], clientRows) : emptyClients}</div>`;
+        { label:'', html:(row) => String(row.id) === clientEditing ? `<button type="button" class="contact-icon" data-main-client-action="save" data-id="${esc(row.id)}" aria-label="${esc(t('act.save'))}" style="color:#1f6f5c">✓</button><button type="button" class="contact-icon" data-main-client-action="cancel" aria-label="${esc(t('act.cancel'))}" style="color:#b91c1c">✕</button>` : `<button type="button" class="contact-icon" data-main-client-action="edit" data-id="${esc(row.id)}" aria-label="${esc(t('act.edit'))}">✎</button><button type="button" class="contact-icon" data-main-client-action="delete" data-id="${esc(row.id)}" aria-label="${esc(t('act.delete'))}" style="color:#b91c1c">🗑</button>` },
+      ], clientRows)}</section>` : emptyClients}` +
+      `<h2 style="margin:28px 0 12px">WhatsApp 客戶</h2>${whatsappContacts.length ? `<section class="clients-list">${table([{label:'姓名',get:r=>r.name},{label:'文件數目',get:r=>r.file_count},{label:'最後更新',get:r=>r.updated_at}],whatsappContacts)}</section>` : '<p class="empty">暫時沒有 WhatsApp 客戶。</p>'}` +
+      `<h2 style="margin:28px 0 12px">申請及查詢</h2>${whatsappRequests.length ? `<section class="clients-list">${table([{label:'編號',get:r=>'#'+r.id},{label:'姓名',get:r=>r.contact_name},{label:'類別',get:r=>r.kind === 'application' ? '新申請' : '其他查詢'},{label:'內容',get:r=>r.description},{label:'狀態',html:r=>`<select data-request-status="${esc(r.id)}" aria-label="更新狀態">${['收到','處理中','已完成'].map(v=>`<option value="${esc(v)}" ${v===r.status?'selected':''}>${esc(v)}</option>`).join('')}</select>`},{label:'日期',get:r=>r.created_at}],whatsappRequests)}</section>` : '<p class="empty">暫時沒有申請或查詢。</p>'}</div>`;
+    return;
+  }
+  if (tab === 'files') {
+    if (fileFolder === null) fileFolder = client || 'unassigned';
+    if (fileFolder !== 'unassigned' && !clientList.some(c => String(c.id) === String(fileFolder))) fileFolder = 'unassigned';
+    try {
+      const response = await fetch('/books/files?client=' + encodeURIComponent(fileFolder));
+      if (!response.ok) throw new Error('Could not load files');
+      const files = await response.json();
+      const folders = [{id:'unassigned',name:language === 'tc' ? '未分類' : 'Unassigned'},...clientList];
+      $('main').innerHTML = `<div class="files-browser"><nav class="files-folders" aria-label="Client folders">${folders.map(f => `<button type="button" data-file-folder="${esc(f.id)}" aria-current="${String(f.id) === String(fileFolder)}">📁 ${esc(f.name)}</button>`).join('')}</nav><section class="files-main"><div class="files-toolbar"><strong>${esc(folders.find(f => String(f.id) === String(fileFolder))?.name || '')}</strong><input id="fileSearch" type="search" placeholder="搜尋檔案或上載者" aria-label="搜尋檔案或上載者"><label class="btn primary" style="cursor:pointer">${language === 'tc' ? '上載檔案' : 'Upload file'}<input id="clientFileUpload" type="file" hidden></label></div>${files.length ? `<table><thead><tr><th>Name</th><th>上載者</th><th>Source</th><th>Size</th><th>Move to</th></tr></thead><tbody>${files.map(f => `<tr><td><a href="/books/files/${esc(f.id)}">${esc(f.name)}</a></td><td>${esc(f.contact_name || '—')}</td><td>${esc(f.source)}</td><td>${esc((f.size/1024).toFixed(1))} KB</td><td><select aria-label="Move ${esc(f.name)}" data-file-move="${esc(f.id)}">${folders.map(folder => `<option value="${esc(folder.id)}" ${String(folder.id) === String(fileFolder) ? 'selected' : ''}>${esc(folder.name)}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>` : `<p class="empty">${language === 'tc' ? '此資料夾沒有檔案。' : 'No files in this folder.'}</p>`}</section></div>`;
+    } catch (error) { $('main').innerHTML = `<p class="bad">${esc(error.message)}</p>`; }
     return;
   }
   if (!client) return;
@@ -1113,10 +1613,17 @@ async function render() {
       const unpaidBill = unpaidRow(t("dash.unpaidBills"), countAgeingDocs(ap.suppliers), "dash.countBills", ap.totals.total, ap.currency, draftBills, "dash.draftBills", "bills");
 
       const shortcut = (jump, key) => `<button type="button" class="shortcut" data-jump="${jump}">${SHORTCUT_ICONS[jump]}<span>${esc(t(key))}</span></button>`;
+      const receivable = Math.max(0, Number(ar.totals.total) || 0), payable = Math.max(0, Number(ap.totals.total) || 0);
+      const openTotal = receivable + payable, openShare = openTotal ? (receivable / openTotal * 100) : 0;
+      const income = Number(pl.total_income) || 0, expenses = Number(pl.total_expenses) || 0;
+      const barMax = Math.max(Math.abs(income), Math.abs(expenses), 1);
+      const chartBar = (label, amount, secondary) => `<div><div class="chart-bar-label"><span>${esc(label)}</span><strong>${currency} ${fmt(amount)}</strong></div><div class="chart-track"><div class="chart-fill ${secondary ? 'secondary' : ''}" style="width:${Math.abs(amount) / barMax * 100}%"></div></div></div>`;
+      const charts = `<div class="dashboard-charts"><section class="dashboard-chart"><h2>${esc(t('dash.openBalances'))}</h2><p class="chart-caption">${esc(t('dash.outstandingAsOf', {date:dateWord(asOf)}))}</p><div class="chart-donut-layout"><div class="chart-donut" style="--share:${openShare}%" role="img" aria-label="${esc(t('dash.receivables'))}: ${fmt(receivable)}; ${esc(t('dash.payables'))}: ${fmt(payable)}"><div class="chart-donut-hole"><span>${language === 'tc' ? '總額' : 'Total'}</span><strong>${currency} ${fmt(openTotal)}</strong></div></div><div class="chart-legend"><span>${esc(t('dash.receivables'))} · ${currency} ${fmt(receivable)}</span><span>${esc(t('dash.payables'))} · ${currency} ${fmt(payable)}</span></div></div></section><section class="dashboard-chart"><h2>${language === 'tc' ? '收入與支出' : 'Income and expenses'}</h2><p class="chart-caption">${esc(periodText(pl.period.from, pl.period.to))}</p><div class="chart-bars">${chartBar(t('dash.income'), income, false)}${chartBar(t('dash.expenses'), expenses, true)}</div><p class="chart-caption">${language === 'tc' ? '長度顯示金額的絕對值。' : 'Bar lengths show absolute values.'}</p></section></div>`;
 
       main.innerHTML = `<div class="dashboard">
         <div class="dashboard-intro"><div><p class="dashboard-kicker">${esc(kicker)}</p><h1 class="dashboard-title">${esc(greeting)}</h1><p class="dashboard-subtitle">${esc(t("dash.subtitle", { client: pl.client }))}</p></div></div>
         <div class="dashboard-grid">${metric("green-deep", t("dash.income"), pl.total_income, periodText(pl.period.from, pl.period.to))}${metric("green", t("dash.expenses"), pl.total_expenses, t("dash.recordedInPeriod"))}${metric("green-soft", t("dash.netProfit"), pl.net_profit, t("dash.afterExpenses"))}${metric("green-pale", t("dash.totalAssets"), bs.total_assets, t("dash.asOf", { date: dateWord(bs.as_of) }))}</div>
+        ${charts}
         <div class="dashboard-panels"><section class="dashboard-panel"><div class="panel-heading"><h2>${esc(t("dash.recent"))}</h2><button class="panel-action" data-jump="journal">${esc(t("dash.viewJournal"))}</button></div><div class="activity-list">${recent}</div></section>
         <section class="dashboard-panel"><div class="panel-heading"><h2>${esc(t("dash.openBalances"))}</h2><button class="panel-action" data-jump="ar">${esc(t("dash.details"))}</button></div><button class="balance-link" data-jump="ar"><span>${esc(t("dash.receivables"))}</span><strong>${currency} ${fmt(ar.totals.total)}</strong></button><button class="balance-link" data-jump="ap"><span>${esc(t("dash.payables"))}</span><strong>${currency} ${fmt(ap.totals.total)}</strong></button><p class="sub" style="margin:12px 0 0">${esc(t("dash.outstandingAsOf", { date: dateWord(ar.as_of) }))}</p></section></div>
         <div class="dashboard-lower">
@@ -1140,11 +1647,10 @@ async function render() {
           acts += `<button type="button" class="btn small" data-crud="reverse-journal" data-no="${e.entry_no}">${esc(t("act.reverse"))}</button>`;
         }
         acts += "</div>";
-        return card(`${t("dash.journalEntryNo", { no: e.entry_no })} · ${e.date}`, `${e.memo || ""}${e.reference ? " · " + t("journal.ref", { ref: e.reference }) : ""}`,
-        `<p><span class="pill ${esc(e.status)}">${esc(statusText(e.status))}</span> ${e.balanced ? `<span class="ok">${esc(t("journal.balanced"))}</span>` : `<span class="bad">${esc(t("journal.notBalanced"))}</span>`}${e.reverses_entry ? " · " + esc(t("journal.reverses", { no: e.reverses_entry })) : ""}</p>` + acts +
+        return `<section class="card journal-entry"><div class="journal-entry-head"><div><h2>${esc(t("dash.journalEntryNo", { no: e.entry_no }))} · ${esc(e.date)}</h2><p class="sub">${esc(e.memo || "")}${e.reference ? " · " + esc(t("journal.ref", { ref: e.reference })) : ""}</p><div class="journal-entry-meta"><span class="pill ${esc(e.status)}">${esc(statusText(e.status))}</span> ${e.balanced ? `<span class="ok">${esc(t("journal.balanced"))}</span>` : `<span class="bad">${esc(t("journal.notBalanced"))}</span>`}${e.reverses_entry ? " · " + esc(t("journal.reverses", { no: e.reverses_entry })) : ""}</div></div>${acts}</div><div class="journal-entry-table">` +
         table([{ label: t("col.account"), get: (l) => l.account }, { label: t("col.description"), get: (l) => l.description },
           { label: t("col.debit"), num: 1, total: "debit", get: (l) => fmt(l.debit) }, { label: t("col.credit"), num: 1, total: "credit", get: (l) => fmt(l.credit) }], e.lines,
-          [{ label: t("col.total"), debit: e.total_debit, credit: e.total_credit }]));
+          [{ label: t("col.total"), debit: e.total_debit, credit: e.total_credit }]) + `</div></section>`;
       }).join("");
     } else if (tab === "ledger") {
       const accounts = await api("list_accounts", { client });
@@ -1155,7 +1661,7 @@ async function render() {
       main.innerHTML = card(t("ledger.title") + " · " + gl.account, `${gl.client} · ${gl.currency}`, gl.rows.length ? table([
         { label: t("col.date"), get: (r) => r.date }, { label: t("col.entry"), get: (r) => "#" + r.entry_no }, { label: t("col.memo"), get: (r) => r.memo },
         { label: t("col.debit"), num: 1, get: (r) => fmt(r.debit) }, { label: t("col.credit"), num: 1, get: (r) => fmt(r.credit) }, { label: t("col.balance"), num: 1, get: (r) => fmt(r.balance) }], gl.rows)
-        + `<p class="sub" style="margin-top:10px">${esc(t("ledger.closing"))} <b>${fmt(gl.closing_balance)}</b></p>` : `<p class="empty">${esc(t("ledger.none"))}</p>`);
+        + `<p class="report-result"><span>${esc(t("ledger.closing"))}</span><span>${fmt(gl.closing_balance)}</span></p>` : `<p class="empty">${esc(t("ledger.none"))}</p>`);
     } else if (tab === "tb") {
       const tb = await api("trial_balance", { client, as_of: $("to").value });
       main.innerHTML = card(t("tb.title"), `${tb.client} · ${t("tb.asOf", { date: dateWord(tb.as_of) })} · ${tb.currency} · ` , table([
@@ -1168,7 +1674,7 @@ async function render() {
       main.innerHTML = card(t("pl.title"), `${pl.client} · ${periodText(pl.period.from, pl.period.to)} · ${pl.currency}`,
         `<h3>${esc(t("pl.income"))}</h3>` + table(cols, pl.income, [{ label: t("pl.totalIncome"), amount: pl.total_income }]) +
         `<h3>${esc(t("pl.expenses"))}</h3>` + table(cols, pl.expenses, [{ label: t("pl.totalExpenses"), amount: pl.total_expenses }]) +
-        `<p style="font-size:16px;margin-top:14px"><b>${esc(t("pl.net"))} ${esc(pl.currency)} ${fmt(pl.net_profit)}</b></p>`);
+        `<p class="report-result"><span>${esc(t("pl.net"))}</span><span>${esc(pl.currency)} ${fmt(pl.net_profit)}</span></p>`);
     } else if (tab === "bs") {
       const bs = await api("balance_sheet", { client, as_of: $("to").value });
       const cols = [{ label: t("col.code"), get: (r) => r.code }, { label: t("col.account"), get: (r) => r.account }, { label: t("col.amount"), num: 1, total: "amount", get: (r) => fmt(r.amount) }];
@@ -1176,7 +1682,7 @@ async function render() {
         `<h3>${esc(t("bs.assets"))}</h3>` + table(cols, bs.assets, [{ label: t("bs.totalAssets"), amount: bs.total_assets }]) +
         `<h3>${esc(t("bs.liabilities"))}</h3>` + table(cols, bs.liabilities, [{ label: t("bs.totalLiabilities"), amount: bs.total_liabilities }]) +
         `<h3>${esc(t("bs.equity"))}</h3>` + table(cols, bs.equity, [{ label: t("bs.totalEquity"), amount: bs.total_equity }]) +
-        `<p style="margin-top:14px"><b>${esc(t("bs.totalLE"))} ${esc(bs.currency)} ${fmt(bs.total_liabilities_and_equity)}</b> ${bs.balanced ? `<span class="ok">${esc(t("bs.equalsAssets"))}</span>` : `<span class="bad">${esc(t("bs.notEqualsAssets"))}</span>`}</p>`);
+        `<p class="report-result"><span>${esc(t("bs.totalLE"))}</span><span>${esc(bs.currency)} ${fmt(bs.total_liabilities_and_equity)} ${bs.balanced ? `<span class="ok">${esc(t("bs.equalsAssets"))}</span>` : `<span class="bad">${esc(t("bs.notEqualsAssets"))}</span>`}</span></p>`);
     } else if (tab === "invoices" || tab === "bills") {
       const isInv = tab === "invoices";
       const docs = await api(isInv ? "list_invoices" : "list_bills", { client, ...range() });
@@ -1200,16 +1706,39 @@ async function render() {
         a += "</div>";
         return a;
       };
-      if (!docs.length) { main.innerHTML = bar + card(title, "", `<p class="empty">${esc(isInv ? t("docs.noneInvoices") : t("docs.noneBills"))}</p>` + hint); }
-      else {
-        const pill = (s) => `<span class="pill ${String(s || "").replace(/\s/g, "")}">${esc(statusText(s))}</span>`;
-        main.innerHTML = bar + card(title, t(isInv ? "docs.countInvoices" : "docs.countBills", { n: docs.length }), table([
-          { label: t("col.number"), get: (d) => d.number }, { label: isInv ? t("col.customer") : t("col.supplier"), get: (d) => d[who] },
-          { label: t("col.date"), get: (d) => d.date }, { label: t("col.dueDate"), get: (d) => d.due_date },
-          { label: t("col.status"), html: (d) => pill(d.status) }, { label: t("col.payment"), html: (d) => d.payment_status ? pill(d.payment_status) : "" },
-          { label: t("col.total"), num: 1, get: (d) => fmt(d.total) }, { label: t("col.paid"), num: 1, get: (d) => d.status === "issued" ? fmt(d.paid) : "" }, { label: t("col.stillOwed"), num: 1, get: (d) => d.status === "issued" ? fmt(d.outstanding) : "" },
-          { label: t("col.journalEntry"), get: (d) => d.journal_entry ? "#" + d.journal_entry + (d.void_journal_entry ? " " + t("docs.voidedBy", { no: d.void_journal_entry }) : "") : "" },
-          { label: "", html: (d) => docActions(d) }], docs)) + hint;
+      {
+        const filters = documentFilters[isInv ? "invoices" : "bills"];
+        const filtered = docs.filter((d) => (!filters.status || d.status === filters.status) && (!filters.payment || d.payment_status === filters.payment));
+        const options = (values, selected) => values.map((value) => `<option value="${esc(value)}"${value === selected ? ' selected' : ''}>${esc(statusText(value))}</option>`).join('');
+        const pill = (s) => s ? `<span class="pill ${esc(String(s).replace(/\s/g, ''))}">${esc(statusText(s))}</span>` : '—';
+        const rows = filtered.map((d) => `<tr data-doc-search="${esc([d.number, d[who], d.memo].filter(Boolean).join(' ').toLowerCase())}">
+          <td><span class="invoice-number">${esc(d.number)}</span><span class="invoice-detail">${esc(d[who] || '—')}</span></td>
+          <td>${esc(d.date || '—')}<span class="invoice-detail">${esc(t('col.dueDate'))}: ${esc(d.due_date || '—')}</span></td>
+          <td>${pill(d.status)}</td><td>${pill(d.payment_status)}</td>
+          <td class="num">${esc(d.currency || '')} ${fmt(d.total)}<span class="invoice-detail">${esc(t('col.paid'))}: ${d.status === 'issued' ? fmt(d.paid) : '—'} · ${esc(t('col.stillOwed'))}: ${d.status === 'issued' ? fmt(d.outstanding) : '—'}</span></td>
+          <td>${d.journal_entry ? '#' + esc(d.journal_entry) + (d.void_journal_entry ? `<span class="invoice-detail">${esc(t('docs.voidedBy', { no: d.void_journal_entry }))}</span>` : '') : '—'}</td>
+          <td>${docActions(d)}</td></tr>`).join('');
+        main.innerHTML = `<div class="invoice-heading"><div><h1>${esc(title)}</h1><p class="sub">${esc(t('docs.countInvoices', { n: filtered.length }))}</p></div></div>
+          <div class="invoice-filters"><select id="invoiceStatusFilter" aria-label="${esc(t('col.status'))}"><option value="">${esc(t('docs.allStatuses'))}</option>${options(['draft','issued','void'], filters.status)}</select>
+          <select id="invoicePaymentFilter" aria-label="${esc(t('col.payment'))}"><option value="">${esc(t('docs.allPayments'))}</option>${options(['unpaid','partly paid','paid'], filters.payment)}</select><div id="invoiceDateSlot"></div>${isInv ? '' : `<input id="billSearch" type="search" aria-label="${language === 'tc' ? '搜尋帳單' : 'Search bills'}" placeholder="${language === 'tc' ? '搜尋帳單' : 'Search bills'}" value="${esc(filters.search)}">`}${bar}</div>
+          <section class="invoice-list">${filtered.length ? `<table><thead><tr><th>${esc(t('col.number'))} / ${esc(t(isInv ? 'col.customer' : 'col.supplier'))}</th><th>${esc(t('col.date'))}</th><th>${esc(t('col.status'))}</th><th>${esc(t('col.payment'))}</th><th class="num">${esc(t('col.total'))}</th><th>${esc(t('col.journalEntry'))}</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : `<p class="invoice-empty">${esc(docs.length ? (isInv ? t('docs.noMatches') : (language === 'tc' ? '沒有符合篩選條件的帳單。' : 'No bills match these filters.')) : t(isInv ? 'docs.noneInvoices' : 'docs.noneBills'))}</p>`}</section>${hint}`;
+        $('invoiceDateSlot').append($('dateRangePicker'));
+        $('datePickers').style.display = 'none';
+        $('invoiceStatusFilter').addEventListener('change', (e) => { filters.status = e.target.value; render(); });
+        $('invoicePaymentFilter').addEventListener('change', (e) => { filters.payment = e.target.value; render(); });
+        if (!isInv && $('billSearch')) {
+          const search = $('billSearch');
+          const updateSearch = () => {
+            filters.search = search.value;
+            const query = search.value.trim().toLocaleLowerCase();
+            const rows = [...main.querySelectorAll('[data-doc-search]')];
+            rows.forEach(row => { row.hidden = !row.dataset.docSearch.includes(query); });
+            let empty = main.querySelector('#billSearchEmpty');
+            if (!empty && rows.length) { empty = document.createElement('p'); empty.id = 'billSearchEmpty'; empty.className = 'invoice-empty'; empty.textContent = language === 'tc' ? '沒有符合搜尋條件的帳單。' : 'No bills match your search.'; main.querySelector('.invoice-list').append(empty); }
+            if (empty) empty.hidden = rows.some(row => !row.hidden);
+          };
+          search.addEventListener('input', updateSearch); updateSearch();
+        }
       }
     } else if (tab === "ar" || tab === "ap") {
       const isAR = tab === "ar";
@@ -1254,12 +1783,12 @@ async function render() {
         <div><div class="lbl">${esc(t("bank.difference"))}</div><div class="val">${fmt(r.difference_books_minus_statement)}</div></div>
         <div><div class="lbl">${esc(t("bank.result"))}</div><div class="val ${r.reconciles ? 'ok' : 'bad'}">${esc(r.reconciles ? t("bank.reconciled") : t("bank.notReconciled"))}</div></div></div>
         <p class="sub">${esc(resultText)} ${esc(t("bank.matchedItems", { n: r.matched_items }))}</p>`;
-      const unmatched = `<h3>${esc(t("bank.booksNotStatement"))}</h3>` + (r.unmatched_book_items.length ? table(itemCols(t("col.entry")), r.unmatched_book_items) : `<p class="empty">${esc(t("bank.none"))}</p>`)
-        + `<h3>${esc(t("bank.statementNotBooks"))}</h3>` + (r.unmatched_statement_items.length ? table(itemCols(t("col.statement")), r.unmatched_statement_items) : `<p class="empty">${esc(t("bank.none"))}</p>`);
-      const allLines = st.statement_lines.length ? `<h3>${esc(t("bank.linesRecorded"))}</h3>` + table([
+      const unmatched = `<h3>${esc(t("bank.booksNotStatement"))}</h3>` + (r.unmatched_book_items.length ? `<div class="bank-table">${table(itemCols(t("col.entry")), r.unmatched_book_items)}</div>` : `<p class="empty">${esc(t("bank.none"))}</p>`)
+        + `<h3>${esc(t("bank.statementNotBooks"))}</h3>` + (r.unmatched_statement_items.length ? `<div class="bank-table">${table(itemCols(t("col.statement")), r.unmatched_statement_items)}</div>` : `<p class="empty">${esc(t("bank.none"))}</p>`);
+      const allLines = st.statement_lines.length ? `<h3>${esc(t("bank.linesRecorded"))}</h3><div class="bank-table">` + table([
         { label: t("col.line"), get: (x) => x.statement_line }, { label: t("col.date"), get: (x) => x.date }, { label: t("col.description"), get: (x) => x.description }, { label: t("col.reference"), get: (x) => x.reference },
         { label: t("col.moneyIn"), num: 1, get: (x) => fmt(x.money_in) }, { label: t("col.moneyOut"), num: 1, get: (x) => fmt(x.money_out) },
-        { label: t("col.matchedTo"), html: (x) => x.matched_to ? `<span class="pill posted">${esc(t("bank.entryNo", { no: x.matched_to.journal_entry }))}</span>${x.match_method === "auto" ? ` <span class="hint">${esc(t("bank.auto"))}</span>` : ""} <button type="button" class="btn small" data-crud="unmatch-line" data-line="${x.statement_line}">${esc(t("act.unmatch"))}</button>` : `<span class="pill unpaid">${esc(t("bank.notMatched"))}</span> <button type="button" class="btn small" data-crud="match-line" data-line="${x.statement_line}">${esc(t("act.match"))}</button>` }], st.statement_lines)
+        { label: t("col.matchedTo"), html: (x) => x.matched_to ? `<span class="pill posted">${esc(t("bank.entryNo", { no: x.matched_to.journal_entry }))}</span>${x.match_method === "auto" ? ` <span class="hint">${esc(t("bank.auto"))}</span>` : ""} <button type="button" class="btn small" data-crud="unmatch-line" data-line="${x.statement_line}">${esc(t("act.unmatch"))}</button>` : `<span class="pill unpaid">${esc(t("bank.notMatched"))}</span> <button type="button" class="btn small" data-crud="match-line" data-line="${x.statement_line}">${esc(t("act.match"))}</button>` }], st.statement_lines) + `</div>`
         : `<p class="empty">${esc(t("bank.noLines"))}</p>`;
       main.innerHTML = bar + card(t("bank.title") + " · " + r.bank_account, `${r.client} · ${t("tb.asOf", { date: dateWord(r.as_of) })} · ${r.currency}`, summary + unmatched + allLines);
     } else if (tab === "coa") {
@@ -1271,6 +1800,35 @@ async function render() {
 }
 
 // Journal totals: make sure total row shows debit/credit by column label.
+const moduleSearches = {}, moduleStatuses = {};
+let moduleFilterTab = '';
+function filterModuleRows() {
+  const search = $('moduleSearch'), status = $('moduleStatus');
+  if (moduleFilterTab !== tab) { moduleFilterTab = tab; search.value = moduleSearches[tab] || ''; status.value = moduleStatuses[tab] || ''; }
+  const query = search.hidden ? '' : search.value.trim().toLocaleLowerCase();
+  const selected = status.hidden ? '' : status.value;
+  if (tab === 'journal') {
+    $('main').querySelectorAll('.journal-entry').forEach(entry => {
+      const badge = entry.querySelector('.journal-entry-meta .pill');
+      entry.hidden = (!!query && !entry.textContent.toLocaleLowerCase().includes(query)) || (!!selected && !badge?.classList.contains(selected));
+    });
+  } else {
+    $('main').querySelectorAll('tbody tr').forEach(row => {
+      if (row.classList.contains('total') || row.classList.contains('group')) { row.hidden = false; return; }
+      row.hidden = !!query && !row.textContent.toLocaleLowerCase().includes(query);
+    });
+  }
+  const note = $('moduleFilterNote');
+  note.hidden = !query || !['ledger','pl','bs','tb','ar','ap'].includes(tab);
+  note.textContent = language === 'tc' ? '總額反映完整報表，搜尋只篩選顯示的項目。' : 'Totals reflect the full report; search filters displayed rows.';
+}
+$('moduleSearch').addEventListener('input', event => { moduleSearches[tab] = event.target.value; filterModuleRows(); });
+$('moduleStatus').addEventListener('change', event => { moduleStatuses[tab] = event.target.value; filterModuleRows(); });
+new MutationObserver(() => {
+  const actions = $('main').querySelector(':scope > .page-actions');
+  if (actions && tab !== 'invoices') $('pageActionSlot').replaceChildren(actions);
+  if (!$('moduleSearch').hidden) filterModuleRows();
+}).observe($('main'), { childList:true });
 const dateRangeToggle = $("dateRangeToggle"), dateRangePopover = $("dateRangePopover");
 const closeDateRange = () => { dateRangePopover.hidden = true; dateRangeToggle.setAttribute("aria-expanded", "false"); };
 dateRangeToggle.addEventListener("click", (ev) => { ev.stopPropagation(); dateRangePopover.hidden = !dateRangePopover.hidden; dateRangeToggle.setAttribute("aria-expanded", String(!dateRangePopover.hidden)); });
@@ -1297,27 +1855,86 @@ document.getElementById("tabs").addEventListener("click", (ev) => {
   const b = ev.target.closest(".rail-subnav [data-tab]"); if (b) selectTab(b.dataset.tab);
 });
 document.getElementById("main").addEventListener("click", (ev) => {
+  const folder = ev.target.closest('[data-file-folder]');
+  if (folder) { fileFolder = folder.dataset.fileFolder; render(); return; }
   const b = ev.target.closest("[data-jump]"); if (!b) return;
   selectTab(b.dataset.jump);
+});
+document.getElementById('main').addEventListener('click', async ev => {
+  const button = ev.target.closest('[data-main-client-action]'); if (!button) return;
+  const action = button.dataset.mainClientAction, id = button.dataset.id;
+  if (action === 'edit') { clientEditing = id; await render(); $('inlineClientName')?.focus(); }
+  else if (action === 'cancel') { clientEditing = null; await render(); }
+  else if (action === 'save') {
+    const input = $('inlineClientName'); if (!input.reportValidity()) return;
+    button.disabled = true;
+    try { await apiWrite('rename_client',{client:id,name:input.value}); clientEditing = null; await loadClients(); await render(); }
+    catch(error) { button.disabled = false; showNotice(error.message,false); }
+  } else if (action === 'delete') {
+    const client = clientList.find(c => String(c.id) === id);
+    if (!client || !confirm(t('crud.confirmDeleteClient',{name:client.name}))) return;
+    button.disabled = true;
+    try { await apiWrite('delete_client',{client:id}); await loadClients(); await render(); }
+    catch(error) { button.disabled = false; showNotice(error.message,false); }
+  }
+});
+document.getElementById('main').addEventListener('input', ev => { if (ev.target.id !== 'fileSearch') return; const query=ev.target.value.trim().toLocaleLowerCase(); document.querySelectorAll('.files-main tbody tr').forEach(row => { row.hidden=!row.textContent.toLocaleLowerCase().includes(query); }); });
+document.getElementById('main').addEventListener('change', async ev => {
+  const input = ev.target;
+  if (input.id === 'clientFileUpload' && input.files?.[0]) {
+    const file = input.files[0];
+    if (file.size > 20 * 1024 * 1024) { showNotice('File exceeds 20 MB', false); return; }
+    input.disabled = true;
+    try { const params = new URLSearchParams({client:fileFolder,name:file.name}); const response = await fetch('/books/files?' + params,{method:'POST',headers:{'content-type':file.type || 'application/octet-stream'},body:file}); if (!response.ok) throw new Error((await response.json()).error || 'Upload failed'); await render(); }
+    catch (error) { showNotice(error.message,false); input.disabled = false; }
+  }
+  if (input.dataset.requestStatus) {
+    try { const response = await fetch('/books/whatsapp-requests/' + encodeURIComponent(input.dataset.requestStatus), {method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({status:input.value})}); if (!response.ok) throw new Error((await response.json()).error || 'Update failed'); await render(); } catch(error) { showNotice(error.message,false); await render(); }
+  }
+  if (input.dataset.fileMove) {
+    try { const response = await fetch('/books/files/' + encodeURIComponent(input.dataset.fileMove),{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({client:input.value === 'unassigned' ? null : input.value})}); if (!response.ok) throw new Error((await response.json()).error || 'Move failed'); await render(); }
+    catch (error) { showNotice(error.message,false); await render(); }
+  }
 });
 document.getElementById("main").addEventListener("click", (ev) => {
   const b = ev.target.closest("[data-client-select]"); if (!b) return;
   $("client").value = b.dataset.clientSelect;
   selectTab("dashboard");
 });
-["client", "from", "to", "account", "bank"].forEach((id) => $(id).addEventListener("change", () => { if (id === "client") rememberClient($("client").value); render(); }));
+["client", "from", "to", "account", "bank"].forEach((id) => $(id).addEventListener("change", () => { if (id === "client") { rememberClient($("client").value); $("client").title = $("client").selectedOptions[0]?.textContent || 'Client'; } render(); }));
 applyStaticLanguage();
 renderRailSubnav();
 loadClients().then((ok) => ok && render());
 
-// Left rail collapse / expand, remembered in this browser.
+// Left rail collapse / expand, remembered in this browser. On phones the rail is a slide-over menu.
 (() => {
   const rail = $("rail");
+  const menuBtn = $("mobileMenuBtn");
+  const backdrop = $("railBackdrop");
+  const mobileQuery = window.matchMedia("(max-width:900px)");
+  const setMobileOpen = (open) => {
+    document.body.classList.toggle("rail-mobile-open", open);
+    if (menuBtn) menuBtn.setAttribute("aria-expanded", String(open));
+    if (backdrop) backdrop.hidden = !open;
+    document.body.style.overflow = open && mobileQuery.matches ? "hidden" : "";
+  };
+  const closeMobile = () => setMobileOpen(false);
   try { if (localStorage.getItem("journalbot-books-rail") === "collapsed") rail.classList.add("collapsed"); } catch {}
   $("railToggle").addEventListener("click", () => {
+    if (mobileQuery.matches) { setMobileOpen(!document.body.classList.contains("rail-mobile-open")); return; }
     rail.classList.toggle("collapsed");
     try { localStorage.setItem("journalbot-books-rail", rail.classList.contains("collapsed") ? "collapsed" : "expanded"); } catch {}
   });
+  if (menuBtn) menuBtn.addEventListener("click", () => setMobileOpen(!document.body.classList.contains("rail-mobile-open")));
+  if (backdrop) backdrop.addEventListener("click", closeMobile);
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeMobile(); });
+  // Close the drawer after choosing a section or page on small screens.
+  $("tabs").addEventListener("click", (event) => {
+    if (!mobileQuery.matches) return;
+    if (event.target.closest("[data-section], .rail-subnav [data-tab]")) closeMobile();
+  });
+  const syncMobileMode = () => { if (!mobileQuery.matches) closeMobile(); };
+  mobileQuery.addEventListener("change", syncMobileMode);
 })();
 
 // ---------- Account menu, Settings panel and Notifications panel ----------
@@ -1328,15 +1945,16 @@ loadClients().then((ok) => ok && render());
   toggle.addEventListener("click", () => { menu.hidden = !menu.hidden; toggle.setAttribute("aria-expanded", String(!menu.hidden)); });
   document.addEventListener("click", (event) => { if (!event.target.closest(".profile-wrap")) closeMenu(); });
 
-  const closePanel = () => { openPanel = null; dialog.hidden = true; overlay.hidden = true; dialog.classList.remove("wide"); };
-  const showPanel = (kind) => { openPanel = kind; dialog.hidden = false; overlay.hidden = false; closeMenu(); renderPanel(kind); $("booksDialogClose").focus(); };
+  const closePanel = () => { if (openPanel === 'crud' && returnToAdmin) return closeCrudDialog(); openPanel = null; dialog.hidden = true; overlay.hidden = true; dialog.classList.remove("wide", "admin-dialog"); };
+  const showPanel = (kind) => { openPanel = kind; dialog.classList.toggle('admin-dialog', kind === 'admin'); dialog.hidden = false; overlay.hidden = false; closeMenu(); renderPanel(kind); $("booksDialogClose").focus(); };
   window.closeBooksPanel = closePanel;
   $("booksDialogClose").addEventListener("click", closePanel);
   overlay.addEventListener("click", closePanel);
   document.addEventListener("keydown", (event) => { if (event.key === "Escape") { closeMenu(); if (openPanel) closePanel(); } });
 
   menu.querySelectorAll("[data-books-panel]").forEach((el) => el.addEventListener("click", () => showPanel(el.dataset.booksPanel)));
-  $("topNotifications").addEventListener("click", () => showPanel("notifications"));
+  $('adminToggle').addEventListener('click', () => { showPanel('admin'); if (adminTab === 'Data') loadAdminContacts(); });
+  fetch('/auth/session').then((r) => r.ok ? r.json() : null).then((session) => { $('adminToggle').hidden = session?.role !== 'admin'; }).catch(() => {});
 
   // Language buttons in the Account menu and in the Settings panel.
   document.addEventListener("click", (event) => {
@@ -1347,17 +1965,90 @@ loadClients().then((ok) => ok && render());
   });
 
   body.addEventListener("click", (ev) => {
+    const choice = ev.target.closest('[data-appearance-theme], [data-appearance-mode], [data-appearance-toggle]');
+    if (choice) {
+      if (choice.hasAttribute('data-appearance-toggle')) showAppearanceThemes = !showAppearanceThemes;
+      if (choice.dataset.appearanceTheme) { appearance.theme = choice.dataset.appearanceTheme; appearance.mode = appearanceThemes[appearance.theme][4] ? 'dark' : 'light'; }
+      if (choice.dataset.appearanceMode) appearance.mode = choice.dataset.appearanceMode;
+      localStorage.setItem('journalbot-appearance', JSON.stringify(appearance)); applyAppearance(); renderPanel('admin'); return;
+    }
+    const rowAction = ev.target.closest('[data-client-action]');
+    if (rowAction) {
+      const action = rowAction.dataset.clientAction, id = rowAction.dataset.id;
+      if (action === 'edit') { clientEditing = id; renderPanel('admin'); $('inlineClientName').focus(); }
+      else if (action === 'cancel') { clientEditing = null; renderPanel('admin'); }
+      else if (action === 'save') { const input = $('inlineClientName'); if (!input.reportValidity()) return; rowAction.disabled = true; apiWrite('rename_client', {client:id, name:input.value}).then(async () => { clientEditing = null; await loadClients(); render(); renderPanel('admin'); }).catch(e => { rowAction.disabled = false; showNotice(e.message, false); }); }
+      else if (action === 'delete') { const client = clientList.find(c => String(c.id) === id); if (!client || !confirm(t('crud.confirmDeleteClient', {name:client.name}))) return; rowAction.disabled = true; apiWrite('delete_client', {client:id}).then(async () => { await loadClients(); render(); renderPanel('admin'); }).catch(e => { rowAction.disabled = false; showNotice(e.message, false); }); }
+      return;
+    }
+    const typeButton = ev.target.closest('[data-contact-type]');
+    if (typeButton) { contactType = typeButton.dataset.contactType; contactEditing = null; contactRows = []; renderPanel('admin'); loadAdminContacts(); return; }
+    const contactAction = ev.target.closest('[data-contact-action]');
+    if (contactAction) {
+      const action = contactAction.dataset.contactAction, id = contactAction.dataset.id;
+      if (action === 'add') { contactEditing = 'new'; renderPanel('admin'); $('contactName').focus(); }
+      else if (action === 'edit') { contactEditing = id; renderPanel('admin'); $('contactName').focus(); }
+      else if (action === 'cancel') { contactEditing = null; renderPanel('admin'); }
+      else if (action === 'save') {
+        const input = $('contactName'); if (!input.reportValidity()) return;
+        contactAction.disabled = true;
+        apiWrite(contactEditing === 'new' ? 'add_contact' : 'update_contact', contactEditing === 'new' ? {client:clientId(), name:input.value, type:contactType} : {client:clientId(), id:Number(contactEditing), name:input.value})
+          .then(() => { contactEditing = null; return loadAdminContacts(); }).catch((e) => { contactAction.disabled = false; showNotice(e.message, false); });
+      } else if (action === 'delete' && confirm(language === 'tc' ? '確定刪除此聯絡人？' : 'Remove this contact?')) {
+        contactAction.disabled = true;
+        apiWrite('delete_contact', {client:clientId(), id:Number(id), type:contactType}).then(() => loadAdminContacts()).catch((e) => { contactAction.disabled = false; showNotice(e.message, false); });
+      }
+      return;
+    }
+    const clientButton = ev.target.closest('[data-admin-client]');
+    if (clientButton) { $('client').value = clientButton.dataset.adminClient; rememberClient($('client').value); render(); renderPanel('admin'); return; }
+    const clientAction = ev.target.closest('[data-admin-action]');
+    if (clientAction) { const action = clientAction.dataset.adminAction; if (action === 'new') crudNewClient(); else if (action === 'rename') crudRenameClient(); else if (action === 'delete') crudDeleteClient(); return; }
+    const adminButton = ev.target.closest('[data-admin-tab]');
+    if (adminButton) { adminTab = adminButton.dataset.adminTab; contactEditing = null; renderPanel('admin'); if (adminTab === 'Data') loadAdminContacts(); return; }
     const b = ev.target.closest("[data-jump]");
     if (!b) return;
     closePanel();
     if (b.dataset.bank) $("bank").value = b.dataset.bank;
     selectTab(b.dataset.jump);
   });
+  body.addEventListener('submit', async (ev) => {
+    if (ev.target.id !== 'siteSettingsForm') return;
+    ev.preventDefault();
+    const form = ev.target, file = form.elements.logo.files[0];
+    try {
+      let logo = form.elements.removeLogo.checked ? '' : siteSettings.logo;
+      if (file) {
+        if (!['image/png','image/jpeg','image/webp'].includes(file.type) || file.size > 500000) throw new Error('Choose a PNG, JPEG or WebP image under 500 KB.');
+        logo = await new Promise((resolve,reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error('Could not read image')); reader.readAsDataURL(file); });
+      }
+      const response = await fetch('/auth/site-settings', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({name:form.elements.siteName.value, theme:form.elements.siteTheme.value, logo}) });
+      if (!response.ok) throw new Error(await response.text());
+      siteSettings = await response.json(); applySiteSettings(); renderPanel('admin'); showNotice(t('crud.saved'), true);
+    } catch (e) { showNotice(e.message, false); }
+  });
 })();
 
 function renderPanel(kind) {
   const title = $("booksDialogTitle"), body = $("booksDialogBody");
   $("booksDialogClose").setAttribute("aria-label", t("common.close"));
+  if (kind === 'admin') {
+    const labels = language === 'tc' ? {General:'一般',Theme:'主題',Users:'使用者',Data:'資料',AI:'AI',Gateway:'網關',Security:'安全',Log:'日誌'} : {General:'General',Theme:'Appearance',Users:'Users',Data:'Data',AI:'AI',Gateway:'Gateway',Security:'Security',Log:'Log'};
+    const unavailable = language === 'tc' ? '此部分尚未提供設定。' : 'Settings for this section are not available yet.';
+    const content = {
+      General: `<div class="admin-section-title">${language === 'tc' ? '工作區' : 'Workspace'}</div><form id="siteSettingsForm"><div class="admin-settings-group"><label class="admin-settings-row"><span class="admin-settings-label">${language === 'tc' ? '網站名稱' : 'Site name'}<span class="admin-settings-help">${language === 'tc' ? '顯示於側欄及登入頁面' : 'Shown in the sidebar and on the sign-in page'}</span></span><input name="siteName" maxlength="80" required value="${esc(siteSettings.name)}"></label><label class="admin-settings-row"><span class="admin-settings-label">${language === 'tc' ? '標誌' : 'Logo'}<span class="admin-settings-help">PNG, JPEG, WebP · 500 KB max</span></span><input name="logo" type="file" accept="image/png,image/jpeg,image/webp"></label><label class="admin-settings-row"><span class="admin-settings-label">${language === 'tc' ? '移除目前標誌' : 'Remove current logo'}</span><input type="checkbox" name="removeLogo"></label><label class="admin-settings-row"><span class="admin-settings-label">${language === 'tc' ? '外觀' : 'Appearance'}<span class="admin-settings-help">${language === 'tc' ? '選擇淺色或深色模式' : 'Choose light or dark mode'}</span></span><select name="siteTheme"><option value="light" ${siteSettings.theme === 'light' ? 'selected' : ''}>${language === 'tc' ? '淺色' : 'Light'}</option><option value="dark" ${siteSettings.theme === 'dark' ? 'selected' : ''}>${language === 'tc' ? '深色' : 'Dark'}</option></select></label></div><div class="admin-settings-actions"><button class="btn primary" type="submit">${esc(t('act.save'))}</button></div></form><div class="admin-section-title">${language === 'tc' ? '偏好設定' : 'Preferences'}</div><div class="admin-settings-group"><div class="admin-settings-row"><span class="admin-settings-label">${esc(t('settings.language'))}<span class="admin-settings-help">${esc(t('settings.languageHelp'))}</span></span><span class="language-options"><button type="button" data-language="en" class="${language === 'en' ? 'active' : ''}">EN</button><button type="button" data-language="tc" class="${language === 'tc' ? 'active' : ''}">繁中</button></span></div></div>`,
+      Theme: `<div class="admin-section-title">${language === 'tc' ? '外觀' : 'Look'}</div><div class="admin-settings-group"><div class="admin-settings-row"><span class="admin-settings-label">${language === 'tc' ? '淺色或深色' : 'Light or dark'}</span><div class="appearance-modes">${[['system','Follow system'],['light','Light'],['dark','Dark']].map(([v,label]) => `<button type="button" data-appearance-mode="${v}" aria-pressed="${(appearance.mode || siteSettings.theme) === v}">${label}</button>`).join('')}</div></div><div class="admin-settings-row"><span class="admin-settings-label">Theme<span class="admin-settings-help">${esc(appearance.theme || 'Daylight')}</span></span><button type="button" class="btn small" data-appearance-toggle>${showAppearanceThemes ? 'Hide themes' : 'Browse themes'}</button></div>${showAppearanceThemes ? `<div class="appearance-grid">${Object.entries(appearanceThemes).map(([name, colors]) => `<button type="button" class="appearance-choice" data-appearance-theme="${name}" aria-pressed="${(appearance.theme || 'Daylight') === name}"><span class="appearance-preview" style="--preview-bg:${colors[0]};--preview-side:${colors[1]};--preview-card:${colors[2]};--preview-accent:${colors[3]}"></span>${name}</button>`).join('')}</div>` : ''}</div>`,
+      Gateway: `<div class="admin-section-title">WhatsApp</div><iframe class="admin-users-frame" title="WhatsApp gateway settings" src="/whatsapp?embed=1"></iframe>`,
+      Users: `<iframe class="admin-users-frame" title="${esc(labels.Users)}" src="/users?embed=1"></iframe>`,
+      Data: `<div class="contact-tabs" role="tablist"><button type="button" class="btn small" role="tab" aria-selected="${contactType === 'supplier'}" data-contact-type="supplier">${esc(t('col.supplier'))}</button><button type="button" class="btn small" role="tab" aria-selected="${contactType === 'customer'}" data-contact-type="customer">${esc(t('col.customer'))}</button></div>${clientId() ? `<div class="page-actions"><button type="button" class="btn primary" data-contact-action="add" ${contactEditing !== null ? 'disabled' : ''}>+ ${esc(t('act.addContact'))}</button></div><div class="contact-table"><table><thead><tr><th>${esc(t('crud.contactName'))}</th><th></th></tr></thead><tbody>${(contactEditing === 'new' ? [ {id:'new', name:''}, ...contactRows] : contactRows).map((row) => `<tr><td>${String(row.id) === String(contactEditing) ? `<input id="contactName" aria-label="${esc(t('crud.contactName'))}" value="${esc(row.name)}" required>` : esc(row.name)}</td><td>${String(row.id) === String(contactEditing) ? `<button type="button" class="contact-icon" data-contact-action="save" aria-label="${esc(t('act.save'))}" title="${esc(t('act.save'))}">✓</button><button type="button" class="contact-icon" data-contact-action="cancel" aria-label="${esc(t('act.cancel'))}" title="${esc(t('act.cancel'))}">✕</button>` : `<button type="button" class="btn small" data-contact-action="edit" data-id="${esc(row.id)}" ${contactEditing !== null ? 'disabled' : ''}>${esc(t('act.edit'))}</button> <button type="button" class="btn small danger" data-contact-action="delete" data-id="${esc(row.id)}" ${contactEditing !== null ? 'disabled' : ''}>${esc(t('act.delete'))}</button>`}</td></tr>`).join('') || `<tr><td colspan="2">${language === 'tc' ? '尚無聯絡人。' : 'No contacts yet.'}</td></tr>`}</tbody></table></div>` : `<p class="dialog-sub">${esc(t('crud.needClient'))}</p>`}`,
+      Clients: `<p class="dialog-sub">${esc(t('clients.subtitle'))}</p><div class="page-actions"><button type="button" class="btn primary" data-admin-action="new">${esc(t('act.newClient'))}</button></div><p class="hint">${esc(t('crud.deleteClientHelp'))}</p>${clientList.length ? `<div class="clients-list">${table([{label:t('col.client'),html:(row)=>String(row.id) === clientEditing ? `<input id="inlineClientName" aria-label="${esc(t('crud.clientName'))}" value="${esc(row.name)}" required>` : `<button type="button" class="client-table-link" data-admin-client="${esc(row.id)}">${esc(row.name)}</button>`},{label:t('col.currency'),get:(row)=>row.currency},{label:t('col.status'),html:(row)=>`<button type="button" class="btn small ${String(row.id) === clientId() ? 'primary' : 'ghost'}" data-admin-client="${esc(row.id)}">${esc(String(row.id) === clientId() ? t('clients.selected') : t('clients.open'))}</button>`},{label:'',html:(row)=>String(row.id) === clientEditing ? `<button type="button" class="contact-icon" data-client-action="save" data-id="${esc(row.id)}" title="${esc(t('act.save'))}" aria-label="${esc(t('act.save'))}">✓</button><button type="button" class="contact-icon" data-client-action="cancel" title="${esc(t('act.cancel'))}" aria-label="${esc(t('act.cancel'))}">✕</button>` : `<button type="button" class="contact-icon" data-client-action="edit" data-id="${esc(row.id)}" title="${esc(t('act.edit'))}" aria-label="${esc(t('act.edit'))}">✎</button><button type="button" class="contact-icon" data-client-action="delete" data-id="${esc(row.id)}" title="${esc(t('act.delete'))}" aria-label="${esc(t('act.delete'))}">🗑</button>`}],clientList)}</div>` : `<p class="empty">${esc(t('clients.none'))}</p>`}`,
+      Security: `<div class="setting-row"><span class="setting-label">${esc(t('settings.password'))}<span class="setting-help">${esc(t('settings.passwordHelp'))}</span></span><a class="setting-link" href="/change-password">${esc(t('settings.changePassword'))} →</a></div>`
+    };
+    title.textContent = language === 'tc' ? '管理' : 'Admin';
+    const icons = { General:'<circle cx="12" cy="12" r="3"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/>', Theme:'<circle cx="12" cy="12" r="8"/><path d="M12 4v16M12 12h8"/>', Users:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M17 5a3 3 0 0 1 0 6m1 3a5 5 0 0 1 3 5"/>', Data:'<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 4 16 4 16 0V5M4 12v6c0 4 16 4 16 0v-6"/>', AI:'<path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/>', Gateway:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h10M7 13h6M7 17h3"/>', Clients:'<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M8 5V3h8v2M3 11h18"/>', Security:'<path d="M12 3 4 6v5c0 5 3 8 8 10 5-2 8-5 8-10V6z"/><path d="m9 12 2 2 4-4"/>', Log:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>' };
+    body.innerHTML = `<div class="admin-layout"><div class="admin-tabs" role="tablist" aria-label="${esc(title.textContent)}">${Object.entries(labels).map(([key, label]) => `<button type="button" role="tab" aria-selected="${key === adminTab}" data-admin-tab="${key}"><svg viewBox="0 0 24 24" aria-hidden="true">${icons[key]}</svg><span>${esc(label)}</span></button>`).join('')}</div><section class="admin-content" role="tabpanel"><h3>${esc(labels[adminTab])}</h3>${content[adminTab] || `<p class="dialog-sub">${esc(unavailable)}</p>`}</section></div>`;
+    return;
+  }
   if (kind === "settings") {
     title.textContent = t("settings.title");
     body.innerHTML = `<p class="dialog-sub">${esc(t("settings.sub"))}</p>

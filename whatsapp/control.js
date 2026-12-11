@@ -39,7 +39,24 @@ export function startControlServer({
       }
 
       if (path === "/status" && req.method === "GET") {
-        return send(res, 200, bridge.getState());
+        return send(res, 200, { ...bridge.getState(), greeting: store.get().greeting, persona:store.get().persona, accessConfigured:store.get().accessConfigured, adminAccessConfigured:store.get().adminAccessConfigured, roleMenu:store.get().roleMenu });
+      }
+      if ((path === '/role-menu' || path === '/admin-password') && req.method === 'POST') {
+        try { const body=JSON.parse(await readBody(req)); if (path === '/role-menu') store.setRoleMenu(body); else store.setAdminPassword(body.password); return send(res,200,{ok:true}); }
+        catch(e) { return send(res,400,{error:e.message}); }
+      }
+      if (path === '/profile' && req.method === 'POST') {
+        try { const body = JSON.parse(await readBody(req)); store.setPersona(body.persona); return send(res,200,{ok:true}); }
+        catch(e) { return send(res,400,{error:e.message}); }
+      }
+      if (path === '/access-password' && req.method === 'POST') {
+        try { const body = JSON.parse(await readBody(req)); store.setAccessPassword(body.password); return send(res,200,{ok:true}); }
+        catch(e) { return send(res,400,{error:e.message}); }
+      }
+      if (path === "/greeting" && req.method === "POST") {
+        let body; try { body = JSON.parse(await readBody(req)); } catch { return send(res, 400, {error:'Invalid settings'}); }
+        try { return send(res, 200, { greeting: store.setGreeting(body) }); }
+        catch (e) { return send(res, 400, { error: e.message }); }
       }
 
       if (path === "/pairing/new" && req.method === "POST") {

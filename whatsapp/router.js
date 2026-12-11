@@ -30,7 +30,7 @@ export function senderIdentities(waMessage) {
   return ids;
 }
 
-function unwrapMessage(message) {
+export function unwrapMessage(message) {
   let m = message;
   for (let i = 0; i < 4 && m && typeof m === "object"; i++) {
     if (m.ephemeralMessage?.message) { m = m.ephemeralMessage.message; continue; }
@@ -50,6 +50,7 @@ export function extractText(message) {
   if (m.conversation) return String(m.conversation).trim();
   if (m.extendedTextMessage?.text) return String(m.extendedTextMessage.text).trim();
   if (m.imageMessage?.caption) return String(m.imageMessage.caption).trim();
+  if (m.documentMessage?.caption) return String(m.documentMessage.caption).trim();
   if (m.videoMessage?.caption) return String(m.videoMessage.caption).trim();
   if (m.buttonsResponseMessage?.selectedDisplayText) {
     return String(m.buttonsResponseMessage.selectedDisplayText).trim();
@@ -83,17 +84,21 @@ export function routeInbound(store, waMessage) {
   if (!phone) return { action: "ignore", reason: "no-phone" };
 
   const text = extractText(waMessage);
-  if (!text) return { action: "ignore", reason: "no-text" };
+  const image = unwrapMessage(waMessage.message)?.imageMessage;
+  const document = unwrapMessage(waMessage.message)?.documentMessage;
+  const video = unwrapMessage(waMessage.message)?.videoMessage;
+  if (!text && !image && !document && !video) return { action: "ignore", reason: "no-text" };
 
   if (store.matchesPairingCode(text)) {
     const added = store.addAllowedMany(identities);
     return {
       action: "pair",
       phone: added,
-      reply: "Linked. You can now message JournalBot from this phone. Ask about the books the same way you would in the chat page.",
+      reply: "已連結。請先輸入管理員提供嘅密碼以繼續。",
     };
   }
 
+  if (typeof store.isVerified === 'function') return { action:"chat", phone, text:text || (image ? "Please analyze this image." : "Please analyze this document."), image:!!image, document:!!document, video:!!video };
   if (store.allowlistEmpty()) {
     return { action: "ignore", reason: "allowlist-empty" };
   }
@@ -102,5 +107,5 @@ export function routeInbound(store, waMessage) {
     return { action: "ignore", reason: "not-allowed" };
   }
 
-  return { action: "chat", phone, text };
+  return { action: "chat", phone, text: text || (image ? "Please analyze this image." : "Please analyze this document."), image: Boolean(image), document: Boolean(document) };
 }

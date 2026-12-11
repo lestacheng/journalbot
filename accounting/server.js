@@ -1,6 +1,7 @@
 // JournalBot accounting server: MCP endpoint for the bots (/books/mcp) and the Books web page (/books/).
 import { createServer } from "node:http";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdirSync, writeFileSync, unlinkSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openDb } from "./db.js";
@@ -10,6 +11,12 @@ import { callTool, handleRpc } from "./tools.js";
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.JOURNALBOT_ACCOUNTING_PORT || 8810);
 const ledger = new Ledger(openDb());
+const fileDir = process.env.JOURNALBOT_FILES_DIR || '/data/journalbot/client-files';
+mkdirSync(fileDir, { recursive:true });
+ledger.db.exec(`CREATE TABLE IF NOT EXISTS client_files (id TEXT PRIMARY KEY, client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, source TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))`);
+ledger.db.exec(`CREATE TABLE IF NOT EXISTS whatsapp_contacts (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS whatsapp_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, contact_id TEXT NOT NULL REFERENCES whatsapp_contacts(id), kind TEXT NOT NULL, description TEXT NOT NULL, status TEXT NOT NULL DEFAULT '收到', created_at TEXT NOT NULL DEFAULT (datetime('now')));`);
+if (!ledger.db.prepare('PRAGMA table_info(client_files)').all().some(column => column.name === 'contact_id')) ledger.db.exec('ALTER TABLE client_files ADD COLUMN contact_id TEXT REFERENCES whatsapp_contacts(id)');
 
 const readBody = (req) => new Promise((resolve, reject) => {
   let data = "";
@@ -29,7 +36,7 @@ const WRITES = new Set([
   "create_client", "rename_client", "delete_client",
   "add_account",
   "draft_journal_entry", "update_draft_entry", "post_journal_entry", "discard_draft_entry", "reverse_journal_entry",
-  "add_contact",
+  "add_contact", "update_contact", "delete_contact",
   "draft_invoice", "update_draft_invoice", "issue_invoice", "record_invoice_payment", "void_invoice",
   "draft_bill", "update_draft_bill", "issue_bill", "record_bill_payment", "void_bill",
   "add_bank_statement_lines", "match_bank_statement_line", "unmatch_bank_statement_line", "auto_match_bank_statement",
@@ -40,6 +47,69 @@ createServer(async (req, res) => {
   let path = url.pathname.replace(/^\/books(?=\/|$)/, "") || "/";
   try {
     if (path === "/health") return json(res, 200, { ok: true, service: "journalbot-accounting" });
+
+    if (path === '/whatsapp-contacts' && req.method === 'GET') return json(res,200,ledger.db.prepare('SELECT c.id,c.name,c.created_at,c.updated_at,(SELECT COUNT(*) FROM client_files f WHERE f.contact_id=c.id) AS file_count FROM whatsapp_contacts c ORDER BY c.updated_at DESC').all());
+    if (path === '/whatsapp-contacts' && req.method === 'POST') {
+      const input=JSON.parse(await readBody(req)), name=String(input.name || '').trim(), id=String(input.id || randomUUID());
+      if (!/^[a-f0-9-]{36}$/.test(id) || !name || name.length>100 || /[\x00-\x1f]/.test(name)) return json(res,400,{error:'Invalid name'});
+      ledger.db.prepare("INSERT INTO whatsapp_contacts(id,name) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, updated_at=datetime('now')").run(id,name);
+      return json(res,200,{id,name});
+    }
+    if (path === '/whatsapp-requests' && req.method === 'POST') {
+      const input=JSON.parse(await readBody(req)), description=String(input.description || '').trim(), kind=String(input.kind || '');
+      if (!['application','enquiry'].includes(kind) || !description || description.length>4000 || !ledger.db.prepare('SELECT id FROM whatsapp_contacts WHERE id=?').get(input.contactId)) return json(res,400,{error:'Invalid request'});
+      const result=ledger.db.prepare('INSERT INTO whatsapp_requests(contact_id,kind,description) VALUES(?,?,?)').run(input.contactId,kind,description);
+      return json(res,201,{id:Number(result.lastInsertRowid),status:'收到'});
+    }
+    if (path === '/whatsapp-requests' && req.method === 'GET') {
+      const id=url.searchParams.get('contact');
+      if (!id) return json(res,200,ledger.db.prepare('SELECT r.id,r.kind,r.description,r.status,r.created_at,c.name AS contact_name FROM whatsapp_requests r JOIN whatsapp_contacts c ON c.id=r.contact_id ORDER BY r.id DESC LIMIT 200').all());
+      if (!/^[a-f0-9-]{36}$/.test(id || '')) return json(res,400,{error:'Invalid contact'});
+      return json(res,200,ledger.db.prepare('SELECT id,kind,description,status,created_at FROM whatsapp_requests WHERE contact_id=? ORDER BY id DESC LIMIT 20').all(id));
+    }
+    const requestMatch=path.match(/^\/whatsapp-requests\/(\d+)$/);
+    if (requestMatch && req.method === 'PATCH') {
+      const input=JSON.parse(await readBody(req)), status=String(input.status || '');
+      if (!['收到','處理中','已完成'].includes(status)) return json(res,400,{error:'Invalid status'});
+      const result=ledger.db.prepare('UPDATE whatsapp_requests SET status=? WHERE id=?').run(status,Number(requestMatch[1]));
+      return result.changes ? json(res,200,{ok:true}) : json(res,404,{error:'Request not found'});
+    }
+
+    if (path === '/files' && req.method === 'GET') {
+      const client = url.searchParams.get('client');
+      const rows = client === 'unassigned' ? ledger.db.prepare('SELECT f.*, c.name AS contact_name FROM client_files f LEFT JOIN whatsapp_contacts c ON c.id=f.contact_id WHERE f.client_id IS NULL ORDER BY f.created_at DESC').all() : ledger.db.prepare('SELECT f.*, c.name AS contact_name FROM client_files f LEFT JOIN whatsapp_contacts c ON c.id=f.contact_id WHERE f.client_id = ? ORDER BY f.created_at DESC').all(Number(client));
+      return json(res, 200, rows);
+    }
+    if (path === '/files' && req.method === 'POST') {
+      const client = url.searchParams.get('client');
+      const clientId = client && client !== 'unassigned' ? Number(client) : null;
+      if (clientId !== null && (!Number.isSafeInteger(clientId) || !ledger.db.prepare('SELECT id FROM clients WHERE id=?').get(clientId))) return json(res,400,{error:'Unknown client'});
+      const name = String(url.searchParams.get('name') || 'file').replace(/[\\/\x00-\x1f]/g,'_').slice(0,180);
+      const chunks = []; let size = 0;
+      for await (const chunk of req) { size += chunk.length; if (size > 20*1024*1024) return json(res,413,{error:'File exceeds 20 MB'}); chunks.push(chunk); }
+      if (!size) return json(res,400,{error:'File is empty'});
+      const id = randomUUID(), mime = String(req.headers['content-type'] || 'application/octet-stream').slice(0,100), source = url.searchParams.get('source') === 'whatsapp' ? 'whatsapp' : 'portal';
+      const contactId = source === 'whatsapp' ? url.searchParams.get('contact') : null;
+      if (contactId && !ledger.db.prepare('SELECT id FROM whatsapp_contacts WHERE id=?').get(contactId)) return json(res,400,{error:'Unknown contact'});
+      writeFileSync(join(fileDir,id), Buffer.concat(chunks), { mode:0o600 });
+      try { ledger.db.prepare('INSERT INTO client_files(id,client_id,name,mime,size,source,contact_id) VALUES(?,?,?,?,?,?,?)').run(id,clientId,name,mime,size,source,contactId || null); }
+      catch (error) { unlinkSync(join(fileDir,id)); throw error; }
+      return json(res,201,{id,name,size,client_id:clientId,source});
+    }
+    const fileMatch = path.match(/^\/files\/([a-f0-9-]{36})$/);
+    if (fileMatch && req.method === 'GET') {
+      const file = ledger.db.prepare('SELECT * FROM client_files WHERE id=?').get(fileMatch[1]);
+      if (!file) return json(res,404,{error:'File not found'});
+      res.writeHead(200,{'content-type':'application/octet-stream','content-disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,'x-content-type-options':'nosniff','cache-control':'no-store'});
+      return res.end(readFileSync(join(fileDir,file.id)));
+    }
+    if (fileMatch && req.method === 'PATCH') {
+      const data = JSON.parse(await readBody(req));
+      const clientId = data.client === null ? null : Number(data.client);
+      if (clientId !== null && (!Number.isSafeInteger(clientId) || !ledger.db.prepare('SELECT id FROM clients WHERE id=?').get(clientId))) return json(res,400,{error:'Unknown client'});
+      const result = ledger.db.prepare('UPDATE client_files SET client_id=? WHERE id=?').run(clientId,fileMatch[1]);
+      return result.changes ? json(res,200,{ok:true}) : json(res,404,{error:'File not found'});
+    }
 
     if (path === "/mcp") {
       if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }); return res.end(); }

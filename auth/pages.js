@@ -34,7 +34,46 @@ th { font-size:12px; text-transform:uppercase; letter-spacing:.03em; color:var(-
 .actions form { display:inline; }
 .hint { color:var(--muted); font-size:13px; }
 .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
-@media (max-width:640px) { .grid2 { grid-template-columns:1fr; } }
+@media (max-width:640px) {
+  .grid2 { grid-template-columns:1fr; }
+  .wrap { margin:24px auto; padding:0 14px; }
+  .wrap.wide { max-width:100%; }
+  .card { padding:18px 14px; border-radius:12px; }
+  .top { gap:12px; align-items:stretch; }
+  .top nav { width:100%; }
+  .top nav .btn, .top nav a.btn { flex:1 1 auto; text-align:center; min-height:44px; display:inline-flex; align-items:center; justify-content:center; }
+  button, .btn { min-height:44px; padding:12px 16px; }
+  input, select { min-height:44px; font-size:16px; }
+  table { display:block; overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  th, td { white-space:nowrap; }
+  .actions { flex-direction:column; align-items:stretch; }
+  .actions form { display:flex; flex-wrap:wrap; gap:8px; }
+  .actions input[type=password] { width:100% !important; min-width:0; }
+  .inline-user-form { display:grid; gap:10px; }
+  .inline-user-form input, .inline-user-form select { margin:0; width:100%; }
+  .users-actions { margin-bottom:12px; }
+}
+@media (max-width:430px) {
+  h1 { font-size:20px; }
+  .wrap { margin:16px auto; }
+}
+/* People table: stack each person so actions are not cut off on a phone. */
+@media (max-width:720px) {
+  .wrap.wide .card:has(> table) { overflow-x:visible; }
+  .wrap.wide table { display:block; width:100%; min-width:0 !important; overflow:visible; }
+  .wrap.wide thead { display:none; }
+  .wrap.wide tbody { display:block; width:100%; }
+  .wrap.wide tbody tr { display:flex; flex-direction:column; align-items:stretch; gap:8px; width:100%; padding:14px 2px; border-bottom:1px solid var(--line); }
+  .wrap.wide tbody tr[hidden] { display:none !important; }
+  .wrap.wide tbody tr:last-child { border-bottom:0; }
+  .wrap.wide tbody td { display:block; width:100%; white-space:normal; border-bottom:0; padding:0; }
+  .wrap.wide .actions { display:flex; flex-direction:column; align-items:stretch; gap:8px; width:100%; }
+  .wrap.wide .actions form { display:flex; flex-wrap:wrap; gap:8px; width:100%; }
+  .wrap.wide .actions input[type=password] { width:100% !important; min-width:0; margin:0; }
+  .wrap.wide .actions button { width:100%; }
+  .inline-user-form { display:grid; gap:10px; width:100%; }
+  .inline-user-form input, .inline-user-form select, .inline-user-form button { width:100%; margin:0; }
+}
 `;
 
 function layout({ title, body, wide }) {
@@ -44,20 +83,128 @@ function layout({ title, body, wide }) {
     "<body><div class=\"wrap" + (wide ? " wide" : "") + "\">" + body + "</div></body></html>";
 }
 
-export function loginPage({ error, next } = {}) {
-  const err = error ? "<div class=\"error\" role=\"alert\">" + escapeHtml(error) + "</div>" : "";
+export function loginPage({ error, next, site = {} } = {}) {
+  const err = error ? "<div class=\"login-error\" role=\"alert\">" + escapeHtml(error) + "</div>" : "";
   const nextField = next ? "<input type=\"hidden\" name=\"next\" value=\"" + escapeHtml(next) + "\"/>" : "";
+  const name = escapeHtml(site.name || "JournalBot");
   const body =
-    "<div class=\"card\"><h1>JournalBot</h1>" +
-    "<p class=\"sub\">Sign in with your username and password to open the chat and the books.</p>" +
-    err +
-    "<form method=\"post\" action=\"/login\" autocomplete=\"on\">" + nextField +
-    "<label for=\"username\">Username</label>" +
-    "<input id=\"username\" name=\"username\" autocomplete=\"username\" required autofocus />" +
-    "<label for=\"password\">Password</label>" +
-    "<input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required />" +
-    "<button type=\"submit\">Sign in</button>" +
-    "</form></div>";
+    `<style>
+      body:has(.login-shell) { background:#050505; color:#f5f5f7; overflow-x:hidden; }
+      .wrap:has(.login-shell) { max-width:none; margin:0; padding:0; }
+      .login-shell {
+        --login-wordmark-size:clamp(44px, 12vw, 72px);
+        height:100vh;
+        height:100dvh;
+        display:flex;
+        flex-direction:column;
+        align-items:center;
+        justify-content:center;
+        background:#050505;
+        color:#f5f5f7;
+        padding: 0 24px;
+        box-sizing:border-box;
+        overflow-y:auto;
+      }
+      .login-column {
+        width:min(100%, 380px);
+        flex:0 0 auto;
+        display:flex;
+        flex-direction:column;
+        align-items:center;
+        margin-top:auto;
+        margin-bottom:auto;
+      }
+      .login-wordmark {
+        margin:0;
+        color:#fff;
+        font-size:var(--login-wordmark-size, clamp(44px, 12vw, 72px));
+        line-height:1;
+        font-weight:650;
+        letter-spacing:-.055em;
+        text-align:center;
+      }
+      .login-sub {
+        margin:16px 0 0;
+        color:#a1a1a6;
+        font-size:17px;
+        line-height:1.4;
+        text-align:center;
+      }
+      .login-form {
+        width:100%;
+        margin-top:clamp(48px, 12vh, 120px);
+        display:flex;
+        flex-direction:column;
+        gap:16px;
+      }
+      .login-form label.sr-only {
+        position:absolute;
+        width:1px;
+        height:1px;
+        padding:0;
+        margin:-1px;
+        overflow:hidden;
+        clip:rect(0,0,0,0);
+        white-space:nowrap;
+        border:0;
+      }
+      .login-form input:not([type=hidden]),
+      .login-form button {
+        width:100%;
+        height:56px;
+        margin:0;
+        border:0;
+        border-radius:999px;
+        background:#1c1c1e;
+        color:#f5f5f7;
+        font:inherit;
+        font-size:17px;
+        font-weight:560;
+        text-align:center;
+        padding:0 22px;
+        box-sizing:border-box;
+      }
+      .login-form input:not([type=hidden])::placeholder { color:#8e8e93; opacity:1; }
+      .login-form input:not([type=hidden]):focus-visible,
+      .login-form button:focus-visible {
+        outline:2px solid rgba(245,245,247,.45);
+        outline-offset:3px;
+      }
+      .login-form button { cursor:pointer; background:#2c2c2e; }
+      .login-form button:hover { background:#3a3a3c; }
+      .login-error {
+        width:100%;
+        margin:0;
+        padding:12px 16px;
+        border-radius:16px;
+        background:#2a1515;
+        color:#ffb4b4;
+        text-align:center;
+        font-size:14px;
+      }
+      @media (max-width:430px) {
+        .login-shell { --login-wordmark-size:48px; padding: 0 20px; }
+        .login-sub { font-size:16px; }
+        .login-form { margin-top:56px; gap:14px; }
+        .login-form input:not([type=hidden]),
+        .login-form button { height:54px; font-size:16px; }
+      }
+    </style>
+    <div class="login-shell">
+      <div class="login-column">
+        <h1 class="login-wordmark">${name}</h1>
+        <p class="login-sub">Sign in to your workspace</p>
+        <form class="login-form" method="post" action="/login" autocomplete="on">
+          ${err}
+          ${nextField}
+          <label class="sr-only" for="username">Username</label>
+          <input id="username" name="username" autocomplete="username" placeholder="Username" required />
+          <label class="sr-only" for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Password" required />
+          <button type="submit">Sign in</button>
+        </form>
+      </div>
+    </div>`;
   return layout({ title: "Sign in · JournalBot", body });
 }
 
@@ -122,29 +269,21 @@ export function usersPage({ user, users, error, ok } = {}) {
 
   const body =
     "<div class=\"top\"><div><h1 style=\"margin:0\">People</h1>" +
-    "<p class=\"sub\" style=\"margin:4px 0 0\">Add or remove people who can sign in to JournalBot.</p></div>" +
+    "</div>" +
     "<nav><a class=\"btn secondary\" href=\"/\">Open chat</a>" +
     "<a class=\"btn secondary\" href=\"/books/\">Open books</a>" +
     "<a class=\"btn secondary\" href=\"/whatsapp\">WhatsApp</a>" +
     "<a class=\"btn secondary\" href=\"/change-password\">My password</a>" +
     "<a class=\"btn secondary\" href=\"/logout\">Sign out</a></nav></div>" +
     err + good +
-    "<div class=\"card\" style=\"margin-bottom:16px\"><h2 style=\"margin:0 0 12px;font-size:16px\">Add a person</h2>" +
-    "<form method=\"post\" action=\"/users/add\">" +
-    "<div class=\"grid2\">" +
-    "<div><label for=\"username\">Username</label><input id=\"username\" name=\"username\" required /></div>" +
-    "<div><label for=\"displayName\">Display name</label><input id=\"displayName\" name=\"displayName\" /></div>" +
-    "</div><div class=\"grid2\">" +
-    "<div><label for=\"password\">Password</label><input id=\"password\" name=\"password\" type=\"password\" required minlength=\"8\" /></div>" +
-    "<div><label for=\"role\">Role</label><select id=\"role\" name=\"role\">" +
-    "<option value=\"staff\">Staff (chat and books)</option>" +
-    "<option value=\"admin\">Admin (can also manage people)</option></select></div></div>" +
-    "<button type=\"submit\">Add person</button>" +
-    "<p class=\"hint\" style=\"margin:12px 0 0\">Admins can manage people. Staff can use the chat and books, but not this page.</p>" +
-    "</form></div>" +
+    "<div class=\"users-actions\"><button type=\"button\" class=\"secondary\" id=\"showAddPerson\" onclick=\"document.getElementById('addPersonRow').hidden=false;this.hidden=true\">+ Add person</button></div>" +
     "<div class=\"card\"><table><thead><tr>" +
     "<th>Person</th><th>Role</th><th>Status</th><th>Last sign-in</th><th>Actions</th>" +
-    "</tr></thead><tbody>" + (rows || "<tr><td colspan=5 class=\"hint\">No people yet.</td></tr>") +
+    "</tr></thead><tbody><tr id=\"addPersonRow\" hidden><td colspan=5><form method=\"post\" action=\"/users/add\" class=\"inline-user-form\">" +
+    "<input name=\"username\" placeholder=\"Username\" required /><input name=\"displayName\" placeholder=\"Display name\" />" +
+    "<input name=\"password\" type=\"password\" placeholder=\"Password\" required minlength=\"8\" />" +
+    "<select name=\"role\"><option value=\"staff\">Staff</option><option value=\"admin\">Admin</option></select>" +
+    "<button type=\"submit\">Save</button><button type=\"button\" class=\"secondary\" onclick=\"document.getElementById('addPersonRow').hidden=true;document.getElementById('showAddPerson').hidden=false\">Cancel</button></form></td></tr>" + (rows || "<tr><td colspan=5 class=\"hint\">No people yet.</td></tr>") +
     "</tbody></table></div>";
 
   return layout({ title: "People · JournalBot", body, wide: true });
@@ -155,6 +294,19 @@ export function whatsappPage({ user, state, error, ok } = {}) {
   const err = error ? "<div class=\"error\" role=\"alert\">" + escapeHtml(error) + "</div>" : "";
   const good = ok ? "<div class=\"ok\">" + escapeHtml(ok) + "</div>" : "";
   const st = state || {};
+  const roleMenu = st.roleMenu || {prompt:'請選擇登入身份：',admin:'管理員',client:'客戶',namePrompt:'請問點樣稱呼你？',clientPrompt:'請問你想辦理咩事？',clientOptions:['上載文件','新申請','查詢進度','其他查詢']};
+  const roleFields = [['prompt','身份選擇提示'],['admin','管理員選項'],['client','客戶選項'],['namePrompt','詢問姓名'],['clientPrompt','客戶選單提示']].map(([name,label]) => '<label for="role-'+name+'">'+label+'</label><input id="role-'+name+'" name="'+name+'" maxlength="300" required value="'+escapeHtml(roleMenu[name])+'"/>').join('');
+  const roleForm = '<div class="card" style="margin-top:16px"><h2 style="font-size:16px;margin:16px 0">身份及客戶選單</h2><form method="post" action="/whatsapp/role-menu">'+roleFields+'<label for="clientOptions">客戶選項（每行一項，依次為上載、新申請、查詢進度、其他查詢）</label><textarea id="clientOptions" name="clientOptions" rows="4" required style="width:100%;font:inherit;border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:14px">'+escapeHtml((roleMenu.clientOptions || []).join('\n'))+'</textarea><button type="submit" style="margin-bottom:16px">儲存選單</button></form></div>';
+  const adminPasswordForm = '<div class="card" style="margin-top:16px"><h2 style="font-size:16px;margin:16px 0">管理員選單密碼</h2><p class="hint">'+(st.adminAccessConfigured ? '已設定。修改後所有人需要重新選擇身份。' : '請設定與 Gateway 密碼不同的管理員密碼。')+'</p><form method="post" action="/whatsapp/admin-password"><label for="adminMenuPassword">管理員密碼</label><input id="adminMenuPassword" name="password" type="text" autocomplete="off" minlength="12" maxlength="128" required/><button type="button" class="secondary" onclick="const a=new Uint8Array(18);crypto.getRandomValues(a);document.getElementById(&quot;adminMenuPassword&quot;).value=Array.from(a,x=>x.toString(16).padStart(2,&quot;0&quot;)).join(&quot;&quot;)">產生密碼</button> <button type="submit">儲存密碼</button><p class="hint">請私下分享，並在儲存前複製密碼。</p></form></div>';
+  const accessForm = '<div class="card" style="margin-top:16px"><h2 style="font-size:16px;margin:16px 0">WhatsApp access</h2><p class="hint">' + (st.accessConfigured ? 'A password is configured. Changing it requires all phones to verify again.' : 'Set a password before anyone can use the WhatsApp bot.') + '</p><form method="post" action="/whatsapp/access-password"><label for="gatewayPassword">Access password</label><input id="gatewayPassword" name="password" type="text" autocomplete="off" minlength="12" maxlength="128" required placeholder="At least 12 characters" /><button type="button" class="secondary" onclick="const a=new Uint8Array(18);crypto.getRandomValues(a);document.getElementById(&quot;gatewayPassword&quot;).value=Array.from(a,x=>x.toString(16).padStart(2,&quot;0&quot;)).join(&quot;&quot;)">Generate</button> <button type="submit">Save password</button><p class="hint">Share this separate password privately. Do not use a portal sign-in password. Verification lasts 12 hours.</p></form></div>';
+  const profileForm = '<div class="card" style="margin-top:16px"><h2 style="font-size:16px;margin:16px 0">AI bot profile</h2><form method="post" action="/whatsapp/profile"><label for="botPersona">Persona and instructions</label><textarea id="botPersona" name="persona" rows="5" maxlength="8000" style="width:100%;font:inherit;border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:14px">' + escapeHtml(st.persona || '') + '</textarea><button type="submit" style="margin-bottom:16px">Save profile</button></form></div>';
+  const greeting = st.greeting || {trigger:'off', message:'Welcome to JournalBot! How can I help?', options:['Sales invoices','Bills and expenses','Financial reports','Ask another question']};
+  const greetingForm = '<div class="card" style="margin-top:16px"><h2 style="font-size:16px;margin:16px 0">Welcome and menu</h2><form method="post" action="/whatsapp/greeting">' +
+    '<label for="greetingTrigger">Show greeting</label><select id="greetingTrigger" name="trigger">' +
+    [['off','Off'],['first','First message from each linked phone'],['menu','When someone types menu'],['both','First message and menu command']].map(([value, label]) => '<option value="' + value + '"' + (greeting.trigger === value ? ' selected' : '') + '>' + label + '</option>').join('') + '</select>' +
+    '<label for="greetingMessage">Welcome message</label><textarea id="greetingMessage" name="message" maxlength="1500" rows="3" style="width:100%;font:inherit;border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:14px">' + escapeHtml(greeting.message) + '</textarea>' +
+    '<label for="greetingOptions">Menu options <span class="hint">(one per line, up to 10)</span></label><textarea id="greetingOptions" name="options" rows="5" style="width:100%;font:inherit;border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:14px">' + escapeHtml((greeting.options || []).join('\n')) + '</textarea>' +
+    '<button type="submit" style="margin-bottom:16px">Save settings</button></form></div>';
   const statusLabel = ({
     starting: "Starting…",
     "waiting-qr": "Waiting for QR scan",
@@ -215,14 +367,14 @@ export function whatsappPage({ user, state, error, ok } = {}) {
     (st.lastError ? "<p class=\"error\" style=\"margin-top:12px\">" + escapeHtml(st.lastError) + "</p>" : "") +
     qrBlock +
     "</div>" +
-    pairBlock +
+    pairBlock + accessForm + adminPasswordForm + profileForm + roleForm + greetingForm +
     "<div class=\"card\" style=\"margin-top:16px\">" +
     "<div class=\"top\" style=\"margin-bottom:8px\"><h2 style=\"margin:0;font-size:16px\">Allowed phones</h2>" +
     "<form method=\"post\" action=\"/whatsapp/pairing/new\"><button type=\"submit\" class=\"secondary\">New link code</button></form></div>" +
     "<table><thead><tr><th>Phone</th><th></th></tr></thead><tbody>" +
     (rows || "<tr><td colspan=2 class=\"hint\">None yet. Send the link code from your phone to the spare number.</td></tr>") +
     "</tbody></table>" +
-    "<p class=\"hint\" style=\"margin-top:12px\">Groups and unknown numbers are ignored. Approvals still need the JournalBot web page.</p>" +
+    "<p class=\"hint\" style=\"margin-top:12px\">Groups are ignored. Direct messages require the Gateway access password. Approvals still need the JournalBot web page.</p>" +
     "</div>";
 
   // Inject refresh into layout by rebuilding with meta — layout() doesn't take head extras, so patch title path.

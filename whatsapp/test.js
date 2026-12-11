@@ -60,7 +60,7 @@ await test("ignore messages from the linked account itself", () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-await test("empty allowlist ignores chat but accepts pairing code", () => {
+await test("unlinked messages reach verification and pairing codes still work", () => {
   const { dir, store } = tmpStore();
   assert.equal(store.allowlistEmpty(), true);
   const code = store.get().pairingCode;
@@ -70,8 +70,8 @@ await test("empty allowlist ignores chat but accepts pairing code", () => {
     key: { remoteJid: "85255556666@s.whatsapp.net", fromMe: false },
     message: { conversation: "hello bot" },
   });
-  assert.equal(ignored.action, "ignore");
-  assert.equal(ignored.reason, "allowlist-empty");
+  assert.equal(ignored.action, "chat");
+  assert.equal(store.isVerified(ignored.phone), false);
 
   const paired = routeInbound(store, {
     key: { remoteJid: "85255556666@s.whatsapp.net", fromMe: false },
@@ -84,7 +84,7 @@ await test("empty allowlist ignores chat but accepts pairing code", () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-await test("allowed number routes to chat; unknown is ignored", () => {
+await test("direct messages are routed to the verification gate", () => {
   const { dir, store } = tmpStore();
   store.addAllowed("85277778888");
   const ok = routeInbound(store, {
@@ -98,8 +98,8 @@ await test("allowed number routes to chat; unknown is ignored", () => {
     key: { remoteJid: "85200001111@s.whatsapp.net", fromMe: false },
     message: { conversation: "hi" },
   });
-  assert.equal(no.action, "ignore");
-  assert.equal(no.reason, "not-allowed");
+  assert.equal(no.action, "chat");
+  assert.equal(store.isVerified(no.phone), false);
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -119,6 +119,22 @@ await test("new pairing code and remove from allowlist", () => {
   assert.equal(store.allowlistEmpty(), true);
   assert.ok(store.get().pairingCode);
   rmSync(dir, { recursive: true, force: true });
+});
+
+await test("gateway password gates access, expires and rotates", () => {
+  const {dir, store} = tmpStore();
+  assert.equal(store.verifyAccess('123','wrong'), 'not-configured');
+  store.setAccessPassword('test-password-123');
+  assert.equal(store.isVerified('123'), false);
+  assert.equal(store.verifyAccess('123','wrong'), 'invalid');
+  assert.equal(store.verifyAccess('123','test-password-123'), 'ok');
+  assert.equal(store.isVerified('123'), true);
+  store.setAccessPassword('another-password-456');
+  assert.equal(store.isVerified('123'), false);
+  for (let i=0;i<4;i++) assert.equal(store.verifyAccess('123','wrong'), 'invalid');
+  assert.equal(store.verifyAccess('123','wrong'), 'locked');
+  assert.equal(store.verifyAccess('123','another-password-456'), 'locked');
+  rmSync(dir, {recursive:true,force:true});
 });
 
 await test("omb-client sendAndWait posts as owner and returns bot reply", async () => {
@@ -191,7 +207,7 @@ await test("omb-client reports needs-you when an approval card is open", async (
   const omb = createOmbClient({ fetchImpl });
   const result = await omb.sendAndWait(store, "Post entry 1", { overallTimeoutMs: 3000, workingPingMs: 60_000 });
   assert.equal(result.status, "needs-you");
-  assert.match(result.text, /approval/i);
+  assert.match(result.text, /確認/);
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -200,6 +216,9 @@ await test("bridge routes allowed chat through fake WA + fake OMB", async () => 
   const { dir, store } = tmpStore();
   store.addAllowed("85233334444");
   store.setBotAndThread("bot1", "t-wa");
+  store.setPhoneThread("85233334444", "bot1", "t-wa");
+  store.setAccessPassword('test-password-123');
+  store.setAdminPassword('admin-password-456');
 
   const omb = createOmbClient({
     fetchImpl: async (path, init = {}) => {
@@ -237,6 +256,12 @@ await test("bridge routes allowed chat through fake WA + fake OMB", async () => 
     store,
     omb,
     sessionDir: join(dir, "session"),
+    books: async (path, opts = {}) => {
+      if (path === '/whatsapp-contacts') return JSON.parse(opts.data.toString());
+      if (path === '/whatsapp-requests' && opts.method === 'POST') return {id:42,status:'收到'};
+      if (path.startsWith('/whatsapp-requests?')) return [{id:42,kind:'application',status:'收到'}];
+      throw new Error('Unexpected books call: ' + path);
+    },
     connectFactory: async () => {
       resolveConnected();
       return {
@@ -255,11 +280,30 @@ await test("bridge routes allowed chat through fake WA + fake OMB", async () => 
   assert.equal(bridge.getState().status, "linked");
   assert.equal(store.get().linkedNumber, "85200009999");
 
+  await bridge.handleTestMessage({key:{remoteJid:'85233334444@s.whatsapp.net',fromMe:false},message:{conversation:'Trial balance please'}});
+  assert.ok(sent.some(s => s.text.includes('密碼')));
+  assert.ok(!sent.some(s => s.text === 'Done.'));
+  await bridge.handleTestMessage({key:{remoteJid:'85233334444@s.whatsapp.net',fromMe:false},message:{conversation:'test-password-123'}});
+  assert.equal(store.isVerified('85233334444'), true);
+  assert.equal(store.roleSession('85233334444').stage, 'role');
+  await bridge.handleTestMessage({key:{remoteJid:'85233334444@s.whatsapp.net',fromMe:false},message:{conversation:'1'}});
+  assert.equal(store.roleSession('85233334444').stage, 'admin-password');
+  await bridge.handleTestMessage({key:{remoteJid:'85233334444@s.whatsapp.net',fromMe:false},message:{conversation:'wrong-password'}});
+  assert.equal(store.roleSession('85233334444').stage, 'admin-password');
+  await bridge.handleTestMessage({key:{remoteJid:'85233334444@s.whatsapp.net',fromMe:false},message:{conversation:'admin-password-456'}});
+  assert.equal(store.roleSession('85233334444').stage, 'admin');
+
   await bridge.handleTestMessage({
     key: { remoteJid: "85233334444@s.whatsapp.net", fromMe: false },
     message: { conversation: "Trial balance please" },
   });
   assert.ok(sent.some((s) => s.text === "Done."));
+  const sendText = text => bridge.handleTestMessage({key:{remoteJid:'85233334444@s.whatsapp.net',fromMe:false},message:{conversation:text}});
+  await sendText('身份'); await sendText('2'); await sendText('陳大文');
+  assert.equal(store.roleSession('85233334444').name, '陳大文');
+  await sendText('2'); await sendText('申請會計服務');
+  assert.ok(sent.some(s => s.text.includes('參考編號：42')));
+  await sendText('3'); assert.ok(sent.some(s => s.text.includes('#42')));
   bridge.stop();
   await openFn({ connection: "close", lastDisconnect: { error: { output: { statusCode: 401 } } } });
   await sleep(50);
@@ -361,6 +405,6 @@ if (failed.length) process.exit(1);
   });
   if (paired.action !== "pair") throw new Error("lid pairing failed: " + JSON.stringify(paired));
   if (chat.action !== "chat" || chat.text !== "Show the trial balance") throw new Error("lid chat failed: " + JSON.stringify(chat));
-  if (stranger.action !== "ignore") throw new Error("stranger lid should be ignored: " + JSON.stringify(stranger));
+  if (stranger.action !== "chat" || store.isVerified(stranger.phone)) throw new Error("stranger lid must reach verification without access: " + JSON.stringify(stranger));
   console.log("  ok  LID chats pair and route using the phone number WhatsApp includes");
 }
