@@ -3,14 +3,14 @@ import { readFileSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
 
 export const DOC_CATEGORIES = [
-  { id: "01_STATUTORY", label: "01_STATUTORY — Statutory (BR, CI, NAR1, M&A)" },
-  { id: "02_BANKING", label: "02_BANKING — Bank Statements" },
-  { id: "02_LOAN", label: "02_LOAN — Bank Loans & 100% SME Financing" },
-  { id: "03_REVENUE", label: "03_REVENUE — Revenue Receipts & Sales Invoices" },
-  { id: "04_EXPENSE", label: "04_EXPENSE — Supplier Bills & Operating Expenses" },
-  { id: "05_PAYROLL", label: "05_PAYROLL — Payroll, IR56B & MPF" },
-  { id: "06_FIXED_ASSET", label: "06_FIXED_ASSET — Capital Expenditure & Fixed Assets" },
-  { id: "07_PRIOR_YEAR", label: "07_PRIOR_YEAR — Prior-Year Audit, FS & Tax Computations" },
+  { id: "01_STATUTORY", label: "01_STATUTORY — Statutory (BR, CI, NAR1, M&A)", label_tc: "01_STATUTORY — 公司法定文件（商業登記、註冊證書、周年申報表、章程）" },
+  { id: "02_BANKING", label: "02_BANKING — Bank Statements", label_tc: "02_BANKING — 銀行月結單" },
+  { id: "02_LOAN", label: "02_LOAN — Bank Loans & 100% SME Financing", label_tc: "02_LOAN — 銀行貸款及百分百中小企融資擔保" },
+  { id: "03_REVENUE", label: "03_REVENUE — Revenue Receipts & Sales Invoices", label_tc: "03_REVENUE — 收入證明、收據及銷售發票" },
+  { id: "04_EXPENSE", label: "04_EXPENSE — Supplier Bills & Operating Expenses", label_tc: "04_EXPENSE — 採購帳單及營運開支單據" },
+  { id: "05_PAYROLL", label: "05_PAYROLL — Payroll, IR56B & MPF", label_tc: "05_PAYROLL — 薪酬、IR56B 報稅表及強積金" },
+  { id: "06_FIXED_ASSET", label: "06_FIXED_ASSET — Capital Expenditure & Fixed Assets", label_tc: "06_FIXED_ASSET — 資本性支出及固定資產單據" },
+  { id: "07_PRIOR_YEAR", label: "07_PRIOR_YEAR — Prior-Year Audit, FS & Tax Computations", label_tc: "07_PRIOR_YEAR — 上年度審計報告、財務報表及利得稅計算表" },
 ];
 
 export const VALID_DOC_CATEGORIES = new Set(["", ...DOC_CATEGORIES.map((c) => c.id)]);
@@ -108,6 +108,70 @@ export const DEFAULT_DOC_PROMPTS = {
     "MANDATORY SELF-CHECK: Verify Loss Brought Forward + Assessable Profit/(Adjusted Loss) == Loss Carried Forward (and Profits Tax at 8.25% two-tiered rate when assessable profit > 0 after loss relief).",
     "Cite exact source filename and page for every figure. Flag missing prior-year IRD assessment notices, unverified exempt interest certificates, or wording discrepancies in exceptions.",
     "If Taxation for the year is $0 / nil (e.g. covered by tax losses), explicitly state that no tax provision journal is required (suggested_record.lines can be empty).",
+  ].join("\n"),
+};
+
+export const DEFAULT_DOC_PROMPTS_TC = {
+  "01_STATUTORY": [
+    "你是一名香港執業會計師事務所的審計主任，現正審閱公司法定文件（商業登記證 BR、公司註冊證書 CI、周年申報表 NAR1、公司章程 M&A 或董事/股東名冊）。",
+    "請抽取：公司全名、商業登記號碼 / 公司註冊編號、成立日期、註冊辦事處地址、已發行股本，以及完整董事與股東名單（用於建立關聯方監察名單）。",
+    "每項資料必須註明來源檔名及頁碼。如發現商業登記證過期或欠缺法定申報，請列入異常清單。",
+    "一般情況下無需作會計分錄（除非涉及新發行股本）；如無需入賬，suggested_record.lines 留空即可。",
+  ].join("\n"),
+
+  "02_BANKING": [
+    "你是一名香港執業會計師事務所的審計主任，現正審閱銀行月結單。",
+    "請抽取：銀行名稱、賬戶號碼、幣種、月結單期間、期初結餘、總存入/貸項、總提取/借項、期末結餘、銀行利息收入及銀行手續費。",
+    "強制自我驗算：核對「期初結餘 + 總存入 − 總提取 == 期末結餘」。如相差即使 $0.01，必須於異常清單標記 [MATH_MISMATCH]。",
+    "摘要列出主要收支，並標記整數轉賬、董事/關聯方往來或外幣交易，供銀行對賬（Bank Reconciliation）抽查核對。",
+    "如月結單列有銀行利息或手續費，請在 suggested_record 建議草稿手工日記賬（例如銀行手續費 Dr 5300 / Cr 1010，或銀行利息 Dr 1010 / Cr 4000）。",
+  ].join("\n"),
+
+  "02_LOAN": [
+    "你是一名香港執業會計師事務所的審計主任，現正審閱銀行貸款月結單或香港「百分百擔保特惠貸款」還款時間表。",
+    "請抽取：貸款銀行、貸款賬戶編號、幣種、結單/還款日期、期初本金結餘、本期償還本金、本期支付利息、期末本金結餘、利率及到期日。",
+    "強制自我驗算：核對「期初本金 − 償還本金 == 期末本金結餘」，如有差異必須列入異常清單。",
+    "區分流動負債（12 個月內到期）及非流動負債（12 個月以上到期），以配合資產負債表附註披露。",
+    "於 suggested_record 建議草稿日記賬，將每期還款分拆為「償還貸款本金 (Dr 貸款負債)」及「利息開支 (Dr 財務費用)」對沖「銀行 (Cr 1010)」。",
+  ].join("\n"),
+
+  "03_REVENUE": [
+    "你是一名香港執業會計師事務所的審計主任，現正審閱收入收據、佣金單據、銷售發票或服務合約。",
+    "請抽取：單據/發票編號、發出日期、客戶/物業/交易參考編號、幣種、總金額、淨金額及服務/完成期間。",
+    "跨期截數檢查（Cut-off Test）：檢查服務期間或交易完成日是否跨越財政年度結算日（例如 3 月 31 日），如有跨期或遞延收入風險，請於異常清單標記。",
+    "如遇模糊或手寫單據，必須設定 needs_review=true。",
+    "於 suggested_record 建議草稿銷售發票（kind='invoice'），列明客戶名稱、日期、收入科目（如 4000）及金額。",
+  ].join("\n"),
+
+  "04_EXPENSE": [
+    "你是一名香港執業會計師事務所的審計主任，現正審閱供應商帳單、開支收據、租約或水電煤單據。",
+    "請抽取：供應商/商戶名稱、發票/收據編號、日期、幣種、金額、開支性質及覆蓋期間（如租期或保險期）。",
+    "香港商戶關鍵字詞典：CLP/港燈 → 電費/水電煤；HKT/PCCW/CSL/SmarTone → 電話及上網費；MTR/Uber/的士 → 交通費；稅務局/公司註冊處 → 法定及申報費用。",
+    "資本化門檻檢查：凡單項資本性支出（電腦、器材、裝修、車輛）達港幣 $5,000 或以上，須歸類為 06_FIXED_ASSET（固定資產），不可直接入開支。",
+    "跨期預付/應計檢查：如覆蓋期間跨越年結日，請於異常清單標記預付/應計分攤；如屬手寫模糊單據或關聯方付款，必須設定 needs_review=true。",
+    "於 suggested_record 建議草稿採購帳單（kind='bill'），列明供應商名稱、日期、合適開支科目及金額。",
+  ].join("\n"),
+
+  "05_PAYROLL": [
+    "你是一名香港執業會計師事務所的審計主任，現正審閱香港薪酬及強積金文件（IR56B、IR56M、強積金供款單或糧單）。",
+    "請抽取：課稅年度/期間、僱員及董事姓名、職位性質（必須明確分拆「董事酬金」與「員工薪金」，以符合《公司條例》第 622 章披露要求）、薪酬總額及僱主強積金供款。",
+    "凡涉及董事酬金，須標記作財務報表附註披露，並提示核對總分類賬之人工開支科目。",
+    "於 suggested_record 建議草稿日記賬（kind='journal'），記錄尚未入賬之董事酬金、員工薪金及僱主強積金供款。",
+  ].join("\n"),
+
+  "06_FIXED_ASSET": [
+    "你是一名香港執業會計師事務所的審計主任，現正審閱固定資產/資本性支出單據（電腦、辦公設備、傢俬、裝修、車輛）。",
+    "請抽取：資產名稱、供應商、購入日期、幣種、總成本，以及建議使用年期與香港利得稅折舊免稅額類別（例如 30%、20% 或 100% 訂明固定資產）。",
+    "核實單價是否達港幣 $5,000 資本化門檻（否則改歸類為 04_EXPENSE 營運開支）。",
+    "於 suggested_record 建議新增固定資產（kind='asset'），列明資產名稱、購入日期及購入金額。",
+  ].join("\n"),
+
+  "07_PRIOR_YEAR": [
+    "你是一名香港執業會計師事務所的審計主任，現正審閱上年度審計報告、財務報表、試算表或香港利得稅計算表（BIR51）。",
+    "請抽取：公司名稱、財政年度結算日/課稅年度、幣種、除稅前溢利/(虧損)、免稅項目（如銀行豁免利息）、不可扣稅開支、折舊免稅額、應評稅利潤/(經調整虧損)、承前稅務虧損（Loss b/f）、結轉稅務虧損（Loss c/f）、本年度利得稅，以及期末保留盈餘/資產淨值。",
+    "強制自我驗算：核對「承前稅務虧損 + 應評稅利潤/(經調整虧損) == 結轉稅務虧損」，並檢查兩級制利得稅率（首 200 萬 8.25%）。",
+    "每項數字必須註明來源檔名及頁碼。如欠缺稅務局評稅通知書、銀行豁免利息證明或字眼分歧，必須列入異常清單。",
+    "如本年度應繳利得稅為 $0 / 無（例如由承前虧損全數抵銷），請明確註明無需入賬利得稅撥備（suggested_record.lines 可留空）。",
   ].join("\n"),
 };
 

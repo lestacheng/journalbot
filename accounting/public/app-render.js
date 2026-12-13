@@ -457,7 +457,7 @@ async function startDocumentAudit(files, title, action, onSuccess, opts = {}) {
     const [fleet,prompts,docPromptsRes,auditRulesRes]=await Promise.all([
       fetch('/api/bots?messages=0').then(readJson),
       fetch('/auth/ai-prompts').then(readJson),
-      fetch('/books/doc-prompts').then(r=>r.ok?r.json():null).catch(()=>null),
+      fetch('/books/doc-prompts?lang='+(language==='en'?'en':'tc')).then(r=>r.ok?r.json():null).catch(()=>null),
       fetch('/books/audit-rules?client='+encodeURIComponent(clientId)).then(r=>r.ok?r.json():null).catch(()=>null),
     ]);
     const bot=fleet.bots?.[0];if(!bot?.id)throw Error('Open Chat and create a bot first.');

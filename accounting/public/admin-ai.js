@@ -25,36 +25,38 @@
   }
   async function displayDocPrompts() {
     const content=body.querySelector('.admin-content'); if(!content) return;
-    content.innerHTML=`<h3>AI</h3>${tabs()}<div class="admin-section-title">Specialist document prompts</div><p class="admin-settings-help" style="margin:4px 0 12px">JournalBot automatically detects each uploaded file's category (Bank Statement, Loan, IR56B Payroll, Tax Computation, Revenue Receipt, Expense Bill, etc.) and applies its specialist Hong Kong CPA prompt.</p><div id="aiDocPromptMount"><p class="hint">Loading specialist prompts…</p></div>`;
+    const isTc = typeof language !== 'undefined' && language === 'tc';
+    const langParam = isTc ? 'tc' : 'en';
+    content.innerHTML=`<h3>AI</h3>${tabs()}<div class="admin-section-title">${isTc?'各類文件專屬香港會計師指令':'Specialist document prompts'}</div><p class="admin-settings-help" style="margin:4px 0 12px">${isTc?'系統會自動辨識上載檔案的類別（銀行月結單、貸款、IR56B 薪酬、利得稅計算表、收入收據、開支帳單等），並自動套用對應的香港會計師專屬指令。':'JournalBot automatically detects each uploaded file\'s category (Bank Statement, Loan, IR56B Payroll, Tax Computation, Revenue Receipt, Expense Bill, etc.) and applies its specialist Hong Kong CPA prompt.'}</p><div id="aiDocPromptMount"><p class="hint">${isTc?'載入中…':'Loading specialist prompts…'}</p></div>`;
     const mount=content.querySelector('#aiDocPromptMount');
     try {
-      const r=await fetch('/books/doc-prompts');
+      const r=await fetch('/books/doc-prompts?lang='+langParam);
       const data=await r.json();
       if(!r.ok) throw Error(data.error||'Unable to load document prompts');
       let selected=data.categories[0]?.id||'07_PRIOR_YEAR';
       const draw=()=>{
         const isCustom=Boolean(data.custom && data.custom[selected]);
-        mount.innerHTML=`<div class="admin-settings-group" style="padding:16px"><label class="admin-settings-label">Document category<select id="aiDocCat" style="margin-top:6px;width:100%">${data.categories.map(c=>`<option value="${escape(c.id)}" ${c.id===selected?'selected':''}>${escape(c.label)}${data.custom?.[c.id]?' (Custom)':''}</option>`).join('')}</select></label><label for="aiDocPromptText" class="admin-settings-label" style="display:block;margin-top:12px">Specialist prompt ${isCustom?'<span class="badge">Custom</span>':'<span class="badge">HK CPA Default</span>'}</label><textarea id="aiDocPromptText" rows="10" style="width:100%;margin-top:8px;box-sizing:border-box">${escape(data.prompts[selected]||'')}</textarea></div><div class="admin-settings-actions" style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn primary" id="aiDocPromptSave">Save prompt</button><button type="button" class="btn" id="aiDocPromptReset">Reset to HK CPA default</button></div><p id="aiDocPromptStatus" role="status" class="admin-settings-help"></p>`;
+        mount.innerHTML=`<div class="admin-settings-group" style="padding:16px"><label class="admin-settings-label">${isTc?'文件類別':'Document category'}<select id="aiDocCat" style="margin-top:6px;width:100%">${data.categories.map(c=>`<option value="${escape(c.id)}" ${c.id===selected?'selected':''}>${escape(c.label)}${data.custom?.[c.id]?(isTc?'（自訂）':' (Custom)'):''}</option>`).join('')}</select></label><label for="aiDocPromptText" class="admin-settings-label" style="display:block;margin-top:12px">${isTc?'專屬指令':'Specialist prompt'} ${isCustom?`<span class="badge">${isTc?'自訂':'Custom'}</span>`:`<span class="badge">${isTc?'香港會計師預設':'HK CPA Default'}</span>`}</label><textarea id="aiDocPromptText" rows="10" style="width:100%;margin-top:8px;box-sizing:border-box">${escape(data.prompts[selected]||'')}</textarea></div><div class="admin-settings-actions" style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn primary" id="aiDocPromptSave">${isTc?'儲存指令':'Save prompt'}</button><button type="button" class="btn" id="aiDocPromptReset">${isTc?'重設為香港會計師預設值':'Reset to HK CPA default'}</button></div><p id="aiDocPromptStatus" role="status" class="admin-settings-help"></p>`;
         mount.querySelector('#aiDocCat').onchange=e=>{selected=e.target.value;draw();};
         const st=mount.querySelector('#aiDocPromptStatus');
         mount.querySelector('#aiDocPromptSave').onclick=async e=>{
           e.target.disabled=true;
           try {
             const promptVal=mount.querySelector('#aiDocPromptText').value;
-            const res=await fetch('/books/doc-prompts',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({category:selected,prompt:promptVal})});
+            const res=await fetch('/books/doc-prompts',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({category:selected,prompt:promptVal,lang:langParam})});
             const d=await res.json(); if(!res.ok) throw Error(d.error||'Save failed');
             data.prompts[selected]=d.prompt; data.custom=data.custom||{}; data.custom[selected]=d.prompt;
-            draw(); mount.querySelector('#aiDocPromptStatus').textContent='Saved specialist prompt for '+selected+'.';
+            draw(); mount.querySelector('#aiDocPromptStatus').textContent=(isTc?'已儲存 ':'Saved specialist prompt for ')+selected+'.';
           } catch(err){ if(st) st.textContent=err.message; } finally { e.target.disabled=false; }
         };
         mount.querySelector('#aiDocPromptReset').onclick=async e=>{
-          if(!confirm('Reset '+selected+' back to the built-in HK CPA default prompt?')) return;
+          if(!confirm(isTc?('確定將 '+selected+' 重設為內置香港會計師預設指令？'):('Reset '+selected+' back to the built-in HK CPA default prompt?'))) return;
           e.target.disabled=true;
           try {
-            const res=await fetch('/books/doc-prompts',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({category:selected,reset:true})});
+            const res=await fetch('/books/doc-prompts',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({category:selected,reset:true,lang:langParam})});
             const d=await res.json(); if(!res.ok) throw Error(d.error||'Reset failed');
             data.prompts[selected]=d.prompt; if(data.custom) delete data.custom[selected];
-            draw(); mount.querySelector('#aiDocPromptStatus').textContent='Reset '+selected+' to HK CPA default.';
+            draw(); mount.querySelector('#aiDocPromptStatus').textContent=(isTc?'已重設 ':'Reset ')+selected+(isTc?' 為香港會計師預設指令。':' to HK CPA default.');
           } catch(err){ if(st) st.textContent=err.message; } finally { e.target.disabled=false; }
         };
       };

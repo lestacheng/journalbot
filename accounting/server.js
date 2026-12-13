@@ -15,7 +15,7 @@ import {
   getOpsSetting, saveOpsSetting,
 } from "./ops-scheduler.mjs";
 import {
-  DOC_CATEGORIES, VALID_DOC_CATEGORIES, DEFAULT_DOC_PROMPTS, DEFAULT_AUDIT_RULES, classifyDocument, extractXlsxText,
+  DOC_CATEGORIES, VALID_DOC_CATEGORIES, DEFAULT_DOC_PROMPTS, DEFAULT_DOC_PROMPTS_TC, DEFAULT_AUDIT_RULES, classifyDocument, extractXlsxText,
 } from "./doc-prompts.mjs";
 import { buildInvoicePdf, buildStatementPdf, buildFinancialReportPdf } from "./pdf-generator.mjs";
 import { sendEmail, sendTestEmail } from "./mailer.mjs";
@@ -780,14 +780,19 @@ createServer(async (req, res) => {
       return json(res, 200, { client_id: client.id, documents, exceptions, unanalysed_files });
     }
     if (path === "/doc-prompts" && req.method === "GET") {
+      const lang = url.searchParams.get("lang") === "en" ? "en" : "tc";
+      const defaults = lang === "en" ? DEFAULT_DOC_PROMPTS : DEFAULT_DOC_PROMPTS_TC;
       const custom = await getOpsSetting(ledger.db, "doc_prompts", {});
-      const prompts = { ...DEFAULT_DOC_PROMPTS, ...custom };
-      return json(res, 200, { categories: DOC_CATEGORIES, defaults: DEFAULT_DOC_PROMPTS, prompts, custom });
+      const prompts = { ...defaults, ...custom };
+      const categories = DOC_CATEGORIES.map((c) => ({ id: c.id, label: lang === "en" ? c.label : (c.label_tc || c.label) }));
+      return json(res, 200, { lang, categories, defaults, prompts, custom });
     }
     if (path === "/doc-prompts" && req.method === "POST") {
       const actor = actorFromReq(req, "web");
       if (actor.actorRole !== "admin") return json(res, 403, { error: "Admin access required" });
       const body = JSON.parse(await readBody(req) || "{}");
+      const lang = body.lang === "en" ? "en" : "tc";
+      const defaults = lang === "en" ? DEFAULT_DOC_PROMPTS : DEFAULT_DOC_PROMPTS_TC;
       const cat = String(body.category || "").trim();
       if (!cat || !(cat in DEFAULT_DOC_PROMPTS)) return json(res, 400, { error: "Unknown document category" });
       const custom = await getOpsSetting(ledger.db, "doc_prompts", {});
@@ -800,7 +805,7 @@ createServer(async (req, res) => {
       }
       await saveOpsSetting(ledger.db, "doc_prompts", custom);
       await logActionAudit(null, "update_doc_prompt", actor, `${body.reset ? "Reset" : "Updated"} specialist prompt for ${cat}`);
-      return json(res, 200, { ok: true, category: cat, prompt: custom[cat] || DEFAULT_DOC_PROMPTS[cat] });
+      return json(res, 200, { ok: true, category: cat, prompt: custom[cat] || defaults[cat] });
     }
     const filePagesMatch = path.match(/^\/files\/([a-f0-9-]{36})\/pages$/);
     if (filePagesMatch && req.method === "GET") {
