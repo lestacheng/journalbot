@@ -50,7 +50,12 @@
       .ov-mini-list { display:flex; flex-direction:column; gap:8px; }
       .ov-mini-item { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 10px; border-radius:10px; background:color-mix(in srgb,var(--ink) 2.5%,var(--card)); font-size:13px; }
       .ov-mini-item strong { font-variant-numeric:tabular-nums; white-space:nowrap; }
-      .ov-kpi-sub { margin-top:4px; font-size:12px; color:var(--muted); font-weight:500; }
+      .ov-widget-list { display:flex; flex-direction:column; gap:6px; margin-bottom:16px; }
+      .ov-widget-row { display:flex !important; flex-direction:row !important; align-items:center !important; gap:12px !important; padding:10px 14px; border:1px solid var(--line); border-radius:12px; background:var(--card); cursor:pointer; font-size:14px; font-weight:500; color:var(--ink); transition:border-color .15s, background .15s; }
+      .ov-widget-row:hover { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 4%,var(--card)); }
+      .ov-widget-row input[type="checkbox"] { width:17px !important; height:17px !important; margin:0 !important; flex:0 0 auto; accent-color:var(--accent); cursor:pointer; }
+      .ov-edit-btn { display:inline-flex !important; align-items:center; gap:6px; }
+      .ov-edit-btn svg { width:14px; height:14px; flex:0 0 auto; }
       .ov-tooltip { position:fixed; z-index:2000; pointer-events:none; background:#111827; color:#fff; padding:7px 10px; border-radius:8px; font-size:12px; line-height:1.45; box-shadow:0 8px 20px rgba(0,0,0,.22); opacity:0; transition:opacity .12s ease; white-space:nowrap; }
       .ov-tooltip.on { opacity:1; }
     `;
@@ -264,10 +269,10 @@
 
     const kpis = `
       <div class="ios-tiles">
-        <div class="ios-tile ok" data-jump="pl"><div class="lbl">${esc(L("總收入", "Total Income"))}</div><strong>${esc(fmtFull(currency, inc))}</strong><div class="ov-kpi-sub">${esc(L("點擊查看損益表", "View Profit & Loss"))}</div></div>
-        <div class="ios-tile" data-jump="pl"><div class="lbl">${esc(L("總支出", "Total Expenses"))}</div><strong>${esc(fmtFull(currency, exp))}</strong><div class="ov-kpi-sub">${esc(L("本會計期間", "Selected period"))}</div></div>
-        <div class="ios-tile ${net >= 0 ? "ok" : "overdue"}" data-jump="pl"><div class="lbl">${esc(L("淨利潤 / (虧損)", "Net Profit / (Loss)"))}</div><strong>${esc(fmtFull(currency, net))}</strong><div class="ov-kpi-sub">${esc(L("扣除開支後", "After expenses") + margin)}</div></div>
-        <div class="ios-tile" data-jump="bank"><div class="lbl">${esc(L("銀行及現金結餘", "Bank & Cash Balance"))}</div><strong>${esc(fmtFull(currency, totalBank))}</strong><div class="ov-kpi-sub">${esc((banks || []).length + L(" 個賬戶 · 截至 ", " account(s) · As at ") + asOf)}</div></div>
+        <div class="ios-tile ok" data-jump="pl"><div class="lbl">${esc(L("總收入", "Total Income"))}</div><strong>${esc(fmtFull(currency, inc))}</strong></div>
+        <div class="ios-tile" data-jump="pl"><div class="lbl">${esc(L("總支出", "Total Expenses"))}</div><strong>${esc(fmtFull(currency, exp))}</strong></div>
+        <div class="ios-tile ${net >= 0 ? "ok" : "overdue"}" data-jump="pl"><div class="lbl">${esc(L("淨利潤 / (虧損)", "Net Profit / (Loss)"))}</div><strong>${esc(fmtFull(currency, net))}</strong></div>
+        <div class="ios-tile" data-jump="bank"><div class="lbl">${esc(L("銀行及現金結餘", "Bank & Cash Balance"))}</div><strong>${esc(fmtFull(currency, totalBank))}</strong></div>
       </div>`;
 
     const chartCards = [];
@@ -360,16 +365,15 @@
         </section>`);
     }
 
+    const EDIT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>';
     main.innerHTML = `
       <div class="ios-sales ios-accounting">
         <div class="ios-title-row">
           <div>
-            <h1>${esc(L("業務概覽", "Business Overview"))}</h1>
-            <p class="acct-sub">${esc(L("即時財務摘要、現金流趨勢及應收應付賬齡分析", "Real-time financial highlights, cash flow trends, and AR/AP ageing"))}</p>
+            <h1>${esc(L("概覽", "Overview"))}</h1>
           </div>
           <div class="ios-actions"><div class="ios-actions ios-inv-title-actions">
-            <button type="button" class="btn" data-jump="hk_statpack">${esc(L("法定報表 & BIR51", "Statutory & BIR51"))}</button>
-            <button type="button" class="btn" id="editHomepageBtn">${esc(L("自訂首頁", "Edit homepage"))}</button>
+            <button type="button" class="btn ov-edit-btn" id="editHomepageBtn">${EDIT_ICON}<span>${esc(L("自訂首頁", "Edit homepage"))}</span></button>
           </div></div>
         </div>
         ${kpis}

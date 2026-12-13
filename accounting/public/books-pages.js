@@ -89,9 +89,9 @@ async function renderBusinessOverview(client) {
 }
 async function openHomepageEditor(client, widgets) {
   const list = widgets?.length ? widgets : await api('get_homepage_widgets', { client });
-  openCrudDialog('Show and hide widgets', '<form id="crudForm" class="form-grid">' +
-    list.map((w) => '<label style="display:flex;gap:10px;align-items:center"><input type="checkbox" name="w" value="' + esc(w.widget_id) + '"' + (w.visible ? ' checked' : '') + '> ' + esc(w.label || w.widget_id) + '</label>').join('') +
-    '<div class="form-actions"><button type="button" class="btn" data-crud-cancel="1">Cancel</button><button type="submit" class="btn primary">Done</button></div></form>');
+  openCrudDialog('Show and hide widgets', '<form id="crudForm"><div class="ov-widget-list">' +
+    list.map((w) => '<label class="ov-widget-row"><input type="checkbox" name="w" value="' + esc(w.widget_id) + '"' + (w.visible ? ' checked' : '') + '><span>' + esc(w.label || w.widget_id) + '</span></label>').join('') +
+    '</div><div class="ios-actions" style="justify-content:flex-end"><button type="button" class="btn" data-crud-cancel="1">Cancel</button><button type="submit" class="btn primary">Done</button></div></form>');
   document.getElementById('crudForm').onsubmit = async (ev) => {
     ev.preventDefault();
     const checked = new Set([...ev.target.querySelectorAll('input[name=w]:checked')].map((i) => i.value));
