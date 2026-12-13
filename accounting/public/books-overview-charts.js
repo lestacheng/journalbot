@@ -384,18 +384,30 @@
               try {
                 const doc = frame.contentDocument;
                 if (doc) {
-                  const direct = doc.querySelector(`[data-sidebar-activity-row="${CSS.escape(threadId)}"]`);
-                  if (direct) { direct.click(); clearInterval(timer); return; }
-                  const items = [...doc.querySelectorAll('[role="treeitem"], aside button, nav button')];
-                  const match = items.find((el) => {
-                    const txt = (el.textContent || "").trim();
-                    const aria = (el.getAttribute("aria-label") || "").trim();
-                    return (txt && txt.includes(title)) || (aria && aria.includes(title));
-                  });
-                  if (match) { match.click(); clearInterval(timer); return; }
+                  // 1. Primary bot / Chief of Staff tile (e.g. JournalBot): clicking its bot row immediately opens its newly selected thread!
+                  const botRow = doc.querySelector(`[data-sidebar-bot-row="${CSS.escape(bot.id)}"]`);
+                  if (botRow) {
+                    botRow.click();
+                    // Also click the specific thread row if this bot uses an expandable sidebar tree
+                    setTimeout(() => {
+                      try {
+                        const direct = doc.querySelector(`[data-sidebar-activity-row="${CSS.escape(threadId)}"]`);
+                        if (direct) { direct.click(); return; }
+                        const items = [...doc.querySelectorAll('[role="treeitem"]')];
+                        const match = items.find((el) => {
+                          const txt = (el.textContent || "").trim();
+                          const aria = (el.getAttribute("aria-label") || "").trim();
+                          return (txt && txt.includes(title)) || (aria && aria.includes(title));
+                        });
+                        if (match) match.click();
+                      } catch {}
+                    }, 120);
+                    clearInterval(timer);
+                    return;
+                  }
                 }
               } catch {}
-              if (tries >= 25) clearInterval(timer);
+              if (tries >= 30) clearInterval(timer);
             }, 150);
           };
           frame.onload = selectNewThreadInFrame;
