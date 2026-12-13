@@ -325,20 +325,15 @@ async function renderGenericList(client, tab) {
   if (tab === "org_details") return renderOrgForm(client, "org");
   if (tab === "financial_settings") return renderOrgForm(client, "financial");
   if (tab === "invoice_settings") return renderOrgForm(client, "invoice");
-  if (tab === "currencies") {
-    const rows = await api("list_currencies", { client });
-    return table("Currencies", ["Code","Rate"], rows.map(r => [esc(r.code), fmt(r.rate)]),
-      "<button type=\"button\" class=\"btn primary\" data-crud=\"new-currency\">Add currency</button>");
-  }
+  if (tab === "currencies") return renderCurrenciesPage(client);
   if (tab === "tracking") {
     const rows = await api("list_tracking_categories", { client });
     return table("Tracking categories", ["Name","Options"], rows.map(r => [esc(r.name), esc((r.options || []).map(o => o.name).join(", "))]),
       "<button type=\"button\" class=\"btn primary\" data-crud=\"new-tracking\">Add category</button>");
   }
-  if (tab === "conversion_balances") {
-    main.innerHTML = '<div class="books-home"><h1>Conversion balances</h1><div class="widget"><p>Enter unpaid customer invoices and supplier bills individually with their original dates and outstanding amounts, so ageing reports show the correct contacts and due dates.</p><p>Post a balanced opening journal for the remaining trial balance. Include the entries already created by those invoices and bills when calculating the journal; posting their full control-account balances again would duplicate receivables or payables. Adjust the other opening accounts as needed so the complete ledger matches the previous system.</p><p>Compare the trial balance and both ageing reports with the previous system before posting new-period activity. Keep the prior-system reports as supporting records.</p><button type="button" class="btn primary" data-crud="new-journal">New manual journal</button></div></div>';
-    return;
-  }
+  if (tab === "conversion_balances") return renderConversionBalancesPage(client);
+  if (tab === "year_end_close") return renderYearEndClosePage(client);
+  if (tab === "audit_log") return renderAuditLogPage(client);
   main.innerHTML = "<div class=\"books-home\"><p class=\"empty\">This page is not available yet.</p></div>";
 }
 async function renderOrgForm(client, kind) {
@@ -376,7 +371,7 @@ async function booksHandleTab(client) {
   if (tab === "contacts_archived") return renderContactsPage(client, "archived");
   if (tab === "reports_home") return renderReportsHome();
   if (tab === "settings_hub") return renderSettingsHub();
-  const extras = new Set(["bank_accounts","bank_rules","fixed_assets","projects","time_entries","staff_time","project_settings","expenses","tax_rates","tax_settings","sales_tax","sales_tax_audit","tax_returns","profits_tax","repeating_invoices","repeating_bills","repeating_journals","online_payments","statements","contact_groups","business_snapshot","cash_summary","short_cash","journal_report","org_details","financial_settings","invoice_settings","currencies","tracking","conversion_balances"]);
+  const extras = new Set(["bank_accounts","bank_rules","fixed_assets","projects","time_entries","staff_time","project_settings","expenses","tax_rates","tax_settings","sales_tax","sales_tax_audit","tax_returns","profits_tax","repeating_invoices","repeating_bills","repeating_journals","online_payments","statements","contact_groups","business_snapshot","cash_summary","short_cash","journal_report","org_details","financial_settings","invoice_settings","currencies","tracking","conversion_balances","year_end_close","audit_log"]);
   if (extras.has(tab)) return renderGenericList(client, tab);
   return false;
 }

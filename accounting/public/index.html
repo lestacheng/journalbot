@@ -1089,7 +1089,9 @@ const sections = [
   { id:"accounting", label:"Accounting", tabs:[
     ["bank_accounts","Bank accounts"],["bank_rules","Bank rules"],["bank","Bank reconciliation"],
     ["coa","Chart of accounts"],["fixed_assets","Fixed assets"],
-    ["journal","Manual journals"]
+    ["journal","Manual journals"],["currencies","Currencies & FX"],
+    ["conversion_balances","Opening balances"],["year_end_close","Year-end close"],
+    ["audit_log","Audit log"]
   ]},
   { id:"tax", label:"Tax", tabs:[["tax_rates","Tax rates"],["tax_settings","Tax settings"],["sales_tax","Sales tax summary"],["sales_tax_audit","Sales tax audit"],["tax_returns","Tax returns"],["profits_tax","Profits tax provision"]] },
   { id:"files", label:"Files", directTab:"files", tabs:[] },
@@ -1418,7 +1420,7 @@ function syncRailNav() {
 function sectionOwnsTab(section, id) {
   if (!section) return false;
   if (section.directTab === id || section.tabs.some(([tid]) => tid === id)) return true;
-  if (section.id === 'accounting' && ['settings_hub','financial_settings','org_details','invoice_settings','currencies','tracking','conversion_balances'].includes(id)) return true;
+  if (section.id === 'accounting' && ['settings_hub','financial_settings','org_details','invoice_settings','currencies','tracking','conversion_balances','year_end_close','audit_log'].includes(id)) return true;
   // Contact detail is not a menu item; it belongs to whichever section opened the contact.
   return id === "contact_detail" && ["contacts", "sales", "purchases"].includes(section.id);
 }
@@ -1795,6 +1797,7 @@ async function crudPayDoc(kind, number, outstanding) {
     field(t('crud.date'), dateInput('date', '')) +
     field(t('crud.amount'), textInput('amount', outstanding || '', 'type="number" step="0.01" min="0.01" required')) +
     field(t('crud.bankAccount'), textInput('bank_account', '1010')) +
+    field('FX rate (if foreign currency)', textInput('fx_rate', '', 'type="number" step="0.000001" min="0.000001" placeholder="Optional — 1 foreign = X base"')) +
     field(t('crud.reference'), textInput('reference', '')) +
     '<label><input type="checkbox" name="allow_overpayment"> Save any excess as an unallocated overpayment</label>' +
     '<div class="form-actions"><button type="button" class="btn" data-crud-cancel="1">' + esc(t('act.cancel')) + '</button>' +
@@ -1802,11 +1805,14 @@ async function crudPayDoc(kind, number, outstanding) {
   $('crudForm').onsubmit = async (ev) => {
     ev.preventDefault();
     const fd = new FormData(ev.target);
+    const fxRaw = String(fd.get('fx_rate') || '').trim();
+    const payPayload = {
+      client: clientId(), number, date: fd.get('date'), amount: Number(fd.get('amount')),
+      bank_account: fd.get('bank_account') || undefined, reference: fd.get('reference') || undefined, allow_overpayment: fd.has('allow_overpayment')
+    };
+    if (fxRaw && Number(fxRaw) > 0) payPayload.fx_rate = Number(fxRaw);
     try {
-      await apiWrite(isInv ? 'record_invoice_payment' : 'record_bill_payment', {
-        client: clientId(), number, date: fd.get('date'), amount: Number(fd.get('amount')),
-        bank_account: fd.get('bank_account') || undefined, reference: fd.get('reference') || undefined, allow_overpayment: fd.has('allow_overpayment')
-      });
+      await apiWrite(isInv ? 'record_invoice_payment' : 'record_bill_payment', payPayload);
       closeCrudDialog(); showNotice(t('crud.saved'), true); render();
     } catch (e) { showNotice(e.message, false); }
   };
@@ -2634,6 +2640,7 @@ window.addEventListener("beforeunload", (ev) => {
 <script src="/books/books-sales.js"></script>
 <script src="/books/books-purchases.js"></script>
 <script src="/books/books-reporting.js?v=files1"></script>
+<script src="/books/books-enterprise.js"></script>
 <script src="/books/books-accounting.js"></script>
 <script src="/books/books-contacts.js"></script>
 <script src="/books/books-tax.js"></script>

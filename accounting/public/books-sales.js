@@ -840,7 +840,9 @@ function iosDocFormShell(opts) {
       : '<label class="ios-field"><span>Due date</span><input name="due_date" type="date" lang="en-CA" value="' + esc(opts.due || "") + '"></label>') +
     '<label class="ios-field"><span>' + esc(opts.numberLabel || "Number") + '</span><input name="number" placeholder="Auto" value="' + esc(opts.number || "") + '"></label>' +
     '<label class="ios-field"><span>Reference</span><input name="reference" value="' + esc(opts.reference || "") + '"></label>' +
-    '<label class="ios-field"><span>Currency</span><input name="currency" value="' + esc(currency) + '" readonly></label>' +
+    '<label class="ios-field"><span>Currency</span><input name="currency" maxlength="3" style="text-transform:uppercase" list="jbDocCurrencies" value="' + esc(currency) + '"></label>' +
+    '<label class="ios-field"><span>FX rate</span><input name="fx_rate" type="number" step="0.000001" min="0.000001" placeholder="1.0" value="' + esc(opts.fx_rate || "") + '"></label>' +
+    '<datalist id="jbDocCurrencies"><option value="HKD"></option><option value="USD"></option><option value="EUR"></option><option value="GBP"></option><option value="AUD"></option><option value="SGD"></option><option value="CNY"></option><option value="JPY"></option></datalist>' +
     '<label class="ios-field"><span>Tax</span><select name="tax_mode"><option>Tax exclusive</option><option>Tax inclusive</option><option>No tax</option></select></label>' +
     "</div>" +
     (opts.titleSummary
@@ -870,6 +872,23 @@ function wireIosDocForm(root, handlers) {
   form.addEventListener("input", (ev) => {
     if (ev.target.closest(".ios-line-row")) recalc();
   });
+  const curInput = form.querySelector('[name="currency"]');
+  const fxInput = form.querySelector('[name="fx_rate"]');
+  const dateInput = form.querySelector('[name="date"]');
+  const autoLookupFx = async () => {
+    if (!curInput || !fxInput) return;
+    const cur = String(curInput.value || "").trim().toUpperCase();
+    const cId = typeof clientId === "function" ? clientId() : "";
+    const baseCur = iosSalesCurrency(cId);
+    if (!cur || cur === baseCur) { fxInput.value = ""; return; }
+    if (cur.length !== 3 || !cId) return;
+    try {
+      const r = await api("get_fx_rate", { client: cId, currency: cur, date: dateInput?.value || todayHK() });
+      if (r && r.rate) fxInput.value = String(r.rate);
+    } catch (_) {}
+  };
+  curInput?.addEventListener("change", autoLookupFx);
+  dateInput?.addEventListener("change", autoLookupFx);
   form.addEventListener("click", (ev) => {
     const rm = ev.target.closest("[data-remove-ios-line]");
     if (!rm) return;
@@ -918,6 +937,10 @@ async function renderNewInvoicePage(client) {
       tax_mode: String(fd.get("tax_mode") || "none"),
       lines,
     };
+    const docCur = String(fd.get("currency") || "").trim().toUpperCase();
+    if (docCur && docCur !== currency) payload.currency = docCur;
+    const fxVal = Number(fd.get("fx_rate") || 0);
+    if (fxVal > 0 && (docCur && docCur !== currency)) payload.fx_rate = fxVal;
     const number = String(fd.get("number") || "").trim();
     if (number) payload.number = number;
     try {

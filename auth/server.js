@@ -428,6 +428,11 @@ const server = http.createServer(async (req, res) => {
       return redirect(res, "/change-password");
     }
 
+    if (path === "/auth/users-list" && req.method === "GET") {
+      const reply = (status, value) => send(res, status, JSON.stringify(value), { "content-type": "application/json", "cache-control": "no-store" });
+      if (session.user.role !== "admin") return reply(403, { error: "Admin access required" });
+      return reply(200, { users: await listUsers(db) });
+    }
     if (path === "/auth/user-clients") {
       const reply = (status, value) => send(res, status, JSON.stringify(value), { "content-type": "application/json", "cache-control": "no-store" });
       if (session.user.role !== "admin") return reply(403, { error: "Admin access required" });
