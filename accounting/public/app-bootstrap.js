@@ -261,8 +261,13 @@ const I18N = {
     "crud.error": "未能完成此操作。", "crud.needClient": "請先選擇客戶。",
   },
 };
-let language = "en";
-try { language = localStorage.getItem("journalbot-books-language") === "tc" ? "tc" : "en"; } catch {}
+let language = "tc";
+try {
+  const savedLang = localStorage.getItem("journalbot-books-language");
+  if (savedLang === "en" || savedLang === "tc") language = savedLang;
+  else if (document.cookie.includes("jb_lang=en")) language = "en";
+} catch {}
+try { document.cookie = "jb_lang=" + language + "; path=/; max-age=31536000; SameSite=Lax"; } catch {}
 function t(key, vars) {
   let s = I18N[language][key] ?? I18N.en[key] ?? key;
   if (vars) for (const [k, v] of Object.entries(vars)) s = s.split("{" + k + "}").join(String(v));
@@ -299,13 +304,15 @@ function applyStaticLanguage() {
   ["from", "to"].forEach((id) => $(id).setAttribute("lang", language === "tc" ? "zh-HK" : "en-CA"));
 }
 function setLanguage(next) {
-  language = next === "tc" ? "tc" : "en";
+  language = next === "en" ? "en" : "tc";
   try { localStorage.setItem("journalbot-books-language", language); } catch {}
+  try { document.cookie = "jb_lang=" + language + "; path=/; max-age=31536000; SameSite=Lax"; } catch {}
   applyStaticLanguage();
   syncRailModuleTitle($('topbar').dataset.category || 'account');
   renderRailSubnav();
   if (openPanel) renderPanel(openPanel);
   render();
+  if (typeof jbTranslateDom === "function" && language === "tc") setTimeout(() => jbTranslateDom(document.body), 20);
 }
 
 // ---------- Period dates: fill blank From / To with the real period ----------

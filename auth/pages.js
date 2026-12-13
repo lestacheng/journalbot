@@ -76,11 +76,31 @@ th { font-size:12px; text-transform:uppercase; letter-spacing:.03em; color:var(-
 }
 `;
 
+const AUTH_HK_SCRIPT = `<script>(function(){
+var lang='tc';
+try{var s=localStorage.getItem('journalbot-books-language');if(s==='en'||s==='tc')lang=s;else if(document.cookie.includes('jb_lang=en'))lang='en';}catch(e){}
+if(lang!=='tc')return;
+document.documentElement.lang='zh-Hant';
+var map={
+  'Sign in':'登入','Sign in to continue':'請登入以繼續','Username':'使用者名稱','Password':'密碼',
+  'Change password':'更改密碼','Current password':'目前密碼','New password':'新密碼','Confirm new password':'確認新密碼',
+  'Update password':'更新密碼','Back to JournalBot':'返回 JournalBot',
+  'Users':'使用者管理','Add user':'新增使用者','Add person':'新增人員','Role':'角色','Status':'狀態','Actions':'操作',
+  'Admin':'系統管理員','Staff':'職員','Active':'啟用','Disabled':'停用','Disable':'停用','Enable':'啟用',
+  'Delete':'刪除','Reset password':'重設密碼','Log out':'登出','Books':'會計系統','Chat':'對話',
+  'WhatsApp':'WhatsApp 網關','WhatsApp gateway':'WhatsApp 網關','Connect':'連線','Disconnect':'中斷連線',
+  'Password updated. You can keep using JournalBot.':'密碼已更新，你可以繼續使用 JournalBot。'
+};
+var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),n;
+while((n=w.nextNode())){var p=n.parentElement;if(!p||p.tagName==='SCRIPT'||p.tagName==='STYLE')continue;var t=n.nodeValue.trim();if(map[t])n.nodeValue=n.nodeValue.replace(t,map[t]);}
+document.querySelectorAll('[placeholder]').forEach(function(el){var v=el.getAttribute('placeholder');if(v&&map[v.trim()])el.setAttribute('placeholder',map[v.trim()]);});
+})();</script>`;
+
 function layout({ title, body, wide }) {
-  return "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"/>" +
+  return "<!doctype html>\n<html lang=\"zh-Hant\"><head><meta charset=\"utf-8\"/>" +
     "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>" +
     "<title>" + escapeHtml(title) + "</title><style>" + STYLE + "</style></head>" +
-    "<body><div class=\"wrap" + (wide ? " wide" : "") + "\">" + body + "</div></body></html>";
+    "<body><div class=\"wrap" + (wide ? " wide" : "") + "\">" + body + "</div>" + AUTH_HK_SCRIPT + "</body></html>";
 }
 
 export function loginPage({ error, next, site = {} } = {}) {
