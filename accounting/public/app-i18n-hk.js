@@ -5,6 +5,7 @@
 (() => {
   const HK_PHRASES = {
     // --- Main Categories & Navigation ---
+    "Home": "主頁",
     "Overview": "概覽",
     "Account": "會計",
     "Accounting": "會計",

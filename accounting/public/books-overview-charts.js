@@ -574,7 +574,7 @@
       <div class="ios-sales ios-accounting">
         <div class="ios-title-row">
           <div>
-            <h1>${esc(L("概覽", "Overview"))}</h1>
+            <h1>${esc(L("主頁", "Home"))}</h1>
           </div>
           <div class="ios-actions"><div class="ios-actions ios-inv-title-actions">
             <button type="button" class="btn ov-edit-btn" id="editHomepageBtn">${EDIT_ICON}<span>${esc(L("首頁", "Homepage"))}</span></button>

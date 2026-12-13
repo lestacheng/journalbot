@@ -6,7 +6,7 @@ let expandedSection = null;
 let clientList = [];
 const documentFilters = { invoices:{status:"", payment:""}, bills:{status:"", payment:"", search:""} };
 const sections = [
-  { id:"home", label:"Overview", directTab:"dashboard", tabs:[] },
+  { id:"home", label:"Home", directTab:"dashboard", tabs:[] },
   { id:"sales", label:"Sales", tabs:[
     ["sales_overview","Sales overview"],["invoices","Invoices"],["repeating_invoices","Repeating invoices"],
     ["credit_notes_sales","Credit notes"],["statements","Statements"],["quotes","Quotes"],
