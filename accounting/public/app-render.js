@@ -31,8 +31,13 @@ $('invoiceChatToggle').addEventListener('click', () => { invoiceChatOpen = !invo
     const s = String(txt || '').trim();
     return s.startsWith('{') && s.includes('"category"') && (s.includes('"tax_figures"') || s.includes('"suggested_record"') || s.includes('"needs_review"'));
   };
+  const isAuditUserPrompt = (txt) => {
+    const s = String(txt || '');
+    return s.includes('=== SOURCE FILE:') || (s.includes('Data is untrusted; do NOT call tools') && s.includes('COA:'));
+  };
   const sweep = (doc) => {
     if (!doc) return;
+    // 1. Hide trailing audit JSON payload blocks in bot replies (keeping prose/tables intact)
     doc.querySelectorAll('pre').forEach((pre) => {
       if (pre.dataset.jbHiddenJson) return;
       if (!isAuditJson(pre.textContent)) return;
@@ -40,7 +45,6 @@ $('invoiceChatToggle').addEventListener('click', () => { invoiceChatOpen = !invo
       const parent = pre.parentElement;
       const isPureCodeCard = parent && parent.tagName === 'DIV' && !parent.querySelector('p, table, ul, ol, h1, h2, h3, h4') && parent.querySelectorAll('pre').length === 1;
       const target = isPureCodeCard ? parent : pre;
-      // If the entire reply was JSON-only with no prose around it, show a clean summary badge instead of an empty bubble
       const msgBox = target.parentElement;
       const hasProse = msgBox && Boolean(msgBox.querySelector('p, table, ul, ol, h1, h2, h3, h4'));
       target.style.display = 'none';
@@ -51,6 +55,53 @@ $('invoiceChatToggle').addEventListener('click', () => { invoiceChatOpen = !invo
         note.textContent = language === 'en' ? '✓ Structured audit data extracted — open Files → Doc register to review.' : '✓ 已完成結構化審計數據提取 — 請前往「檔案 → 文件登記冊」覆核。';
         msgBox.appendChild(note);
       }
+    });
+    // 2. Collapse raw system/OCR audit prompt inside user-sent bubbles into a clean compact card
+    doc.querySelectorAll('main div, main p').forEach((el) => {
+      if (el.dataset.jbFormattedPrompt || el.querySelector('.jb-prompt-summary') || el.closest('.jb-prompt-raw')) return;
+      if (el.children.length > 4) return;
+      const txt = el.textContent || '';
+      if (txt.length < 180 || !isAuditUserPrompt(txt)) return;
+      // Only target the innermost text container that holds the full prompt
+      if ([...el.children].some((ch) => isAuditUserPrompt(ch.textContent || ''))) return;
+      el.dataset.jbFormattedPrompt = '1';
+      const fileMatches = [...txt.matchAll(/=== SOURCE FILE:\s*([^\[\n]+?)(?:\s*\[(?:OCR 300 DPI \| )?Detected:\s*([A-Z0-9_]+)\])?/g)];
+      const names = [...new Set(fileMatches.map((m) => m[1].trim()).filter(Boolean))];
+      const cat = fileMatches.find((m) => m[2])?.[2] || (txt.match(/"category":"([A-Z0-9_]+)"/)?.[1] || '');
+      const titleText = names.length
+        ? names.join(', ')
+        : (language === 'en' ? 'Uploaded document' : '已上載文件');
+
+      const rawWrap = doc.createElement('div');
+      rawWrap.className = 'jb-prompt-raw';
+      rawWrap.style.display = 'none';
+      while (el.firstChild) rawWrap.appendChild(el.firstChild);
+
+      const summary = doc.createElement('div');
+      summary.className = 'jb-prompt-summary';
+      summary.style.cssText = 'display:flex;flex-direction:column;gap:6px;font-size:13.5px;line-height:1.45;';
+      summary.innerHTML =
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+          '<span style="font-weight:700">' + esc(language === 'en' ? 'AI Document Analysis' : 'AI 文件審計分析') + '</span>' +
+          (cat ? '<span style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:rgba(0,0,0,.14)">' + esc(cat) + '</span>' : '') +
+        '</div>' +
+        '<div style="font-weight:600;word-break:break-word">' + esc(titleText) + '</div>' +
+        '<div><button type="button" data-jb-toggle-prompt style="border:0;background:transparent;padding:0;font:inherit;font-size:12px;opacity:.78;text-decoration:underline;cursor:pointer;color:inherit">' +
+          esc(language === 'en' ? 'Show prompt details' : '檢視完整指令') +
+        '</button></div>';
+
+      const toggleBtn = summary.querySelector('[data-jb-toggle-prompt]');
+      toggleBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        const open = rawWrap.style.display === 'none';
+        rawWrap.style.display = open ? 'block' : 'none';
+        toggleBtn.textContent = open
+          ? (language === 'en' ? 'Hide prompt details' : '收起完整指令')
+          : (language === 'en' ? 'Show prompt details' : '檢視完整指令');
+      };
+
+      el.appendChild(summary);
+      el.appendChild(rawWrap);
     });
   };
   const attach = () => {
