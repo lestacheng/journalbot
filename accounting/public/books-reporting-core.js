@@ -153,6 +153,7 @@ const JB_REPORT_GROUPS = [
     ["depreciation_schedule", "Depreciation Schedule", "Estimated depreciation from the fixed asset register.", "computed"],
     ["disposal_schedule", "Disposal Schedule", "Fixed assets marked as disposed.", "computed"],
     ["fixed_asset_reconciliation", "Fixed Asset Reconciliation", "Fixed asset register compared with asset account balances.", "computed"],
+    ["hk_statpack", "HKSAR Statutory & BIR51 Pack", "Draft SME-FRS comparative financial statements, Directors' & Auditor's Report, and IRD BIR51 Profits Tax Computation.", "pack"],
     ["management_report", "Management Report", "Pack of common management reports.", "pack"],
     ["movements_in_equity", "Movements in Equity", "Opening equity, profit and closing equity.", "computed"],
     ["pl", "Profit and Loss", "Income and expenses for a period.", "computed"],
@@ -702,6 +703,7 @@ function jbRptReportingMenuHtml() {
   }).filter(Boolean);
   const parts = [];
   parts.push('<button type="button" data-tab="reports_home"' + (tab === "reports_home" ? ' class="on"' : "") + ">All reports</button>");
+  parts.push('<button type="button" data-tab="hk_statpack"' + (tab === "hk_statpack" ? ' class="on"' : "") + ">HKSAR Statutory &amp; BIR51 Pack</button>");
   parts.push('<span class="dd-group">Analytics</span>');
   for (const [id, label] of JB_ANALYTICS_MENU) {
     parts.push('<button type="button" data-tab="' + id + '"' + (tab === id ? ' class="on"' : "") + ">" + esc(label) + "</button>");

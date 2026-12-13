@@ -648,7 +648,7 @@ const JB_REPORTING_TABS = new Set([
   "budget_manager","budget_summary","budget_variance","tracking_summary","blank_report",
   "depreciation_schedule","disposal_schedule","fixed_asset_reconciliation","management_report",
   "billable_expenses","cash_validation","inventory_item_list","open_backorders","reconciliation_reports",
-  "fx_gains_losses","tax_reconciliation","backorder_history","inventory_item_details","inventory_item_summary",
+  "fx_gains_losses","tax_reconciliation","backorder_history","inventory_item_details","inventory_item_summary","hk_statpack",
 ]);
 
 function jbRptColKindFor(id) {
@@ -693,6 +693,7 @@ async function jbRptDispatch(client, id) {
     case "business_snapshot": return renderReportSnapshot(client);
     case "short_cash": return renderReportShortCash(client);
     case "sales_tax": return renderReportSalesTax(client);
+    case "hk_statpack": return typeof renderHkStatPackPage === "function" && renderHkStatPackPage(client);
     case "receivable_invoice_summary":
     case "receivable_invoice_detail":
     case "payable_invoice_summary":

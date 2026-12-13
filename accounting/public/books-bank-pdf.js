@@ -43,7 +43,8 @@
       try {
         const r = await fetch("/books/files?client=" + encodeURIComponent(client));
         const d = await r.json();
-        const pdfs = (d.files || []).filter((f) => String(f.mime || "").toLowerCase() === "application/pdf" || String(f.name || "").toLowerCase().endsWith(".pdf"));
+        const rawFiles = Array.isArray(d) ? d : (d.files || []);
+        const pdfs = rawFiles.filter((f) => String(f.mime || "").toLowerCase() === "application/pdf" || String(f.name || "").toLowerCase().endsWith(".pdf"));
         if (!pdfs.length) {
           sel.innerHTML = '<option value="">' + esc(L("此客戶尚未上載 PDF — 請於右側直接上載", "No PDFs uploaded yet — upload on the right")) + '</option>';
         } else {
