@@ -525,7 +525,9 @@ async function openDocumentReviews(bannerMsg = '') {
           '<label>Category <select data-review-category><option value="">— Unclassified —</option><option value="01_STATUTORY">01_STATUTORY (法定文件)</option><option value="02_BANKING">02_BANKING (銀行與融資)</option><option value="03_REVENUE">03_REVENUE (收入證明)</option><option value="04_EXPENSE">04_EXPENSE (採購與開支)</option><option value="05_PAYROLL">05_PAYROLL (人工與強積金)</option><option value="06_FIXED_ASSET">06_FIXED_ASSET (固定資產)</option><option value="07_PRIOR_YEAR">07_PRIOR_YEAR (過往基準/報稅)</option></select></label>' +
           '<label>Ref ID <input data-review-ref-id placeholder="07_PRIOR_YEAR_20260331_..."></label>' +
           '<label style="display:flex;align-items:center;gap:6px;padding-top:20px;color:var(--ink)"><input type="checkbox" data-review-needs-review style="width:auto;margin:0"> Flag [NEEDS_REVIEW]</label></div>' +
-          '<label style="margin-top:10px">Reviewed analysis<textarea data-review-text rows="8"></textarea></label></div>' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;margin-bottom:4px"><span style="font-size:12px;color:var(--muted);font-weight:500">Reviewed analysis</span><button type="button" class="btn small" data-toggle-raw-md>Edit text</button></div>' +
+          '<div class="approved-analysis-box" data-review-preview></div>' +
+          '<textarea data-review-text rows="10" style="display:none"></textarea></div>' +
           '<div class="review-section"><h3>2. Extracted Tax &amp; Audit Figures</h3><div data-tax-figures></div><button type="button" class="btn small" data-add-figure>+ Add figure</button></div>' +
           '<div class="review-section"><h3>3. Exceptions &amp; Follow-ups</h3><div data-exceptions></div><button type="button" class="btn small" data-add-exception>+ Add exception</button></div>' +
           '<div class="review-section"><h3>4. Accounting Record Action</h3>' +
@@ -542,6 +544,19 @@ async function openDocumentReviews(bannerMsg = '') {
           '<div data-link-box style="display:none;grid-template-columns:1fr 1fr;gap:10px"><label>Record type <select data-review-kind><option value="journal">Journal number</option><option value="invoice">Invoice number</option><option value="bill">Bill number</option><option value="credit_note">Credit note number</option><option value="bank_line">Bank line ID</option><option value="asset">Asset ID</option></select></label><label>Record number or ID <input data-review-record></label></div></div>' +
           '<div class="ios-actions" style="justify-content:flex-end"><button class="btn" data-review-save>Save review</button><button class="btn primary" data-review-approve>Approve &amp; Create Draft</button></div><p data-review-message role="status" class="hint"></p>';
         const textarea=detail.querySelector('[data-review-text]'); textarea.value=text;
+        const previewBox=detail.querySelector('[data-review-preview]');
+        const renderPreview=()=>{ previewBox.innerHTML = typeof jbRenderMarkdown === 'function' ? jbRenderMarkdown(textarea.value) : esc(textarea.value); };
+        renderPreview();
+        const toggleBtn=detail.querySelector('[data-toggle-raw-md]');
+        if (toggleBtn) {
+          toggleBtn.onclick=()=>{
+            const editing = textarea.style.display === 'none';
+            textarea.style.display = editing ? 'block' : 'none';
+            previewBox.style.display = editing ? 'none' : 'block';
+            toggleBtn.textContent = editing ? 'Preview formatted' : 'Edit text';
+            if (!editing) renderPreview();
+          };
+        }
         const fieldSets={figures:[['label','Figure'],['amount','Amount'],['currency','Currency'],['period','Period'],['source','Source and page']],exceptions:[['description','Exception'],['source','Source and page'],['resolution','Resolution or follow-up']]};
         const addRow=(container,fields,value={})=>{const row=document.createElement('div');row.className='review-structured-row';for(const [key,label] of fields){const wrapper=document.createElement('label');wrapper.textContent=label;const input=document.createElement('input');input.dataset.field=key;input.value=typeof value[key]==='string'?value[key]:(value[key]!=null?String(value[key]):'');wrapper.appendChild(input);row.appendChild(wrapper);}const remove=document.createElement('button');remove.type='button';remove.className='btn';remove.textContent='Remove';remove.onclick=()=>row.remove();row.appendChild(remove);container.appendChild(row);};
         const figures=detail.querySelector('[data-tax-figures]'),exceptions=detail.querySelector('[data-exceptions]');
