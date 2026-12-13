@@ -398,18 +398,25 @@
                         const direct = doc.querySelector(`[data-sidebar-activity-row="${CSS.escape(threadId)}"]`);
                         if (direct) { direct.click(); clearInterval(subTimer); return; }
                         const matchRow = [...doc.querySelectorAll('[role="treeitem"], [role="menuitem"], [role="option"], [role="listbox"] button, [role="menu"] button, [data-radix-popper-content-wrapper] button, [role="dialog"] button')].find((el) => {
+                          if (el.closest("aside") && el.getAttribute("role") !== "treeitem") return false;
                           const txt = (el.textContent || "").trim();
                           const aria = (el.getAttribute("aria-label") || "").trim();
                           return (txt && txt.includes(title)) || (aria && aria.includes(title));
                         });
                         if (matchRow) { matchRow.click(); clearInterval(subTimer); return; }
-                        // Case B: Chief-of-Staff tile -> open the top header "JournalBot threads" dropdown
-                        if (!menuOpened) {
-                          const threadBtn = doc.querySelector(`button[aria-label*="${CSS.escape(bot.name || "JournalBot")} threads" i], button[aria-label*="threads" i]`);
-                          if (threadBtn) { threadBtn.click(); menuOpened = true; }
+                        // Case B: Chief-of-Staff tile -> open the top header "JournalBot • ..." thread pill (NOT sidebar buttons!)
+                        if (!menuOpened && subTries >= 2) {
+                          const headerBtn =
+                            doc.querySelector('main button[aria-label*="threads" i]') ||
+                            doc.querySelector('header button[aria-label*="threads" i]') ||
+                            [...doc.querySelectorAll('main button, header button')].find((b) => {
+                              const txt = (b.textContent || "").trim();
+                              return txt.includes(bot.name || "JournalBot") && (b.getAttribute("aria-haspopup") || txt.includes("•") || txt.includes("Main"));
+                            });
+                          if (headerBtn) { headerBtn.click(); menuOpened = true; }
                         }
                       } catch {}
-                      if (subTries >= 25) clearInterval(subTimer);
+                      if (subTries >= 28) clearInterval(subTimer);
                     }, 180);
                     return;
                   }
