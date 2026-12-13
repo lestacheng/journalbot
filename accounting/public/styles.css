@@ -357,10 +357,17 @@
   .files-main select { width:auto; max-width:170px; margin:0; }
   .files-status { grid-column:1 / -1; grid-row:3; border-top:1px solid var(--line); color:var(--muted); font-size:12px; padding:3px 12px; min-height:24px; line-height:18px; box-sizing:border-box; }
   .file-preview { width:min(820px,95vw); background:var(--card); }
-  .file-preview-toolbar { position:sticky; top:0; z-index:2; display:flex; justify-content:space-between; align-items:center; gap:12px; padding:14px 20px; border-bottom:1px solid var(--line); background:var(--card); }
+  .file-preview.review-drawer-wide { width:min(80vw,1400px); max-width:80vw; }
+  @media(max-width:720px) { .file-preview.review-drawer-wide { width:96vw; max-width:96vw; } }
+  .file-preview-toolbar { position:sticky; top:0; z-index:4; display:flex; justify-content:space-between; align-items:center; gap:12px; padding:14px 20px; border-bottom:1px solid var(--line); background:var(--card); }
+  .file-preview-title-wrap { display:flex; align-items:center; gap:10px; min-width:0; }
+  .file-preview-title-wrap strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .file-preview-body { padding:20px; display:flex; flex-direction:column; gap:14px; background:var(--card); }
   .review-banner { padding:11px 14px; border-radius:10px; background:#ecfdf5; border:1px solid #a7f3d0; color:#065f46; font-size:13px; font-weight:500; }
   .review-list-wrap { display:flex; flex-wrap:wrap; gap:8px; padding-bottom:12px; border-bottom:1px solid var(--line); }
+  .review-list-wrap[hidden] { display:none !important; }
+  .review-sticky-footer { position:sticky; bottom:0; z-index:4; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 20px; margin:16px -20px -20px; border-top:1px solid var(--line); background:color-mix(in srgb,var(--card) 96%,transparent); backdrop-filter:blur(12px); }
+  .review-sticky-footer [data-review-message] { margin:0; font-size:13px; }
   .review-chip { display:inline-flex; align-items:center; gap:8px; padding:7px 12px; border:1px solid var(--line); border-radius:999px; background:var(--card); color:var(--ink); font:inherit; font-size:13px; cursor:pointer; }
   .review-chip:hover { border-color:var(--accent); }
   .review-chip.active { background:color-mix(in srgb,var(--accent) 12%,var(--card)); border-color:var(--accent); font-weight:600; }

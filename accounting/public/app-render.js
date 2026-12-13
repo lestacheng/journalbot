@@ -552,9 +552,10 @@ async function openDocumentReviews(bannerMsg = '', opts = {}) {
       : allReviews;
     document.getElementById('documentReviewOverlay')?.remove();
     const overlay = document.createElement('div'); overlay.id='documentReviewOverlay'; overlay.className='invoice-preview-overlay';
-    const panel = document.createElement('aside'); panel.className='invoice-preview-panel file-preview'; panel.setAttribute('role','dialog'); panel.setAttribute('aria-modal','true'); panel.setAttribute('aria-label','Document analysis reviews');
+    const panel = document.createElement('aside'); panel.className='invoice-preview-panel file-preview review-drawer-wide'; panel.setAttribute('role','dialog'); panel.setAttribute('aria-modal','true'); panel.setAttribute('aria-label','Document analysis reviews');
     const titleText = singleOnly && reviews[0] ? reviews[0].file_name : 'Document analysis reviews';
-    panel.innerHTML='<div class="file-preview-toolbar"><strong>'+esc(titleText)+'</strong><button type="button" class="btn small" data-review-close>Close</button></div><div class="file-preview-body">'+(bannerMsg?'<div class="review-banner" role="status">✓ '+esc(bannerMsg)+'</div>':'')+'<div class="review-list-wrap" data-review-list'+(singleOnly?' hidden':'')+'></div><div data-review-detail></div></div>';
+    const initialStatusPill = singleOnly && reviews[0] ? '<span class="review-status-pill '+esc(reviews[0].status)+'" data-review-top-status>'+esc(reviews[0].status)+'</span>' : '<span class="review-status-pill" data-review-top-status hidden></span>';
+    panel.innerHTML='<div class="file-preview-toolbar"><div class="file-preview-title-wrap"><strong data-review-top-title>'+esc(titleText)+'</strong>'+initialStatusPill+'</div><button type="button" class="btn small" data-review-close>Close</button></div><div class="file-preview-body">'+(bannerMsg?'<div class="review-banner" role="status">✓ '+esc(bannerMsg)+'</div>':'')+'<div class="review-list-wrap" data-review-list'+(singleOnly?' hidden':'')+'></div><div data-review-detail></div></div>';
     overlay.appendChild(panel); document.body.appendChild(overlay);
     requestAnimationFrame(() => { overlay.classList.add('open'); panel.classList.add('open'); });
     panel.querySelector('[data-review-close]').onclick=()=>overlay.remove();
@@ -569,6 +570,10 @@ async function openDocumentReviews(bannerMsg = '', opts = {}) {
       button.onclick=async()=>{
         list.querySelectorAll('.review-chip').forEach(b=>b.classList.remove('active'));
         button.classList.add('active');
+        const topTitle = panel.querySelector('[data-review-top-title]');
+        const topStatus = panel.querySelector('[data-review-top-status]');
+        if (topTitle) topTitle.textContent = item.file_name;
+        if (topStatus) { topStatus.hidden = false; topStatus.className = 'review-status-pill ' + item.status; topStatus.textContent = item.status; }
         detail.innerHTML='<p class="hint">Loading analysis…</p>';
         let text=item.analysis || '';
         if (!text && item.status==='pending') {
@@ -602,7 +607,7 @@ async function openDocumentReviews(bannerMsg = '', opts = {}) {
           '<div data-draft-asset-wrap style="display:none"><label>Purchase price <input type="number" step="0.01" data-draft-price placeholder="0.00"></label></div>' +
           '</div>' +
           '<div data-link-box style="display:none;grid-template-columns:1fr 1fr;gap:10px"><label>Record type <select data-review-kind><option value="journal">Journal number</option><option value="invoice">Invoice number</option><option value="bill">Bill number</option><option value="credit_note">Credit note number</option><option value="bank_line">Bank line ID</option><option value="asset">Asset ID</option></select></label><label>Record number or ID <input data-review-record></label></div></div>' +
-          '<div class="ios-actions" style="justify-content:flex-end"><button class="btn" data-review-save>Save review</button><button class="btn primary" data-review-approve>Approve &amp; Create Draft</button></div><p data-review-message role="status" class="hint"></p>';
+          '<div class="review-sticky-footer"><p data-review-message role="status" class="hint"></p><div class="ios-actions"><button type="button" class="btn" data-review-save>Save review</button><button type="button" class="btn primary" data-review-approve>Approve &amp; Create Draft</button></div></div>';
         const textarea=detail.querySelector('[data-review-text]'); textarea.value=text;
         const previewBox=detail.querySelector('[data-review-preview]');
         const renderPreview=()=>{ previewBox.innerHTML = typeof jbRenderMarkdown === 'function' ? jbRenderMarkdown(textarea.value) : esc(textarea.value); };
