@@ -38,6 +38,7 @@
     const sel = overlay.querySelector("#jbBankPdfFileSel");
     const resBox = overlay.querySelector("#jbBankPdfResult");
     let currentParsed = null;
+    let activeSectionIdx = null;
 
     async function loadClientPdfs(selectId) {
       try {
@@ -59,27 +60,44 @@
 
     function renderParsed(data) {
       currentParsed = data;
-      const badge = data.balanced === true
+      const secs = Array.isArray(data.sections) ? data.sections : [];
+      if (secs.length > 1 && activeSectionIdx === null) activeSectionIdx = 0;
+      const view = (secs.length > 1 && activeSectionIdx >= 0 && secs[activeSectionIdx]) ? secs[activeSectionIdx] : data;
+
+      const secTabs = secs.length > 1
+        ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 6px">' +
+            secs.map((s, idx) =>
+              '<button type="button" class="btn small' + (activeSectionIdx === idx ? ' primary' : '') + '" data-pdf-sec="' + idx + '">' +
+                esc(s.name) + ' (' + (s.lines || []).length + (s.balanced === true ? ' ✓' : '') + ')' +
+              '</button>'
+            ).join("") +
+            '<button type="button" class="btn small' + (activeSectionIdx === -1 ? ' primary' : '') + '" data-pdf-sec="-1">' +
+              esc(L("全部子賬戶", "All sub-accounts")) + ' (' + (data.lines || []).length + ')' +
+            '</button>' +
+          '</div>'
+        : "";
+
+      const badge = view.balanced === true
         ? '<span class="review-status-pill approved">' + esc(L("結餘核對一致 ✓", "Balanced ✓")) + '</span>'
-        : data.balanced === false
-          ? '<span class="review-status-pill pending">' + esc(L("結餘差異: ", "Variance: ")) + esc(fmtNum(data.variance)) + '</span>'
+        : view.balanced === false
+          ? '<span class="review-status-pill pending">' + esc(L("結餘差異: ", "Variance: ")) + esc(fmtNum(view.variance)) + '</span>'
           : '<span class="review-status-pill reviewed">' + esc(L("未檢出期初/期末結餘", "Opening/Closing not detected")) + '</span>';
 
       const kpis =
         '<div class="kpis" style="margin:10px 0">' +
-          '<div class="kpi"><div class="label">' + esc(L("銀行 / 幣種", "Bank / Currency")) + '</div><div class="val" style="font-size:15px">' + esc((data.bank_name || L("一般銀行", "Bank")) + " (" + (data.currency || "HKD") + ")") + '</div></div>' +
-          '<div class="kpi"><div class="label">' + esc(L("期初結餘 (B/F)", "Opening (B/F)")) + '</div><div class="val" style="font-size:16px">' + esc(fmtNum(data.opening_balance)) + '</div></div>' +
-          '<div class="kpi"><div class="label">' + esc(L("存入總額", "Total In")) + '</div><div class="val ok" style="font-size:16px">+' + esc(fmtNum(data.total_in)) + '</div></div>' +
-          '<div class="kpi"><div class="label">' + esc(L("提取總額", "Total Out")) + '</div><div class="val bad" style="font-size:16px">-' + esc(fmtNum(data.total_out)) + '</div></div>' +
-          '<div class="kpi"><div class="label">' + esc(L("期末結餘 (C/F)", "Closing (C/F)")) + '</div><div class="val" style="font-size:16px">' + esc(fmtNum(data.closing_balance)) + '</div></div>' +
+          '<div class="kpi"><div class="label">' + esc(L("銀行 / 幣種", "Bank / Currency")) + '</div><div class="val" style="font-size:15px">' + esc((data.bank_name || L("一般銀行", "Bank")) + " (" + (view.currency || data.currency || "HKD") + ")") + '</div></div>' +
+          '<div class="kpi"><div class="label">' + esc(L("期初結餘 (B/F)", "Opening (B/F)")) + '</div><div class="val" style="font-size:16px">' + esc(fmtNum(view.opening_balance)) + '</div></div>' +
+          '<div class="kpi"><div class="label">' + esc(L("存入總額", "Total In")) + '</div><div class="val ok" style="font-size:16px">+' + esc(fmtNum(view.total_in)) + '</div></div>' +
+          '<div class="kpi"><div class="label">' + esc(L("提取總額", "Total Out")) + '</div><div class="val bad" style="font-size:16px">-' + esc(fmtNum(view.total_out)) + '</div></div>' +
+          '<div class="kpi"><div class="label">' + esc(L("期末結餘 (C/F)", "Closing (C/F)")) + '</div><div class="val" style="font-size:16px">' + esc(fmtNum(view.closing_balance)) + '</div></div>' +
         '</div>';
 
-      const warns = (data.warnings || []).length
+      const warns = (view.warnings || []).length
         ? '<div style="margin:8px 0;padding:8px 12px;border-radius:8px;background:#fef3c7;color:#92400e;font-size:12px">' +
-            data.warnings.map((w) => '<div>• ' + esc(w) + '</div>').join("") + '</div>'
+            view.warnings.map((w) => '<div>• ' + esc(w) + '</div>').join("") + '</div>'
         : "";
 
-      const rows = (data.lines || []).map((l, idx) =>
+      const rows = (view.lines || []).map((l, idx) =>
         '<tr>' +
           '<td><input type="checkbox" data-pdf-row="' + idx + '" checked></td>' +
           '<td><input type="date" data-f="date" data-i="' + idx + '" value="' + esc(l.date) + '" style="width:130px;padding:4px 6px"></td>' +
@@ -98,12 +116,12 @@
             (data.ocr_used ? '<span class="review-status-pill reviewed">OCR 300 DPI</span>' : '') +
             (data.period ? '<span class="muted" style="font-size:12px">' + esc(data.period) + '</span>' : '') +
           '</div>' +
-          ((data.lines || []).length
-            ? '<button type="button" class="btn primary" id="jbBankPdfImportBtn">' + esc(L("匯入已選交易至銀行對帳 (", "Import selected lines (")) + data.lines.length + ')</button>'
+          ((view.lines || []).length
+            ? '<button type="button" class="btn primary" id="jbBankPdfImportBtn">' + esc(L("匯入已選交易至銀行對帳 (", "Import selected lines (")) + view.lines.length + ')</button>'
             : '') +
         '</div>' +
-        kpis + warns +
-        ((data.lines || []).length
+        secTabs + kpis + warns +
+        ((view.lines || []).length
           ? '<div class="ios-table-wrap" style="max-height:360px;overflow:auto;margin-top:8px"><table><thead><tr>' +
               '<th><input type="checkbox" id="jbBankPdfAll" checked></th>' +
               '<th>' + esc(L("日期", "Date")) + '</th>' +
@@ -113,6 +131,13 @@
               '<th class="num">' + esc(L("提取", "Money out")) + '</th>' +
             '</tr></thead><tbody>' + rows + '</tbody></table></div>'
           : '<p class="muted">' + esc(L("未能從此 PDF 抽取交易行。", "No transaction rows extracted from this PDF.")) + '</p>');
+
+      resBox.querySelectorAll("[data-pdf-sec]").forEach((b) => {
+        b.addEventListener("click", () => {
+          activeSectionIdx = Number(b.dataset.pdfSec);
+          renderParsed(currentParsed);
+        });
+      });
 
       const allCb = resBox.querySelector("#jbBankPdfAll");
       if (allCb) {
@@ -158,6 +183,7 @@
 
     async function parseFileId(fileId) {
       if (!fileId) return;
+      activeSectionIdx = null;
       resBox.innerHTML = '<p class="muted">' + esc(L("正在解析 PDF 並核對期初／期末結餘（掃描件會自動啟用 300-DPI OCR）…", "Parsing PDF & verifying Opening/Closing balance (auto 300-DPI OCR for scans)…")) + '</p>';
       try {
         const r = await fetch("/books/bank-statement/parse", {

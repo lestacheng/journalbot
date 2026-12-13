@@ -34,6 +34,54 @@ assert.equal(parsed.lines[0].date, "2025-04-03");
 assert.equal(parsed.lines[0].money_in, 25000);
 assert.equal(parsed.lines[1].money_out, 18000);
 
+// 1b. Real HSBC Business Direct multi-sub-account statement (HKD Current + HKD Savings + multi-line txn + 2023 notice)
+const sampleHsbcMulti = `
+HSBC Business Direct Statement
+Number : 454-364209-838
+Page 1 of 2
+9 February 2024
+From 11 December 2023, to standardise audit confirmation requests...
+
+HSBC Business Direct HKD Current
+Date          Transaction Details                                  Deposit      Withdrawal       Balance
+11 Jan        B/F BALANCE                                                                     105,807.41
+15 Jan        CHEQUE     409130                                                 100,000.00      5,807.41
+8 Feb         GRAND B P A D CO LD
+              N20890839866(08FEB24)                              31,765.70                     37,573.11
+
+Total No. of Deposits: 1   Total No. of Withdrawals: 1
+
+HSBC Business Direct HKD Savings
+Date          Transaction Details                                  Deposit      Withdrawal       Balance
+11 Jan        B/F BALANCE                                                                      29,299.30
+27 Jan        CREDIT INTEREST                                        21.05                     29,320.35
+
+Total No. of Deposits: 1   Total No. of Withdrawals: 0
+
+Special Privileges
+Thank you for maintaining your average Total Relationship Balance at $6,139,137.24 from 1 Nov 2023 to 31 Jan 2024.
+`;
+const parsedMulti = parseBankStatementText(sampleHsbcMulti, "2024-2.pdf");
+assert.equal(parsedMulti.sections.length, 2);
+assert.equal(parsedMulti.sections[0].name, "HSBC Business Direct HKD Current");
+assert.equal(parsedMulti.sections[0].opening_balance, 105807.41);
+assert.equal(parsedMulti.sections[0].total_in, 31765.7);
+assert.equal(parsedMulti.sections[0].total_out, 100000);
+assert.equal(parsedMulti.sections[0].closing_balance, 37573.11);
+assert.equal(parsedMulti.sections[0].balanced, true);
+assert.equal(parsedMulti.sections[0].lines.length, 2);
+assert.equal(parsedMulti.sections[0].lines[0].date, "2024-01-15");
+assert.equal(parsedMulti.sections[0].lines[1].date, "2024-02-08");
+assert.equal(parsedMulti.sections[0].lines[1].money_in, 31765.7);
+assert.equal(parsedMulti.sections[1].name, "HSBC Business Direct HKD Savings");
+assert.equal(parsedMulti.sections[1].opening_balance, 29299.3);
+assert.equal(parsedMulti.sections[1].total_in, 21.05);
+assert.equal(parsedMulti.sections[1].closing_balance, 29320.35);
+assert.equal(parsedMulti.sections[1].balanced, true);
+assert.equal(parsedMulti.sections[1].lines[0].description, "CREDIT INTEREST");
+assert.equal(parsedMulti.balanced, true);
+assert.equal(parsedMulti.variance, 0);
+
 // 2. Test HKSAR Statutory FS & BIR51 Profits Tax Pack against PostgreSQL
 const db = await openDb();
 const ledger = new Ledger(db);
