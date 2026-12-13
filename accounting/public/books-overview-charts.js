@@ -384,25 +384,33 @@
               try {
                 const doc = frame.contentDocument;
                 if (doc) {
-                  // 1. Primary bot / Chief of Staff tile (e.g. JournalBot): clicking its bot row immediately opens its newly selected thread!
                   const botRow = doc.querySelector(`[data-sidebar-bot-row="${CSS.escape(bot.id)}"]`);
                   if (botRow) {
                     botRow.click();
-                    // Also click the specific thread row if this bot uses an expandable sidebar tree
-                    setTimeout(() => {
+                    clearInterval(timer);
+                    // Step 2: Once JournalBot is active, select the newly created thread
+                    let subTries = 0;
+                    let menuOpened = false;
+                    const subTimer = setInterval(() => {
+                      subTries++;
                       try {
+                        // Case A: regular bot sidebar treeitem or activity row
                         const direct = doc.querySelector(`[data-sidebar-activity-row="${CSS.escape(threadId)}"]`);
-                        if (direct) { direct.click(); return; }
-                        const items = [...doc.querySelectorAll('[role="treeitem"]')];
-                        const match = items.find((el) => {
+                        if (direct) { direct.click(); clearInterval(subTimer); return; }
+                        const matchRow = [...doc.querySelectorAll('[role="treeitem"], [role="menuitem"], [role="option"], [role="listbox"] button, [role="menu"] button, [data-radix-popper-content-wrapper] button, [role="dialog"] button')].find((el) => {
                           const txt = (el.textContent || "").trim();
                           const aria = (el.getAttribute("aria-label") || "").trim();
                           return (txt && txt.includes(title)) || (aria && aria.includes(title));
                         });
-                        if (match) match.click();
+                        if (matchRow) { matchRow.click(); clearInterval(subTimer); return; }
+                        // Case B: Chief-of-Staff tile -> open the top header "JournalBot threads" dropdown
+                        if (!menuOpened) {
+                          const threadBtn = doc.querySelector(`button[aria-label*="${CSS.escape(bot.name || "JournalBot")} threads" i], button[aria-label*="threads" i]`);
+                          if (threadBtn) { threadBtn.click(); menuOpened = true; }
+                        }
                       } catch {}
-                    }, 120);
-                    clearInterval(timer);
+                      if (subTries >= 25) clearInterval(subTimer);
+                    }, 180);
                     return;
                   }
                 }
