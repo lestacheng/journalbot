@@ -12,7 +12,11 @@ import { callTool, handleRpc } from "./tools.js";
 import {
   getAllOpsConfig, updateBackupConfig, updateAutomationConfig, updateSmtpConfig,
   listBackups, listJobRuns, runBackupNow, runRestoreDrill, runScheduledAutomation, startOpsScheduler,
+  getOpsSetting, saveOpsSetting,
 } from "./ops-scheduler.mjs";
+import {
+  DOC_CATEGORIES, VALID_DOC_CATEGORIES, DEFAULT_DOC_PROMPTS, classifyDocument, extractXlsxText,
+} from "./doc-prompts.mjs";
 import { buildInvoicePdf, buildStatementPdf, buildFinancialReportPdf } from "./pdf-generator.mjs";
 import { sendEmail, sendTestEmail } from "./mailer.mjs";
 
@@ -357,9 +361,8 @@ createServer(async (req, res) => {
       const figures = cleanRows(data.tax_figures ?? JSON.parse(item.tax_figures || '[]'), ['label','amount','currency','period','source']);
       const exceptions = cleanRows(data.exceptions ?? JSON.parse(item.exceptions || '[]'), ['description','source','resolution']);
       const taxFigures = JSON.stringify(figures), exceptionData = JSON.stringify(exceptions);
-      const VALID_CATS = new Set(['','01_STATUTORY','02_BANKING','03_REVENUE','04_EXPENSE','05_PAYROLL','06_FIXED_ASSET','07_PRIOR_YEAR']);
       const category = String(data.category ?? item.category ?? '').trim();
-      if (!VALID_CATS.has(category)) return json(res, 400, { error: "Invalid document category" });
+      if (!VALID_DOC_CATEGORIES.has(category)) return json(res, 400, { error: "Invalid document category" });
       const refId = String(data.ref_id ?? item.ref_id ?? '').trim().slice(0, 120);
       const needsReview = data.needs_review !== undefined ? (data.needs_review ? 1 : 0) : Number(item.needs_review || 0);
       const suggestedObj = data.suggested_record !== undefined
@@ -699,30 +702,65 @@ createServer(async (req, res) => {
       res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`, "x-content-type-options": "nosniff", "cache-control": "no-store" });
       return res.end(readFileSync(join(fileDir, file.id)));
     }
+    if (path === "/doc-prompts" && req.method === "GET") {
+      const custom = await getOpsSetting(ledger.db, "doc_prompts", {});
+      const prompts = { ...DEFAULT_DOC_PROMPTS, ...custom };
+      return json(res, 200, { categories: DOC_CATEGORIES, defaults: DEFAULT_DOC_PROMPTS, prompts, custom });
+    }
+    if (path === "/doc-prompts" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole !== "admin") return json(res, 403, { error: "Admin access required" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const cat = String(body.category || "").trim();
+      if (!cat || !(cat in DEFAULT_DOC_PROMPTS)) return json(res, 400, { error: "Unknown document category" });
+      const custom = await getOpsSetting(ledger.db, "doc_prompts", {});
+      if (body.reset) {
+        delete custom[cat];
+      } else {
+        const prompt = String(body.prompt || "").trim();
+        if (!prompt || prompt.length > 20000) return json(res, 400, { error: "Prompt must be 1 to 20,000 characters" });
+        custom[cat] = prompt;
+      }
+      await saveOpsSetting(ledger.db, "doc_prompts", custom);
+      await logActionAudit(null, "update_doc_prompt", actor, `${body.reset ? "Reset" : "Updated"} specialist prompt for ${cat}`);
+      return json(res, 200, { ok: true, category: cat, prompt: custom[cat] || DEFAULT_DOC_PROMPTS[cat] });
+    }
     const fileTextMatch = path.match(/^\/files\/([a-f0-9-]{36})\/text$/);
     if (fileTextMatch && req.method === "GET") {
-      const f = await ledger.db.get("SELECT id,client_id,name,mime FROM client_files WHERE id=?", fileTextMatch[1]);
+      const f = await ledger.db.get("SELECT f.id,f.client_id,f.name,f.mime,ff.name AS folder_name FROM client_files f LEFT JOIN file_folders ff ON ff.id=f.folder_id WHERE f.id=?", fileTextMatch[1]);
       if (!f) return json(res, 404, { error: "File not found" });
       await assertFileAllowed(req, f);
       const diskPath = join(fileDir, f.id);
       const mime = String(f.mime || "").toLowerCase();
-      const isPdf = mime === "application/pdf" || String(f.name || "").toLowerCase().endsWith(".pdf");
+      const lowerName = String(f.name || "").toLowerCase();
+      const isPdf = mime === "application/pdf" || lowerName.endsWith(".pdf");
+      const isXlsx = mime.includes("spreadsheetml") || lowerName.endsWith(".xlsx");
+      let pages = 0, text = "", isScanned = true;
       if (isPdf) {
         try {
           const raw = execFileSync("pdftotext", ["-layout", diskPath, "-"], { encoding: "utf8", timeout: 15000, maxBuffer: 5 * 1024 * 1024 });
-          const pages = raw.split("\f").map((p) => p.trim()).filter(Boolean);
-          const numbered = pages.map((p, i) => `--- Page ${i + 1} ---\n${p}`).join("\n\n");
-          const isScanned = numbered.replace(/\s+/g, "").length < 30;
-          return json(res, 200, { id: f.id, name: f.name, pages: pages.length, is_scanned: isScanned, text: numbered.slice(0, 40000) });
-        } catch {
-          return json(res, 200, { id: f.id, name: f.name, pages: 0, is_scanned: true, text: "" });
-        }
+          const p = raw.split("\f").map((x) => x.trim()).filter(Boolean);
+          pages = p.length;
+          text = p.map((x, i) => `--- Page ${i + 1} ---\n${x}`).join("\n\n").slice(0, 40000);
+          isScanned = text.replace(/\s+/g, "").length < 30;
+        } catch { isScanned = true; }
+      } else if (isXlsx) {
+        try {
+          const x = extractXlsxText(diskPath, 40000);
+          pages = x.pages;
+          text = x.text;
+          isScanned = text.replace(/\s+/g, "").length < 10;
+        } catch { isScanned = true; }
+      } else if (mime.startsWith("text/") || mime === "application/csv" || lowerName.endsWith(".csv")) {
+        text = readFileSync(diskPath, "utf8").slice(0, 40000);
+        pages = 1;
+        isScanned = false;
       }
-      if (mime.startsWith("text/") || mime === "application/csv") {
-        const raw = readFileSync(diskPath, "utf8").slice(0, 40000);
-        return json(res, 200, { id: f.id, name: f.name, pages: 1, is_scanned: false, text: raw });
-      }
-      return json(res, 200, { id: f.id, name: f.name, pages: 0, is_scanned: true, text: "" });
+      const cls = classifyDocument({ filename: f.name, folderName: f.folder_name || "", text });
+      return json(res, 200, {
+        id: f.id, name: f.name, pages, is_scanned: isScanned, text,
+        detected_category: cls.category, detection_confidence: cls.confidence, detection_reason: cls.reason,
+      });
     }
     if (fileMatch && req.method === "PATCH") {
       const existing = await ledger.db.get("SELECT client_id FROM client_files WHERE id=?", fileMatch[1]);

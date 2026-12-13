@@ -1,6 +1,6 @@
 (() => {
   let settings = null, currentId = '', models = [], activeTab = 'provider';
-  const tabs = () => `<div class="ios-invoice-tabs" style="margin-top:20px">${[['provider','Provider'],['accounting','Accounting'],['crm','CRM']].map(([id,label])=>`<button type="button" class="ios-invoice-tab ${activeTab===id?'active':''}" data-ai-section="${id}">${label}</button>`).join('')}</div>`;
+  const tabs = () => `<div class="ios-invoice-tabs" style="margin-top:20px">${[['provider','Provider'],['accounting','Accounting'],['crm','CRM'],['doc_prompts','Doc Prompts']].map(([id,label])=>`<button type="button" class="ios-invoice-tab ${activeTab===id?'active':''}" data-ai-section="${id}">${label}</button>`).join('')}</div>`;
   const body = document.getElementById('booksDialogBody');
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   async function request(path, data) {
@@ -23,6 +23,44 @@
     const area=activeTab; try {const r=await fetch('/auth/ai-prompts');if(!r.ok)throw Error('Unable to load prompt');const prompts=await r.json(); if(activeTab===area && content.querySelector('#aiPrompt')) {content.querySelector('#aiPrompt').value=prompts[area]||'';if(area==='accounting') content.querySelector('#aiAuditPrompt').value=prompts.document_audit||'';}} catch(e){const status=content.querySelector('#aiPromptStatus');if(status)status.textContent=e.message;}
     const save=content.querySelector('#aiPromptSave');if(save) save.onclick=async()=>{save.disabled=true;try{const r=await fetch('/auth/ai-prompts',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({area,prompt:content.querySelector('#aiPrompt').value})});if(!r.ok)throw Error('Unable to save prompt');if(area==='accounting'){const audit=await fetch('/auth/ai-prompts',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({area:'document_audit',prompt:content.querySelector('#aiAuditPrompt').value})});if(!audit.ok)throw Error('Unable to save document instruction');}content.querySelector('#aiPromptStatus').textContent='Saved.';}catch(e){content.querySelector('#aiPromptStatus').textContent=e.message;}finally{save.disabled=false;}};
   }
-  body.addEventListener('click', e=>{const b=e.target.closest('[data-ai-section]');if(!b)return;activeTab=b.dataset.aiSection;if(activeTab==='provider') display(settings.presets.find(p=>p.id===currentId));else displayPrompt();});
+  async function displayDocPrompts() {
+    const content=body.querySelector('.admin-content'); if(!content) return;
+    content.innerHTML=`<h3>AI</h3>${tabs()}<div class="admin-section-title">Specialist document prompts</div><p class="admin-settings-help" style="margin:4px 0 12px">JournalBot automatically detects each uploaded file's category (Bank Statement, Loan, IR56B Payroll, Tax Computation, Revenue Receipt, Expense Bill, etc.) and applies its specialist Hong Kong CPA prompt.</p><div id="aiDocPromptMount"><p class="hint">Loading specialist prompts…</p></div>`;
+    const mount=content.querySelector('#aiDocPromptMount');
+    try {
+      const r=await fetch('/books/doc-prompts');
+      const data=await r.json();
+      if(!r.ok) throw Error(data.error||'Unable to load document prompts');
+      let selected=data.categories[0]?.id||'07_PRIOR_YEAR';
+      const draw=()=>{
+        const isCustom=Boolean(data.custom && data.custom[selected]);
+        mount.innerHTML=`<div class="admin-settings-group" style="padding:16px"><label class="admin-settings-label">Document category<select id="aiDocCat" style="margin-top:6px;width:100%">${data.categories.map(c=>`<option value="${escape(c.id)}" ${c.id===selected?'selected':''}>${escape(c.label)}${data.custom?.[c.id]?' (Custom)':''}</option>`).join('')}</select></label><label for="aiDocPromptText" class="admin-settings-label" style="display:block;margin-top:12px">Specialist prompt ${isCustom?'<span class="badge">Custom</span>':'<span class="badge">HK CPA Default</span>'}</label><textarea id="aiDocPromptText" rows="10" style="width:100%;margin-top:8px;box-sizing:border-box">${escape(data.prompts[selected]||'')}</textarea></div><div class="admin-settings-actions" style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn primary" id="aiDocPromptSave">Save prompt</button><button type="button" class="btn" id="aiDocPromptReset">Reset to HK CPA default</button></div><p id="aiDocPromptStatus" role="status" class="admin-settings-help"></p>`;
+        mount.querySelector('#aiDocCat').onchange=e=>{selected=e.target.value;draw();};
+        const st=mount.querySelector('#aiDocPromptStatus');
+        mount.querySelector('#aiDocPromptSave').onclick=async e=>{
+          e.target.disabled=true;
+          try {
+            const promptVal=mount.querySelector('#aiDocPromptText').value;
+            const res=await fetch('/books/doc-prompts',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({category:selected,prompt:promptVal})});
+            const d=await res.json(); if(!res.ok) throw Error(d.error||'Save failed');
+            data.prompts[selected]=d.prompt; data.custom=data.custom||{}; data.custom[selected]=d.prompt;
+            draw(); mount.querySelector('#aiDocPromptStatus').textContent='Saved specialist prompt for '+selected+'.';
+          } catch(err){ if(st) st.textContent=err.message; } finally { e.target.disabled=false; }
+        };
+        mount.querySelector('#aiDocPromptReset').onclick=async e=>{
+          if(!confirm('Reset '+selected+' back to the built-in HK CPA default prompt?')) return;
+          e.target.disabled=true;
+          try {
+            const res=await fetch('/books/doc-prompts',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({category:selected,reset:true})});
+            const d=await res.json(); if(!res.ok) throw Error(d.error||'Reset failed');
+            data.prompts[selected]=d.prompt; if(data.custom) delete data.custom[selected];
+            draw(); mount.querySelector('#aiDocPromptStatus').textContent='Reset '+selected+' to HK CPA default.';
+          } catch(err){ if(st) st.textContent=err.message; } finally { e.target.disabled=false; }
+        };
+      };
+      draw();
+    } catch(e){ mount.innerHTML='<p class="bad">'+escape(e.message)+'</p>'; }
+  }
+  body.addEventListener('click', e=>{const b=e.target.closest('[data-ai-section]');if(!b)return;activeTab=b.dataset.aiSection;if(activeTab==='provider') display(settings.presets.find(p=>p.id===currentId));else if(activeTab==='doc_prompts') displayDocPrompts();else displayPrompt();});
   body.addEventListener('click', async e => { if (!e.target.closest('[data-admin-tab="AI"]')) return; currentId=''; models=[]; activeTab='provider'; try {settings=await request(''); if(body.querySelector('[data-admin-tab="AI"][aria-selected="true"]')) display();}catch(err){const el=body.querySelector('.admin-content');if(el)el.insertAdjacentHTML('beforeend','<p class="bad">'+escape(err.message)+'</p>');} });
 })();
