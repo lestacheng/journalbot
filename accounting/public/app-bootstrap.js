@@ -514,7 +514,7 @@ function syncBreadcrumb() {
   const isCrm = ['contacts','projects','clients'].includes(section.id);
   const accountLink = isCrm ? '<button type="button" data-breadcrumb="contacts">CRM</button>' : '<button type="button" data-breadcrumb="home">Accounting</button>';
   const sectionLink = '<button type="button" data-breadcrumb="' + esc(section.id) + '">' + esc(section.label) + '</button>';
-  breadcrumb.innerHTML = section.id === 'home' ? accountLink + ' / <span>Overview</span>' : accountLink + ' / ' + (label !== section.label ? sectionLink + ' / <span>' + esc(label) + '</span>' : '<span>' + esc(section.label) + '</span>');
+  breadcrumb.innerHTML = section.id === 'home' ? accountLink + ' / <span>Home</span>' : accountLink + ' / ' + (label !== section.label ? sectionLink + ' / <span>' + esc(label) + '</span>' : '<span>' + esc(section.label) + '</span>');
 }
 document.getElementById('pageBreadcrumb').addEventListener('click', (event) => {
   const button = event.target.closest('[data-breadcrumb]');
