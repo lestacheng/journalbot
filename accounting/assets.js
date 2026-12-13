@@ -87,6 +87,8 @@ export class FixedAssets {
     const status = asset.status || 'draft';
     if (!['draft','registered','disposed'].includes(status)) fail('status must be draft, registered or disposed');
     const cost = asset.cost_cents != null ? Number(asset.cost_cents) : toCents(asset.purchase_price || asset.cost || 0);
+    const openingAccum = asset.accum_dep_cents != null ? Number(asset.accum_dep_cents) : toCents(asset.opening_accum_dep || asset.accum_dep || 0);
+    if (openingAccum > cost) fail('Opening accumulated depreciation cannot exceed asset cost');
     const asset_number = String(asset.asset_number || asset.asset_no || '').trim() || this.#nextAssetNo(c.id);
     const { lastInsertRowid } = this.db.prepare(
       'INSERT INTO fixed_assets (client_id, name, asset_number, purchase_date, purchase_price, asset_account, depreciation_account, accumulated_account, method, useful_life_years, residual_value, status, asset_type_id, cost_cents, accum_dep_cents, dep_start_date, serial_number, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
@@ -94,7 +96,7 @@ export class FixedAssets {
       c.id, name, asset_number, asset.purchase_date || null, cost / 100,
       asset.asset_account || '1500', asset.depreciation_account || '5600', asset.accumulated_account || '1510',
       asset.method || 'straight_line', Number(asset.useful_life_years || 5), Number(asset.residual_value || 0),
-      status, asset.asset_type_id || null, cost, 0,
+      status, asset.asset_type_id || null, cost, openingAccum,
       asset.dep_start_date || asset.purchase_date || null,
       asset.serial_number || '', asset.notes || ''
     );
@@ -130,11 +132,38 @@ export class FixedAssets {
       const residual = Math.round(Number(a.residual_value || 0) * 100);
       const accum = a.accum_dep_cents || 0;
       const depreciable = Math.max(0, cost - residual);
-      const lifeMonths = Math.round(Number(a.useful_life_years || 5) * 12);
+      const assetType = a.asset_type_id ? this.db.prepare('SELECT * FROM asset_types WHERE id=? AND client_id=?').get(a.asset_type_id, c.id) : null;
+      const method = a.method || assetType?.method || 'straight_line';
+      const averaging = a.averaging_method || assetType?.averaging_method || 'full_month';
+      const rateBps = Number(a.rate_bps || assetType?.rate_bps || 0);
+      const lifeYears = Number(a.useful_life_years || (rateBps > 0 ? 10000 / rateBps : 5));
+      const lifeMonths = Math.round(lifeYears * 12);
       const months = (Number(end.slice(0, 4)) - Number(start.slice(0, 4))) * 12 + Number(end.slice(5, 7)) - Number(start.slice(5, 7)) + 1;
-      let target = lifeMonths > 0 ? Math.floor(depreciable * Math.min(months, lifeMonths) / lifeMonths) : 0;
-      if (a.method === 'full_at_purchase') target = depreciable;
-      if (a.method === 'none') target = 0;
+      let target = 0;
+      if (method === 'full_at_purchase') {
+        target = depreciable;
+      } else if (method === 'none') {
+        target = 0;
+      } else if (method === 'declining_balance') {
+        const annualRate = rateBps > 0 ? rateBps / 10000 : (lifeYears > 0 ? 1 / lifeYears : 0);
+        if (annualRate > 0) {
+          let nbv = cost;
+          const clampedMonths = Math.max(0, months);
+          for (let m = 0; m < clampedMonths; m++) {
+            const step = Math.floor(nbv * annualRate / 12);
+            nbv = Math.max(residual, nbv - step);
+          }
+          target = Math.min(depreciable, cost - nbv);
+        }
+      } else if (averaging === 'actual_days') {
+        const startMs = Date.parse(start + 'T00:00:00Z');
+        const endMs = Date.parse(end + 'T00:00:00Z');
+        const elapsedDays = Math.max(0, Math.floor((endMs - startMs) / 86400000) + 1);
+        const lifeDays = Math.max(1, Math.round(lifeYears * 365));
+        target = Math.floor(depreciable * Math.min(elapsedDays, lifeDays) / lifeDays);
+      } else {
+        target = lifeMonths > 0 ? Math.floor(depreciable * Math.min(months, lifeMonths) / lifeMonths) : 0;
+      }
       const amount = Math.max(0, target - accum);
       if (amount <= 0) continue;
       lines.push({ asset_id: a.id, asset_number: a.asset_number, name: a.name, amount_cents: amount, amount: fromCents(amount) });
@@ -195,6 +224,7 @@ export class FixedAssets {
     if (!run) fail('Depreciation run not found');
     if (run.rolled_back) fail('This depreciation run was already rolled back');
     const entry = this.db.prepare('SELECT entry_no, date FROM journal_entries WHERE id=?').get(run.journal_entry_id);
+    this.ledger.checkLockDate(c.id, entry.date, { action: 'roll back depreciation' });
     return this.ledger.transaction(() => {
       const rev = this.ledger.reverseEntry(c.id, entry.entry_no, { date: entry.date, memo: 'Rollback depreciation run #' + run.id });
       const lines = this.db.prepare('SELECT * FROM depreciation_run_lines WHERE run_id=?').all(run.id);

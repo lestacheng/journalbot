@@ -233,6 +233,8 @@ export function openWhatsappStore(dataDir) {
       data.allowlist = data.allowlist.filter((p) => p !== n);
       data.greeted = (data.greeted || []).filter((p) => p !== n);
       data.menuPending = (data.menuPending || []).filter((p) => p !== n);
+      if (data.verifiedPhones) delete data.verifiedPhones[n];
+      if (data.roleSessions) delete data.roleSessions[n];
       if (!data.allowlist.length && !data.pairingCode) {
         data.pairingCode = makePairingCode();
         data.pairingCreatedAt = nowIso();

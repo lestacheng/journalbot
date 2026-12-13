@@ -1,7 +1,7 @@
 // Extra Xero-parity features for JournalBot (quotes, POs, products, projects, etc.).
 // Additive tables only. Does not delete posted journals or issued documents.
 import { AccountingError, checkDate, fromCents, money, toCents } from "./ledger.js";
-import { today } from "./trade.js";
+import { today, computeLineTax } from "./trade.js";
 import { ensureAccountingUpgrade } from "./accounting_upgrade.js";
 
 const fail = (msg) => { throw new AccountingError(msg); };
@@ -144,7 +144,9 @@ export function ensureXeroSchema(db) {
       line_no INTEGER NOT NULL,
       description TEXT NOT NULL DEFAULT '',
       account_id INTEGER NOT NULL REFERENCES accounts(id),
-      amount INTEGER NOT NULL CHECK (amount > 0)
+      amount INTEGER NOT NULL CHECK (amount > 0),
+      tax_rate_id INTEGER,
+      tax_amount INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS credit_allocations (
       id INTEGER PRIMARY KEY,
@@ -248,7 +250,7 @@ export function ensureXeroSchema(db) {
       PRIMARY KEY (client_id, code)
     );
   `);
-  for (const [table, column, definition] of [['quotes','tax_mode',"TEXT NOT NULL DEFAULT 'none'"], ['quote_lines','tax_rate_id','INTEGER'], ['quote_lines','tax_amount','INTEGER NOT NULL DEFAULT 0'], ['credit_notes','void_date','TEXT'], ['credit_notes','void_reason',"TEXT NOT NULL DEFAULT ''"]]) {
+  for (const [table, column, definition] of [['quotes','tax_mode',"TEXT NOT NULL DEFAULT 'none'"], ['quote_lines','tax_rate_id','INTEGER'], ['quote_lines','tax_amount','INTEGER NOT NULL DEFAULT 0'], ['credit_notes','tax_mode',"TEXT NOT NULL DEFAULT 'none'"], ['credit_note_lines','tax_rate_id','INTEGER'], ['credit_note_lines','tax_amount','INTEGER NOT NULL DEFAULT 0'], ['credit_notes','void_date','TEXT'], ['credit_notes','void_reason',"TEXT NOT NULL DEFAULT ''"]]) {
     if (!db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
 }
@@ -533,16 +535,18 @@ export function createXeroApi(ledger) {
       let rows = db.prepare("SELECT cn.*, ct.name AS contact FROM credit_notes cn JOIN contacts ct ON ct.id = cn.contact_id WHERE cn.client_id=? ORDER BY cn.date DESC, cn.id DESC").all(c.id);
       if (kind) rows = rows.filter((r) => r.kind === kind);
       return rows.map((cn) => {
-        const clines = db.prepare("SELECT cl.line_no, cl.description, a.code AS account, cl.amount FROM credit_note_lines cl JOIN accounts a ON a.id = cl.account_id WHERE cl.credit_note_id=? ORDER BY cl.line_no").all(cn.id);
-        const total = clines.reduce((s, l) => s + l.amount, 0);
+        const clines = db.prepare("SELECT cl.line_no, cl.description, a.code AS account, cl.amount, cl.tax_rate_id, COALESCE(cl.tax_amount,0) AS tax_amount FROM credit_note_lines cl JOIN accounts a ON a.id = cl.account_id WHERE cl.credit_note_id=? ORDER BY cl.line_no").all(cn.id);
+        const subtotal = clines.reduce((s, l) => s + l.amount, 0);
+        const taxTotal = clines.reduce((s, l) => s + (Number(l.tax_amount) || 0), 0);
+        const total = subtotal + taxTotal;
         const journal = cn.journal_entry_id ? db.prepare('SELECT entry_no FROM journal_entries WHERE id=?').get(cn.journal_entry_id)?.entry_no : null;
         const reversal = cn.void_entry_id ? db.prepare('SELECT entry_no FROM journal_entries WHERE id=?').get(cn.void_entry_id)?.entry_no : null;
         const allocations = db.prepare('SELECT a.id,a.allocation_date,a.removal_date,a.amount,d.number AS document FROM credit_allocations a JOIN documents d ON d.id=a.document_id WHERE a.credit_note_id=? ORDER BY a.id').all(cn.id).map(a => ({...a,amount:fromCents(a.amount)}));
         const allocated = allocations.filter(a => !a.removal_date).reduce((sum,a)=>sum + Math.round(a.amount*100),0);
-        return { ...cn, journal_entry: journal, void_journal_entry: reversal, currency: c.currency, total: fromCents(total), allocated:fromCents(allocated), available:cn.status === 'issued' ? fromCents(total-allocated) : 0, allocations, lines: clines.map((l) => ({ ...l, amount: fromCents(l.amount) })) };
+        return { ...cn, journal_entry: journal, void_journal_entry: reversal, currency: c.currency, subtotal: fromCents(subtotal), tax_total: fromCents(taxTotal), total: fromCents(total), allocated:fromCents(allocated), available:cn.status === 'issued' ? fromCents(total-allocated) : 0, allocations, lines: clines.map((l) => ({ ...l, amount: fromCents(l.amount), tax_amount: fromCents(l.tax_amount || 0) })) };
       });
     },
-    draft_credit_note(clientRef, { kind, contact, number, date, memo = "", lines }) {
+    draft_credit_note(clientRef, { kind, contact, number, date, memo = "", tax_mode = "none", lines }) {
       const c = clientRow(db, clientRef);
       if (!["sales","purchase"].includes(kind)) fail("Credit note kind must be sales or purchase");
       checkDate(date || today()); date = date || today();
@@ -552,15 +556,25 @@ export function createXeroApi(ledger) {
       number = String(number || "").trim() || nextPrefixed(db, "credit_notes", c.id, prefix);
       if (db.prepare("SELECT 1 FROM credit_notes WHERE client_id=? AND kind=? AND lower(number)=lower(?)").get(c.id, kind, number)) fail("Credit note number already used");
       if (!Array.isArray(lines) || !lines.length) fail("Add at least one line");
-      const { lastInsertRowid } = db.prepare("INSERT INTO credit_notes (client_id, kind, number, contact_id, date, memo) VALUES (?,?,?,?,?,?)").run(c.id, kind, number, ct.id, date, String(memo || ""));
-      const id = Number(lastInsertRowid);
-      const ins = db.prepare("INSERT INTO credit_note_lines (credit_note_id, line_no, description, account_id, amount) VALUES (?,?,?,?,?)");
-      lines.forEach((line, i) => {
-        const acct = db.prepare("SELECT id, type FROM accounts WHERE client_id=? AND (code=? OR lower(name)=lower(?))").get(c.id, String(line.account || ""), String(line.account || ""));
-        if (!acct) fail("Line " + (i + 1) + ": account not found");
-        ins.run(id, i + 1, String(line.description || ""), acct.id, toCents(line.amount));
+      let taxMode = String(tax_mode || "none").toLowerCase();
+      if (!["exclusive", "inclusive", "none"].includes(taxMode)) taxMode = "none";
+      return ledger.transaction(() => {
+        const { lastInsertRowid } = db.prepare("INSERT INTO credit_notes (client_id, kind, number, contact_id, date, memo, tax_mode) VALUES (?,?,?,?,?,?,?)").run(c.id, kind, number, ct.id, date, String(memo || ""), taxMode);
+        const id = Number(lastInsertRowid);
+        const ins = db.prepare("INSERT INTO credit_note_lines (credit_note_id, line_no, description, account_id, amount, tax_rate_id, tax_amount) VALUES (?,?,?,?,?,?,?)");
+        lines.forEach((line, i) => {
+          const acct = db.prepare("SELECT id, type, active FROM accounts WHERE client_id=? AND (code=? OR lower(name)=lower(?))").get(c.id, String(line.account || ""), String(line.account || ""));
+          if (!acct) fail("Line " + (i + 1) + ": account not found");
+          if (!acct.active) fail("Line " + (i + 1) + ": account is inactive");
+          const rawCents = toCents(line.amount);
+          const taxRateId = line.tax_rate_id ? Number(line.tax_rate_id) : null;
+          const explicitTaxCents = (line.tax_amount != null && line.tax_amount !== "") ? toCents(line.tax_amount) : null;
+          const effMode = (taxMode === "none" && taxRateId) ? "exclusive" : taxMode;
+          const calc = computeLineTax(db, c.id, { amountCents: rawCents, taxRateId, taxMode: effMode, explicitTaxCents });
+          ins.run(id, i + 1, String(line.description || ""), acct.id, calc.netCents, taxRateId, calc.taxCents);
+        });
+        return api.list_credit_notes(c.id, { kind }).find((x) => x.number === number);
       });
-      return api.list_credit_notes(c.id, { kind }).find((x) => x.number === number);
     },
     issue_credit_note(clientRef, number, kind) {
       const c = clientRow(db, clientRef);
@@ -568,11 +582,27 @@ export function createXeroApi(ledger) {
       if (!cn) fail("Credit note not found");
       if (cn.status !== "draft") fail("Only draft credit notes can be issued");
       const clines = db.prepare("SELECT cl.*, a.code FROM credit_note_lines cl JOIN accounts a ON a.id = cl.account_id WHERE cl.credit_note_id=? ORDER BY line_no").all(cn.id);
-      const total = clines.reduce((s, l) => s + l.amount, 0);
+      const settings = api.get_tax_settings(c.id);
+      const taxAccount = settings.sales_tax_account || "2310";
+      const taxTotal = settings.tax_basis === "none" ? 0 : clines.reduce((s, l) => s + (Number(l.tax_amount) || 0), 0);
+      if (settings.tax_basis === "none") db.prepare("UPDATE credit_note_lines SET tax_amount=0 WHERE credit_note_id=?").run(cn.id);
+      const netTotal = clines.reduce((s, l) => s + l.amount, 0);
+      const grossTotal = netTotal + taxTotal;
+      if (taxTotal > 0 && !db.prepare("SELECT id FROM accounts WHERE client_id=? AND code=?").get(c.id, taxAccount)) {
+        db.prepare("INSERT INTO accounts (client_id, code, name, type) VALUES (?,?,?,?)").run(c.id, taxAccount, "Sales tax / GST control", "liability");
+      }
       const contact = db.prepare("SELECT name FROM contacts WHERE id=?").get(cn.contact_id);
       const journalLines = kind === "sales"
-        ? [{ account: "1100", description: "Credit note " + cn.number, credit: fromCents(total) }, ...clines.map((l) => ({ account: l.code, description: l.description, debit: fromCents(l.amount) }))]
-        : [...clines.map((l) => ({ account: l.code, description: l.description, credit: fromCents(l.amount) })), { account: "2000", description: "Credit note " + cn.number, debit: fromCents(total) }];
+        ? [
+            { account: "1100", description: "Credit note " + cn.number, credit: fromCents(grossTotal) },
+            ...clines.map((l) => ({ account: l.code, description: l.description, debit: fromCents(l.amount) })),
+            ...(taxTotal > 0 ? [{ account: taxAccount, description: "Sales tax reversal " + cn.number, debit: fromCents(taxTotal) }] : []),
+          ]
+        : [
+            ...clines.map((l) => ({ account: l.code, description: l.description, credit: fromCents(l.amount) })),
+            ...(taxTotal > 0 ? [{ account: taxAccount, description: "Purchase tax reversal " + cn.number, credit: fromCents(taxTotal) }] : []),
+            { account: "2000", description: "Credit note " + cn.number, debit: fromCents(grossTotal) },
+          ];
       return ledger.transaction(() => {
         const draft = ledger.createDraft(c.id, { date: cn.date, memo: "Credit note " + cn.number + " · " + contact.name, reference: cn.number, lines: journalLines });
         const posted = ledger.postEntry(c.id, draft.entry_no);
@@ -1134,8 +1164,118 @@ export function createXeroApi(ledger) {
       const c = clientRow(db, clientRef);
       code = String(code || "").trim().toUpperCase();
       if (!/^[A-Z]{3}$/.test(code)) fail("Currency code must be 3 letters");
-      db.prepare("INSERT INTO currencies (client_id, code, rate) VALUES (?,?,?) ON CONFLICT(client_id, code) DO UPDATE SET rate=excluded.rate").run(c.id, code, Number(rate) || 1);
+      const r = Number(rate);
+      if (!Number.isFinite(r) || r <= 0) fail("Exchange rate must be greater than zero");
+      db.prepare("INSERT INTO currencies (client_id, code, rate) VALUES (?,?,?) ON CONFLICT(client_id, code) DO UPDATE SET rate=excluded.rate").run(c.id, code, r);
       return api.list_currencies(c.id);
+    },
+    set_fx_rate(clientRef, { currency, date, rate }) {
+      const c = clientRow(db, clientRef);
+      const cur = String(currency || "").trim().toUpperCase();
+      if (!/^[A-Z]{3}$/.test(cur)) fail("Currency code must be 3 letters");
+      const d = checkDate(date || today());
+      const r = Number(rate);
+      if (!Number.isFinite(r) || r <= 0) fail("Exchange rate must be greater than zero");
+      db.prepare("INSERT INTO fx_rates (client_id, currency, rate_date, rate) VALUES (?,?,?,?) ON CONFLICT(client_id, currency, rate_date) DO UPDATE SET rate=excluded.rate").run(c.id, cur, d, r);
+      db.prepare("INSERT INTO currencies (client_id, code, rate) VALUES (?,?,?) ON CONFLICT(client_id, code) DO UPDATE SET rate=excluded.rate").run(c.id, cur, r);
+      return { client: c.name, base_currency: c.currency, currency: cur, date: d, rate: r };
+    },
+    get_fx_rate(clientRef, { currency, date } = {}) {
+      const c = clientRow(db, clientRef);
+      const cur = String(currency || c.currency).trim().toUpperCase();
+      const d = checkDate(date || today());
+      if (cur === c.currency) return { currency: cur, date: d, rate: 1, source: "base" };
+      const dated = db.prepare("SELECT rate, rate_date FROM fx_rates WHERE client_id=? AND currency=? AND rate_date<=? ORDER BY rate_date DESC LIMIT 1").get(c.id, cur, d);
+      if (dated) return { currency: cur, date: dated.rate_date, rate: Number(dated.rate), source: "fx_rates" };
+      const fallback = db.prepare("SELECT rate FROM currencies WHERE client_id=? AND code=?").get(c.id, cur);
+      if (fallback) return { currency: cur, date: d, rate: Number(fallback.rate), source: "currencies" };
+      fail(`No exchange rate found for ${cur} on or before ${d}`);
+    },
+    revalue_foreign_currency(clientRef, { as_of, rates = {}, post = false, auto_reverse_date, memo } = {}) {
+      const c = clientRow(db, clientRef);
+      const asOf = checkDate(as_of || today());
+      if (post) ledger.checkLockDate(c.id, asOf, { action: "post FX revaluation" });
+      if (auto_reverse_date) checkDate(auto_reverse_date);
+      const docs = db.prepare(
+        "SELECT d.*, ct.name AS contact_name, a.code AS control_code FROM documents d " +
+        "JOIN contacts ct ON ct.id = d.contact_id JOIN accounts a ON a.id = d.control_account_id " +
+        "WHERE d.client_id=? AND d.status='issued' AND d.currency IS NOT NULL AND d.currency!=? AND d.date<=? ORDER BY d.date, d.number"
+      ).all(c.id, c.currency, asOf);
+      const items = [];
+      let totalUnrealizedCents = 0;
+      const byControl = new Map();
+      for (const d of docs) {
+        const lineSum = db.prepare("SELECT COALESCE(SUM(amount + COALESCE(tax_amount,0)),0) AS t FROM document_lines WHERE document_id=?").get(d.id).t;
+        const paidBase = db.prepare(
+          "SELECT COALESCE(SUM(p.amount - COALESCE(o.amount,0)),0) AS paid FROM document_payments p " +
+          "LEFT JOIN payment_overpayments o ON o.payment_id=p.id " +
+          "WHERE p.document_id=? AND p.date<=? AND NOT EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.reverses_id=p.journal_entry_id AND rev.status='posted' AND rev.date<=?)"
+        ).get(d.id, asOf, asOf).paid;
+        const credited = db.prepare(
+          "SELECT (SELECT COALESCE(SUM(amount),0) FROM credit_allocations WHERE document_id=? AND allocation_date<=? AND (removal_date IS NULL OR removal_date>?)) + " +
+          "(SELECT COALESCE(SUM(amount),0) FROM overpayment_allocations WHERE document_id=? AND allocation_date<=? AND (removal_date IS NULL OR removal_date>?)) + " +
+          "(SELECT COALESCE(SUM(amount),0) FROM advance_allocations WHERE document_id=? AND allocation_date<=? AND (removal_date IS NULL OR removal_date>?)) AS c"
+        ).get(d.id, asOf, asOf, d.id, asOf, asOf, d.id, asOf, asOf).c;
+        const carryingBaseCents = lineSum - paidBase - credited;
+        if (carryingBaseCents <= 0) continue;
+        const docRate = Number(d.fx_rate || 1);
+        const foreignTotal = Number(d.foreign_total_cents || Math.round(lineSum / docRate));
+        const openRatio = lineSum > 0 ? carryingBaseCents / lineSum : 0;
+        const foreignOpenCents = Math.round(foreignTotal * openRatio);
+        const cur = String(d.currency).toUpperCase();
+        const closingRate = rates && rates[cur] != null ? Number(rates[cur]) : api.get_fx_rate(c.id, { currency: cur, date: asOf }).rate;
+        if (!Number.isFinite(closingRate) || closingRate <= 0) fail(`Invalid closing rate for ${cur}`);
+        const revaluedBaseCents = Math.round(foreignOpenCents * closingRate);
+        const unrealizedCents = d.kind === "invoice" ? (revaluedBaseCents - carryingBaseCents) : (carryingBaseCents - revaluedBaseCents);
+        items.push({
+          kind: d.kind, number: d.number, contact: d.contact_name, currency: cur,
+          original_rate: docRate, closing_rate: closingRate,
+          foreign_open: fromCents(foreignOpenCents),
+          carrying_base: fromCents(carryingBaseCents),
+          revalued_base: fromCents(revaluedBaseCents),
+          unrealized_gain_loss: fromCents(unrealizedCents),
+        });
+        if (unrealizedCents !== 0) {
+          totalUnrealizedCents += unrealizedCents;
+          const ctlDelta = d.kind === "invoice" ? unrealizedCents : -unrealizedCents;
+          byControl.set(d.control_code, (byControl.get(d.control_code) || 0) + ctlDelta);
+        }
+      }
+      let journal_entry = null;
+      if (post && totalUnrealizedCents !== 0) {
+        if (!db.prepare("SELECT id FROM accounts WHERE client_id=? AND code='4910'").get(c.id)) {
+          db.prepare("INSERT INTO accounts (client_id, code, name, type) VALUES (?,?,?,?)").run(c.id, "4910", "Foreign exchange gain", "income");
+        }
+        if (!db.prepare("SELECT id FROM accounts WHERE client_id=? AND code='5910'").get(c.id)) {
+          db.prepare("INSERT INTO accounts (client_id, code, name, type) VALUES (?,?,?,?)").run(c.id, "5910", "Foreign exchange loss", "expense");
+        }
+        const jlines = [];
+        for (const [code, delta] of byControl.entries()) {
+          if (delta > 0) jlines.push({ account: code, debit: fromCents(delta), description: `FX revaluation as of ${asOf}` });
+          else if (delta < 0) jlines.push({ account: code, credit: fromCents(-delta), description: `FX revaluation as of ${asOf}` });
+        }
+        if (totalUnrealizedCents > 0) {
+          jlines.push({ account: "4910", credit: fromCents(totalUnrealizedCents), description: `Unrealized FX gain as of ${asOf}` });
+        } else {
+          jlines.push({ account: "5910", debit: fromCents(-totalUnrealizedCents), description: `Unrealized FX loss as of ${asOf}` });
+        }
+        journal_entry = ledger.transaction(() => {
+          const draft = ledger.createDraft(c.id, {
+            date: asOf,
+            memo: memo || `Unrealized FX revaluation as of ${asOf}`,
+            reference: `FX-${asOf}`,
+            lines: jlines,
+            auto_reverse_date: auto_reverse_date || undefined,
+            source_type: "fx_revaluation",
+          });
+          return ledger.postEntry(c.id, draft.entry_no);
+        });
+      }
+      return {
+        client: c.name, base_currency: c.currency, as_of: asOf, posted: Boolean(journal_entry),
+        items, total_unrealized_gain_loss: fromCents(totalUnrealizedCents),
+        journal_entry: journal_entry || undefined,
+      };
     },
     sales_tax_report(clientRef, opts = {}) { return api.sales_tax_summary(clientRef, opts); },
     get_tax_settings(clientRef) {
@@ -1210,17 +1350,56 @@ export function createXeroApi(ledger) {
         "LEFT JOIN tax_rates tr ON tr.id = dl.tax_rate_id " +
         "WHERE d.client_id=? AND d.status='issued'";
       const params = [clientId];
-      if (from) { sql += " AND d.date>=?"; params.push(from); }
-      if (to) { sql += " AND d.date<=?"; params.push(to); }
+      if (basis !== "cash") {
+        if (from) { sql += " AND d.date>=?"; params.push(from); }
+        if (to) { sql += " AND d.date<=?"; params.push(to); }
+      }
       sql += " ORDER BY d.date, d.kind, d.number, dl.line_no";
       let rows = db.prepare(sql).all(...params);
       if (basis === "cash") {
-        rows = rows.filter((r) => {
-          const pays = db.prepare("SELECT date FROM document_payments WHERE document_id=?").all(r.document_id);
-          if (!pays.length) return false;
-          return pays.some((p) => (!from || p.date >= from) && (!to || p.date <= to));
-        });
+        const docPaidRatio = new Map();
+        for (const r of rows) {
+          if (docPaidRatio.has(r.document_id)) continue;
+          const gross = db.prepare("SELECT COALESCE(SUM(amount + COALESCE(tax_amount,0)),0) AS g FROM document_lines WHERE document_id=?").get(r.document_id).g;
+          let pSql = "SELECT COALESCE(SUM(p.amount - COALESCE(o.amount,0)),0) AS paid FROM document_payments p " +
+            "LEFT JOIN payment_overpayments o ON o.payment_id=p.id " +
+            "WHERE p.document_id=? AND NOT EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.reverses_id=p.journal_entry_id AND rev.status='posted')";
+          const pArgs = [r.document_id];
+          if (from) { pSql += " AND p.date>=?"; pArgs.push(from); }
+          if (to) { pSql += " AND p.date<=?"; pArgs.push(to); }
+          const paidInPeriod = db.prepare(pSql).get(...pArgs).paid;
+          docPaidRatio.set(r.document_id, gross > 0 ? Math.min(1, paidInPeriod / gross) : 0);
+        }
+        rows = rows
+          .filter((r) => (docPaidRatio.get(r.document_id) || 0) > 0)
+          .map((r) => {
+            const ratio = docPaidRatio.get(r.document_id);
+            return {
+              ...r,
+              net_cents: Math.round((Number(r.net_cents) || 0) * ratio),
+              tax_cents: Math.round((Number(r.tax_cents) || 0) * ratio),
+            };
+          });
       }
+      // Include issued credit notes with opposite sign on sales/purchase tax
+      let cnSql = "SELECT cn.id AS document_id, CASE WHEN cn.kind='sales' THEN 'invoice' ELSE 'bill' END AS kind, " +
+        "cn.number, cn.date AS doc_date, cn.status, COALESCE(cn.tax_mode,'none') AS tax_mode, " +
+        "ct.name AS contact_name, cl.line_no, cl.description, -cl.amount AS net_cents, -COALESCE(cl.tax_amount,0) AS tax_cents, " +
+        "cl.tax_rate_id, a.code AS account_code, a.name AS account_name, a.type AS account_type, " +
+        "tr.name AS tax_rate_name, tr.rate AS tax_rate_pct " +
+        "FROM credit_note_lines cl " +
+        "JOIN credit_notes cn ON cn.id = cl.credit_note_id " +
+        "JOIN contacts ct ON ct.id = cn.contact_id " +
+        "JOIN accounts a ON a.id = cl.account_id " +
+        "LEFT JOIN tax_rates tr ON tr.id = cl.tax_rate_id " +
+        "WHERE cn.client_id=? AND cn.status='issued'";
+      const cnParams = [clientId];
+      if (from) { cnSql += " AND cn.date>=?"; cnParams.push(from); }
+      if (to) { cnSql += " AND cn.date<=?"; cnParams.push(to); }
+      try {
+        const cnRows = db.prepare(cnSql).all(...cnParams);
+        rows = rows.concat(cnRows);
+      } catch {}
       return { basis, settings, rows };
     },
     sales_tax_summary(clientRef, { from, to, group_by = "rate", basis } = {}) {

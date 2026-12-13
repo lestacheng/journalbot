@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import {
   openUsersDb, ensureBootstrapAdmin, signIn, resolveSession, destroySession,
   listUsers, addUser, deleteUser, setUserActive, resetUserPassword, changeOwnPassword,
-  getUserById, SESSION_COOKIE, SESSION_MAX_AGE_SECONDS,
+  getUserById, getUserClients, setUserClients, SESSION_COOKIE, SESSION_MAX_AGE_SECONDS,
 } from "./users.js";
 import { loginPage, changePasswordPage, usersPage, whatsappPage } from "./pages.js";
 import {
@@ -377,6 +377,22 @@ async function handleWhatsapp(req, res) {
   return go("Unknown action.", true);
 }
 
+function isSameOriginSafe(req) {
+  const secFetch = String(req.headers["sec-fetch-site"] || "").toLowerCase();
+  if (secFetch === "cross-site") return false;
+  const origin = String(req.headers["origin"] || "").trim();
+  if (!origin) return true;
+  if (origin === "null") return false;
+  const expectedHost = String(req.headers["x-forwarded-host"] || req.headers["host"] || "").split(",")[0].trim().toLowerCase();
+  if (!expectedHost) return true;
+  try {
+    const o = new URL(origin);
+    return o.host.toLowerCase() === expectedHost;
+  } catch {
+    return false;
+  }
+}
+
 function proxyToUpstream(req, res, kind, session) {
   const target = kind === "books" ? BOOKS_TARGET : OMB_TARGET;
   const headers = kind === "books"
@@ -385,6 +401,10 @@ function proxyToUpstream(req, res, kind, session) {
   if (kind === "books" && session) {
     headers["x-journalbot-user-id"] = String(session.user.id);
     headers["x-journalbot-username"] = encodeURIComponent(session.user.username);
+    headers["x-journalbot-user-role"] = String(session.user.role || "staff");
+    if (session.user.role !== "admin" && Array.isArray(session.user.allowedClients) && session.user.allowedClients.length) {
+      headers["x-journalbot-allowed-clients"] = session.user.allowedClients.join(",");
+    }
   }
   proxyHttp(req, res, { target, headers, pathAndQuery: pathAndQuery(req), allowSameOriginFrame: kind === 'omb' && pathOf(req) === '/' });
 }
@@ -392,6 +412,9 @@ function proxyToUpstream(req, res, kind, session) {
 const server = http.createServer(async (req, res) => {
   try {
     const path = pathOf(req);
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method || "") && !isSameOriginSafe(req)) {
+      return send(res, 403, JSON.stringify({ error: "Cross-site request blocked (CSRF protection)" }), { "content-type": "application/json" });
+    }
 
     if (path === "/login") return await handleLogin(req, res);
     if (path === "/logout") return handleLogout(req, res);
@@ -408,6 +431,22 @@ const server = http.createServer(async (req, res) => {
       return redirect(res, "/change-password");
     }
 
+    if (path === "/auth/user-clients") {
+      const reply = (status, value) => send(res, status, JSON.stringify(value), { "content-type": "application/json", "cache-control": "no-store" });
+      if (session.user.role !== "admin") return reply(403, { error: "Admin access required" });
+      if (req.method === "GET") {
+        const uid = Number(new URL(req.url || "/", "http://localhost").searchParams.get("userId") || 0);
+        if (!uid) return reply(400, { error: "userId is required" });
+        return reply(200, { userId: uid, clientIds: getUserClients(db, uid) });
+      }
+      if (req.method === "POST") {
+        let body; try { body = JSON.parse(await readBody(req) || "{}"); } catch { return reply(400, { error: "Invalid JSON" }); }
+        const uid = Number(body.userId || 0);
+        if (!uid) return reply(400, { error: "userId is required" });
+        return reply(200, { userId: uid, clientIds: setUserClients(db, uid, body.clientIds || []) });
+      }
+      return reply(405, { error: "Method not allowed" });
+    }
     if (path === '/auth/ai-prompts') {
       const reply=(status,value)=>send(res,status,JSON.stringify(value),{'content-type':'application/json','cache-control':'no-store'});
       if (req.method === 'GET') return reply(200,Object.fromEntries(db.prepare('SELECT area,prompt FROM ai_prompts').all().map(r=>[r.area,r.prompt])));
@@ -479,6 +518,11 @@ const server = http.createServer(async (req, res) => {
 
 server.on("upgrade", (req, socket, head) => {
   try {
+    if (!isSameOriginSafe(req)) {
+      socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
     const path = pathOf(req);
     if (path === "/login" || path === "/logout" || path.startsWith("/users") || path.startsWith("/whatsapp") || path === "/change-password") {
       socket.destroy();

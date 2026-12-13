@@ -989,8 +989,8 @@
 </nav>
 <header class="topbar" id="topbar" data-category="account">
   <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-controls="topnav" aria-expanded="false" aria-label="Open menu" title="Open menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-  <div class="topbar-brand">
-    <select id="client" aria-label="Client" hidden></select>
+  <div class="topbar-brand" style="display:flex;align-items:center;gap:6px;padding:0 8px 0 4px">
+    <select id="client" aria-label="Active client" title="Active client" style="max-width:210px;height:32px;padding:0 10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;color:#0f172a;font-size:13px;font-weight:600;cursor:pointer"></select>
   </div>
   <div class="rail-module-title" id="railModuleTitle">Accounting</div>
   <nav id="topnav" class="topnav" aria-label="Main"></nav>
@@ -2615,6 +2615,16 @@ function renderPanel(kind) {
     }).catch((e) => { if (openPanel === "notifications") body.innerHTML = `<p class="bad">${esc(e.message)}</p>`; });
   }
 }
+let __jbDirtyForm = false;
+document.addEventListener("input", (ev) => {
+  if (ev.target && ev.target.closest && ev.target.closest("#main form, .ios-modal form")) __jbDirtyForm = true;
+}, true);
+document.addEventListener("submit", () => { __jbDirtyForm = false; }, true);
+window.addEventListener("beforeunload", (ev) => {
+  if (!__jbDirtyForm) return;
+  ev.preventDefault();
+  ev.returnValue = "";
+});
 </script>
 <script src="/books/admin-ai.js?v=2"></script>
 <script src="/books/xero-nav.js"></script>

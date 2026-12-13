@@ -19,12 +19,30 @@ CREATE TABLE IF NOT EXISTS whatsapp_requests (id INTEGER PRIMARY KEY AUTOINCREME
 ledger.db.exec(`CREATE TABLE IF NOT EXISTS file_folders (id TEXT PRIMARY KEY, name TEXT NOT NULL)`);
 ledger.db.exec(`CREATE TABLE IF NOT EXISTS record_file_links (
   client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
-  record_kind TEXT NOT NULL CHECK(record_kind IN ('invoice','bill','bank_line')),
+  record_kind TEXT NOT NULL CHECK(record_kind IN ('invoice','bill','bank_line','journal','credit_note','asset')),
   record_id INTEGER NOT NULL,
   file_id TEXT NOT NULL REFERENCES client_files(id) ON DELETE CASCADE,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY(client_id,record_kind,record_id,file_id)
 )`);
+try {
+  const rflSql = ledger.db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='record_file_links'").get()?.sql || "";
+  if (rflSql && !rflSql.includes("'journal'")) {
+    ledger.transaction(() => {
+      ledger.db.exec(`CREATE TABLE record_file_links_new (
+        client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+        record_kind TEXT NOT NULL CHECK(record_kind IN ('invoice','bill','bank_line','journal','credit_note','asset')),
+        record_id INTEGER NOT NULL,
+        file_id TEXT NOT NULL REFERENCES client_files(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY(client_id,record_kind,record_id,file_id)
+      );
+      INSERT INTO record_file_links_new SELECT * FROM record_file_links;
+      DROP TABLE record_file_links;
+      ALTER TABLE record_file_links_new RENAME TO record_file_links;`);
+    });
+  }
+} catch {}
 ledger.db.exec(`CREATE TABLE IF NOT EXISTS document_change_history (
   id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL, kind TEXT NOT NULL,
   number TEXT NOT NULL, action TEXT NOT NULL, actor_id TEXT, actor_name TEXT,
@@ -50,14 +68,67 @@ const REPORTS = new Set([
   "get_homepage_widgets", "setup_guide_status", "get_org_settings", "global_search",
   "list_quotes", "list_purchase_orders", "list_products", "list_credit_notes", "list_archived_contacts", "list_contact_groups",
   "list_projects", "get_project", "list_time_entries", "staff_time_overview", "list_staff_cost_rates", "list_expenses", "list_bank_rules", "list_fixed_assets",
-  "list_tax_rates", "get_tax_settings", "sales_tax_report", "sales_tax_summary", "sales_tax_audit", "list_tax_returns", "get_tax_return", "list_repeating", "list_currencies", "list_tracking_categories",
+  "list_tax_rates", "get_tax_settings", "sales_tax_report", "sales_tax_summary", "sales_tax_audit", "list_tax_returns", "get_tax_return", "list_repeating", "list_currencies", "get_fx_rate", "list_tracking_categories",
   "journal_report", "cash_summary", "business_snapshot", "short_term_cash_flow", "cash_flow_statement", "list_budgets", "list_saved_reports", "get_lock_date", "preview_bank_rules", "list_audit_notes", "list_asset_types", "preview_depreciation"]);
+
+// Writes restricted to admin users when called through the authenticated web gateway.
+const ADMIN_ONLY_WRITES = new Set([
+  "delete_client", "update_org_settings", "update_tax_settings",
+  "publish_tax_return", "rollback_depreciation", "delete_tax_rate",
+  "close_financial_year", "post_opening_balances",
+]);
+
+// High-impact writes blocked over /books/mcp by default (AI agents may create drafts only).
+// Set JOURNALBOT_MCP_ALLOW_POST=1 to override explicitly.
+const MCP_BLOCKED_WRITES = new Set([
+  "post_journal_entry", "issue_invoice", "issue_bill",
+  "void_invoice", "void_bill", "void_credit_note",
+  "reverse_journal_entry", "delete_client", "delete_contact",
+  "update_org_settings", "update_tax_settings", "publish_tax_return",
+  "rollback_depreciation", "dispose_fixed_asset",
+  "close_financial_year", "post_opening_balances",
+]);
+
+function allowedClientsFromReq(req) {
+  if (String(req.headers["x-journalbot-user-role"] || "") === "admin") return null;
+  const raw = String(req.headers["x-journalbot-allowed-clients"] || "").trim();
+  if (!raw) return null;
+  const ids = raw.split(",").map(Number).filter((n) => Number.isSafeInteger(n) && n > 0);
+  return ids.length ? new Set(ids) : null;
+}
+
+function assertClientAllowed(req, clientRef) {
+  const allowed = allowedClientsFromReq(req);
+  if (!allowed) return;
+  const c = ledger.getClient(clientRef);
+  if (!allowed.has(c.id)) {
+    const err = new Error("Access to this client is not permitted for your account");
+    err.status = 403;
+    throw err;
+  }
+}
+
+function actorFromReq(req, source = "web") {
+  const actorId = String(req.headers["x-journalbot-user-id"] || "").slice(0, 32) || null;
+  let actorName = null;
+  try { actorName = decodeURIComponent(String(req.headers["x-journalbot-username"] || "")).slice(0, 150) || null; } catch {}
+  const actorRole = String(req.headers["x-journalbot-user-role"] || "").slice(0, 32) || null;
+  return { actorId, actorName, actorRole, source };
+}
+
+function logActionAudit(clientId, action, actor, summary = "") {
+  try {
+    ledger.db.prepare(
+      "INSERT INTO action_audit_log (client_id, action, actor_id, actor_name, actor_role, source, summary) VALUES (?,?,?,?,?,?,?)"
+    ).run(clientId ?? null, String(action), actor.actorId, actor.actorName, actor.actorRole, actor.source, String(summary || "").slice(0, 500));
+  } catch {}
+}
 
 // Writes the signed-in Books page can POST. Same tools the bots use (balance checks stay in tools/ledger).
 const WRITES = new Set([
   "create_client", "rename_client", "delete_client", "allocate_overpayment", "remove_overpayment_allocation", "record_advance", "allocate_advance", "remove_advance_allocation", "reverse_advance",
   "add_account",
-  "draft_journal_entry", "update_draft_entry", "post_journal_entry", "discard_draft_entry", "reverse_journal_entry",
+  "draft_journal_entry", "update_draft_entry", "post_journal_entry", "discard_draft_entry", "reverse_journal_entry", "close_financial_year", "post_opening_balances",
   "add_contact", "update_contact", "merge_contacts", "add_contacts_to_group", "delete_contact",
   "draft_invoice", "update_draft_invoice", "issue_invoice", "record_invoice_payment", "reverse_invoice_payment", "void_invoice",
   "draft_bill", "update_draft_bill", "issue_bill", "record_bill_payment", "reverse_bill_payment", "void_bill",
@@ -67,7 +138,7 @@ const WRITES = new Set([
   "draft_credit_note", "issue_credit_note", "void_credit_note", "allocate_credit_note", "remove_credit_allocation", "archive_contact", "add_contact_group",
   "add_product", "add_project", "update_project", "update_project_status", "duplicate_project", "delete_project", "add_time_entry", "update_time_entry", "delete_time_entry", "mark_time_invoiced", "add_project_task", "update_project_task", "delete_project_task", "add_project_expense", "update_project_expense", "delete_project_expense", "assign_project_staff", "update_staff_cost_rate", "invoice_project", "quote_project", "add_expense", "update_expense_status",
   "add_bank_rule", "delete_bank_rule", "add_fixed_asset", "add_tax_rate", "update_tax_rate", "delete_tax_rate", "update_tax_settings", "save_tax_return_draft", "publish_tax_return", "profits_tax_provision", "add_repeating", "delete_repeating",
-  "add_currency", "add_tracking_category", "spend_money", "receive_money", "money_transfer",
+  "add_currency", "set_fx_rate", "revalue_foreign_currency", "add_tracking_category", "spend_money", "receive_money", "money_transfer",
   "upsert_budget", "delete_budget", "save_saved_report", "delete_saved_report", "generate_repeating", "dispose_fixed_asset", "rollback_depreciation", "run_depreciation", "register_fixed_asset", "add_asset_type", "process_due_reversals", "add_audit_note", "restore_account", "archive_account", "update_account", "activate_bank_rule", "deactivate_bank_rule", "update_bank_rule", "apply_bank_rules", "preview_bank_rules", "set_bank_line_note", "transfer_bank_funds", "reconcile_create_transaction", "reconcile_find_and_match",
 ]);
 
@@ -77,7 +148,21 @@ createServer(async (req, res) => {
   try {
     if (path === "/health") return json(res, 200, { ok: true, service: "journalbot-accounting" });
 
+    if (path === '/audit-log' && req.method === 'GET') {
+      const clientParam = url.searchParams.get('client');
+      const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit') || 100)));
+      const allowed = allowedClientsFromReq(req);
+      if (clientParam) {
+        assertClientAllowed(req, clientParam);
+        const client = ledger.getClient(clientParam);
+        return json(res, 200, ledger.db.prepare('SELECT id, client_id, action, actor_id, actor_name, actor_role, source, summary, created_at FROM action_audit_log WHERE client_id=? ORDER BY id DESC LIMIT ?').all(client.id, limit));
+      }
+      if (allowed) return json(res, 403, { error: 'Specify an authorized client to view audit logs' });
+      return json(res, 200, ledger.db.prepare('SELECT id, client_id, action, actor_id, actor_name, actor_role, source, summary, created_at FROM action_audit_log ORDER BY id DESC LIMIT ?').all(limit));
+    }
+
     if (path === '/document-history' && req.method === 'GET') {
+      assertClientAllowed(req, url.searchParams.get('client'));
       const client = ledger.getClient(url.searchParams.get('client'));
       const kind = url.searchParams.get('kind');
       if (!['invoice','bill'].includes(kind)) return json(res,400,{error:'Invalid document type'});
@@ -87,11 +172,15 @@ createServer(async (req, res) => {
 
     if (path === '/record-files' && ['GET','POST','DELETE'].includes(req.method)) {
       const data = req.method === 'GET' ? Object.fromEntries(url.searchParams) : JSON.parse(await readBody(req));
+      assertClientAllowed(req, data.client);
       const client = ledger.getClient(data.client);
       const kind = String(data.kind || '');
       let record;
       if (kind === 'invoice' || kind === 'bill') record = ledger.db.prepare('SELECT id FROM documents WHERE client_id=? AND kind=? AND number=?').get(client.id,kind,String(data.record || ''));
       else if (kind === 'bank_line' && /^\d+$/.test(String(data.record || ''))) record = ledger.db.prepare('SELECT id FROM bank_statement_lines WHERE client_id=? AND id=?').get(client.id,Number(data.record));
+      else if (kind === 'journal' && /^\d+$/.test(String(data.record || ''))) record = ledger.db.prepare('SELECT id FROM journal_entries WHERE client_id=? AND entry_no=?').get(client.id,Number(data.record));
+      else if (kind === 'credit_note') record = ledger.db.prepare('SELECT id FROM credit_notes WHERE client_id=? AND number=?').get(client.id,String(data.record || ''));
+      else if (kind === 'asset' && /^\d+$/.test(String(data.record || ''))) record = ledger.db.prepare('SELECT id FROM fixed_assets WHERE client_id=? AND id=?').get(client.id,Number(data.record));
       else return json(res,400,{error:'Invalid record type or identifier'});
       if (!record) return json(res,404,{error:'Record not found'});
       if (req.method === 'GET') {
@@ -207,7 +296,29 @@ createServer(async (req, res) => {
     if (path === "/mcp") {
       if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }); return res.end(); }
       const msg = JSON.parse((await readBody(req)) || "null");
-      const out = Array.isArray(msg) ? msg.map((m) => handleRpc(ledger, m)).filter(Boolean) : handleRpc(ledger, msg);
+      const actor = actorFromReq(req, "mcp");
+      const allowMcpPost = process.env.JOURNALBOT_MCP_ALLOW_POST === "1";
+      const runOne = (m) => {
+        if (!allowMcpPost && m && m.method === "tools/call" && m.params && MCP_BLOCKED_WRITES.has(m.params.name)) {
+          logActionAudit(null, `mcp_blocked:${m.params.name}`, actor, JSON.stringify(m.params.arguments || {}).slice(0, 300));
+          return {
+            jsonrpc: "2.0",
+            id: m.id ?? null,
+            result: {
+              isError: true,
+              content: [{ type: "text", text: `Blocked by accounting guardrail: AI agents may create drafts only (${m.params.name} requires human approval in the web UI).` }],
+            },
+          };
+        }
+        const r = handleRpc(ledger, m);
+        if (m && m.method === "tools/call" && m.params && WRITES.has(m.params.name) && !(r && r.result && r.result.isError)) {
+          let cid = null;
+          try { if (m.params.arguments?.client != null) cid = ledger.getClient(m.params.arguments.client).id; } catch {}
+          logActionAudit(cid, m.params.name, actor, JSON.stringify(m.params.arguments || {}).slice(0, 300));
+        }
+        return r;
+      };
+      const out = Array.isArray(msg) ? msg.map(runOne).filter(Boolean) : runOne(msg);
       if (out === null || (Array.isArray(out) && out.length === 0)) { res.writeHead(202); return res.end(); }
       return json(res, 200, out);
     }
@@ -218,6 +329,12 @@ createServer(async (req, res) => {
       if (!REPORTS.has(tool)) return json(res, 404, { error: "Unknown report" });
       const args = Object.fromEntries(url.searchParams);
       if (args.entry_no) args.entry_no = Number(args.entry_no);
+      const allowed = allowedClientsFromReq(req);
+      if (tool === "list_clients") {
+        const list = callTool(ledger, tool, args);
+        return json(res, 200, allowed ? list.filter((c) => allowed.has(c.id)) : list);
+      }
+      if (args.client != null) assertClientAllowed(req, args.client);
       return json(res, 200, callTool(ledger, tool, args));
     }
 
@@ -225,8 +342,17 @@ createServer(async (req, res) => {
     if (path.startsWith("/api/") && req.method === "POST") {
       const tool = path.slice(5);
       if (!WRITES.has(tool)) return json(res, 404, { error: "Unknown write action" });
+      const actor = actorFromReq(req, "web");
+      if (ADMIN_ONLY_WRITES.has(tool) && (actor.actorId || actor.actorRole) && actor.actorRole !== "admin") {
+        return json(res, 403, { error: `Admin access required for ${tool}` });
+      }
       const raw = await readBody(req);
       const args = raw ? JSON.parse(raw) : {};
+      const allowed = allowedClientsFromReq(req);
+      if (allowed) {
+        if (tool === "create_client") return json(res, 403, { error: "Client creation is restricted for your account" });
+        if (args && args.client != null) assertClientAllowed(req, args.client);
+      }
       if (args && typeof args === "object") {
         if (args.entry_no != null) args.entry_no = Number(args.entry_no);
         if (args.statement_line != null) args.statement_line = Number(args.statement_line);
@@ -245,15 +371,17 @@ createServer(async (req, res) => {
           const out = callTool(ledger, tool, args || {});
           const number = String(args.number || out.number || '');
           const after = callTool(ledger, getter, {client:client.id, number});
-          const actorId = String(req.headers['x-journalbot-user-id'] || '').slice(0,32) || null;
-          let actorName = null;
-          try { actorName = decodeURIComponent(String(req.headers['x-journalbot-username'] || '')).slice(0,150) || null; } catch {}
-          ledger.db.prepare('INSERT INTO document_change_history(client_id,kind,number,action,actor_id,actor_name,before_json,after_json) VALUES(?,?,?,?,?,?,?,?)').run(client.id,kind,number,tool,actorId,actorName,before ? JSON.stringify(before) : null,JSON.stringify(after));
+          ledger.db.prepare('INSERT INTO document_change_history(client_id,kind,number,action,actor_id,actor_name,before_json,after_json) VALUES(?,?,?,?,?,?,?,?)').run(client.id,kind,number,tool,actor.actorId,actor.actorName,before ? JSON.stringify(before) : null,JSON.stringify(after));
           return out;
         });
+        logActionAudit(client.id, tool, actor, `${kind} ${args.number || result?.number || ""}`.trim());
         return json(res, 200, result);
       }
-      return json(res, 200, callTool(ledger, tool, args || {}));
+      const out = callTool(ledger, tool, args || {});
+      let cid = null;
+      try { if (args && args.client != null && tool !== "delete_client") cid = ledger.getClient(args.client).id; } catch {}
+      logActionAudit(cid, tool, actor, JSON.stringify(args || {}).slice(0, 300));
+      return json(res, 200, out);
     }
 
     if (path === "/" || path === "/index.html") {
@@ -279,6 +407,6 @@ createServer(async (req, res) => {
     }
     res.writeHead(404); res.end("Not found");
   } catch (e) {
-    json(res, 400, { error: e.message });
+    json(res, e.status || 400, { error: e.message });
   }
 }).listen(PORT, "127.0.0.1", () => console.log(`JournalBot accounting on 127.0.0.1:${PORT} (Books page /books/, MCP /books/mcp)`));

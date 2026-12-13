@@ -247,22 +247,26 @@ function jbRptToggleFav(id) {
   if (typeof renderTopnav === "function") renderTopnav();
   return next;
 }
-function jbRptCustoms() {
+function jbRptCustomKey(client) {
+  const cid = client || (typeof clientId === "function" ? clientId() : "") || "default";
+  return JB_RPT_CUSTOM_KEY + "_" + cid;
+}
+function jbRptCustoms(client) {
   try {
-    const rows = JSON.parse(localStorage.getItem(JB_RPT_CUSTOM_KEY) || "[]") || [];
+    const rows = JSON.parse(localStorage.getItem(jbRptCustomKey(client)) || "[]") || [];
     return Array.isArray(rows) ? rows : [];
   } catch { return []; }
 }
-function jbRptSaveCustoms(rows) {
-  try { localStorage.setItem(JB_RPT_CUSTOM_KEY, JSON.stringify(rows.slice(0, 60))); } catch {}
+function jbRptSaveCustoms(rows, client) {
+  try { localStorage.setItem(jbRptCustomKey(client), JSON.stringify(rows.slice(0, 60))); } catch {}
 }
-function jbRptSaveCustom(entry) {
-  const rows = jbRptCustoms();
+function jbRptSaveCustom(entry, client) {
+  const rows = jbRptCustoms(client);
   rows.unshift(entry);
-  jbRptSaveCustoms(rows);
+  jbRptSaveCustoms(rows, client);
 }
 async function jbRptLoadCustomsFromServer(client) {
-  if (!client || typeof api !== "function") return jbRptCustoms();
+  if (!client || typeof api !== "function") return jbRptCustoms(client);
   try {
     const rows = await api("list_saved_reports", { client });
     if (Array.isArray(rows)) {
@@ -270,13 +274,13 @@ async function jbRptLoadCustomsFromServer(client) {
         id: r.id, name: r.name, tab: r.tab, status: r.status || "custom",
         from: r.from, to: r.to, compare: r.compare, mode: r.mode,
         saved_at: (r.saved_at || "").slice(0, 10),
-      })));
+      })), client);
     }
   } catch (e) { }
-  return jbRptCustoms();
+  return jbRptCustoms(client);
 }
 async function jbRptPersistCustom(client, entry) {
-  jbRptSaveCustom(entry);
+  jbRptSaveCustom(entry, client);
   if (!client || typeof apiWrite !== "function") return { localOnly: true };
   try {
     const saved = await apiWrite("save_saved_report", {
@@ -425,11 +429,12 @@ function jbRptSyncFromDom(root) {
 function jbRptDownloadCsv(filename, headers, rows) {
   if (typeof iosDownloadCsv === "function") return iosDownloadCsv(filename, headers, rows);
   const escCell = (v) => {
-    const s = String(v ?? "");
-    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    let s = String(v ?? "");
+    if (/^[=+@\t\r]|^-(?!\d+(\.\d+)?$)/.test(s)) s = "'" + s;
+    return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   };
   const csv = [headers.map(escCell).join(",")].concat(rows.map((r) => r.map(escCell).join(","))).join("\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = filename;
@@ -843,15 +848,26 @@ async function renderReportsHomeJb() {
       body = jbRptEmptyHtml("No " + status + " reports", emptyHelp[status] || emptyHelp.custom);
     } else {
       body = '<p class="ios-note" style="margin:0 0 12px">Your saved reports are kept with the company books, so you can open them again from any browser.</p><div class="rpt-list-cols"><div class="rpt-list-box">' +
-        rows.map((r) => '<button type="button" class="rpt-list-row" data-jump="' + esc(r.tab) + '"><div class="rpt-name">' + esc(r.name) +
-          '<span class="desc">' + esc((r.status === "draft" ? "Draft" : r.status === "published" ? "Published" : r.status === "archived" ? "Archived" : "Saved report") + (r.saved_at ? " · saved " + jbRptPrettyDate(String(r.saved_at).slice(0, 10)) : "") + (r.from && r.to ? " · " + jbRptPrettyDate(r.from) + " to " + jbRptPrettyDate(r.to) : r.to ? " · as at " + jbRptPrettyDate(r.to) : "")) +
+        rows.map((r, idx) => '<button type="button" class="rpt-list-row" data-rpt-open-saved="' + idx + '" data-jump="' + esc(r.tab) + '"><div class="rpt-name">' + esc(r.name) +
+          '<span class="desc">' + esc(((r.status === "draft" || r.status === "drafts") ? "Draft" : r.status === "published" ? "Published" : r.status === "archived" ? "Archived" : "Saved report") + (r.saved_at ? " · saved " + jbRptPrettyDate(String(r.saved_at).slice(0, 10)) : "") + (r.from && r.to ? " · " + jbRptPrettyDate(r.from) + " to " + jbRptPrettyDate(r.to) : r.to ? " · as at " + jbRptPrettyDate(r.to) : "")) +
           "</span></div><span class=\"trail\">›</span></button>").join("") + "</div></div>";
+      renderReportsHomeJb._savedRows = rows;
     }
   }
 
   document.getElementById("main").innerHTML = jbRptShell(
     jbRptTitle("Reports") + tabBar + searchRow + body
   );
+  document.querySelectorAll("#main [data-rpt-open-saved]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const r = (renderReportsHomeJb._savedRows || [])[Number(btn.getAttribute("data-rpt-open-saved"))];
+      if (!r) return;
+      if (r.from) __jbRptState.from = r.from;
+      if (r.to) __jbRptState.to = r.to;
+      if (r.compare !== undefined) __jbRptState.compare = r.compare;
+      if (r.mode) __jbRptState.mode = r.mode;
+    }, true);
+  });
   document.getElementById("rptFind")?.addEventListener("input", (ev) => {
     __jbRptSearch = ev.target.value || "";
     clearTimeout(renderReportsHomeJb._t);

@@ -1,6 +1,6 @@
 // JournalBot users: SQLite store, scrypt passwords, sessions, and login lockout.
 import { DatabaseSync } from "node:sqlite";
-import { randomBytes, scryptSync, timingSafeEqual, randomInt } from "node:crypto";
+import { randomBytes, scryptSync, timingSafeEqual, randomInt, createHash } from "node:crypto";
 import { mkdirSync, writeFileSync, chmodSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -9,8 +9,13 @@ const SCRYPT_R = 8;
 const SCRYPT_P = 1;
 const SCRYPT_KEYLEN = 64;
 const SESSION_DAYS = 30;
+const MAX_SESSION_DAYS = 90;
 const MAX_FAILURES = 5;
 const LOCK_SECONDS = 300;
+
+function hashToken(raw) {
+  return createHash("sha256").update(String(raw)).digest("hex");
+}
 
 const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS users (",
@@ -38,6 +43,11 @@ const SCHEMA = [
   "  failures INTEGER NOT NULL DEFAULT 0,",
   "  locked_until TEXT",
   ");",
+  "CREATE TABLE IF NOT EXISTS user_clients (",
+  "  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,",
+  "  client_id INTEGER NOT NULL,",
+  "  PRIMARY KEY (user_id, client_id)",
+  ");",
 ].join("\n");
 
 /** @param {string} dbPath */
@@ -45,6 +55,7 @@ export function openUsersDb(dbPath) {
   mkdirSync(dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
   db.exec("PRAGMA journal_mode = WAL;");
+  db.exec("PRAGMA busy_timeout = 5000;");
   db.exec("PRAGMA foreign_keys = ON;");
   db.exec(SCHEMA);
   return db;
@@ -195,7 +206,7 @@ export function resetUserPassword(db, id, newPassword) {
   return true;
 }
 
-export function changeOwnPassword(db, userId, currentPassword, newPassword) {
+export function changeOwnPassword(db, userId, currentPassword, newPassword, keepToken = null) {
   const row = db.prepare(
     "SELECT password_hash AS passwordHash, password_salt AS passwordSalt FROM users WHERE id = ?",
   ).get(userId);
@@ -207,7 +218,30 @@ export function changeOwnPassword(db, userId, currentPassword, newPassword) {
   if (errP) throw new Error(errP);
   const { salt, hash } = makePasswordHash(newPassword);
   db.prepare("UPDATE users SET password_hash = ?, password_salt = ?, must_change_password = 0 WHERE id = ?").run(hash, salt, userId);
+  if (keepToken) {
+    const keepHash = hashToken(keepToken);
+    db.prepare("DELETE FROM sessions WHERE user_id = ? AND token != ? AND token != ?").run(userId, keepHash, keepToken);
+  }
   return true;
+}
+
+export function getUserClients(db, userId) {
+  return db.prepare("SELECT client_id AS id FROM user_clients WHERE user_id = ? ORDER BY client_id").all(userId).map((r) => Number(r.id));
+}
+
+export function setUserClients(db, userId, clientIds) {
+  const ids = [...new Set((Array.isArray(clientIds) ? clientIds : []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))];
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare("DELETE FROM user_clients WHERE user_id = ?").run(userId);
+    const ins = db.prepare("INSERT INTO user_clients (user_id, client_id) VALUES (?, ?)");
+    for (const cid of ids) ins.run(userId, cid);
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+  return ids;
 }
 
 function attemptLocked(db, key) {
@@ -250,39 +284,42 @@ export function signIn(db, username, password, sourceKey) {
   clearAttempts(db, uKey);
   clearAttempts(db, iKey);
   const token = randomBytes(32).toString("base64url");
+  const tokenHash = hashToken(token);
   const created = nowIso();
   const expiresAt = addDaysIso(SESSION_DAYS);
-  db.prepare("INSERT INTO sessions (token, user_id, created_at, expires_at, last_seen) VALUES (?, ?, ?, ?, ?)").run(token, row.id, created, expiresAt, created);
+  db.prepare("INSERT INTO sessions (token, user_id, created_at, expires_at, last_seen) VALUES (?, ?, ?, ?, ?)").run(tokenHash, row.id, created, expiresAt, created);
   db.prepare("UPDATE users SET last_sign_in = ? WHERE id = ?").run(created, row.id);
   return { ok: true, user: getUserById(db, row.id), token, expiresAt };
 }
 
 export function destroySession(db, token) {
   if (!token) return;
-  db.prepare("DELETE FROM sessions WHERE token = ?").run(token);
+  db.prepare("DELETE FROM sessions WHERE token = ? OR token = ?").run(hashToken(token), token);
 }
 
 export function destroyUserSessions(db, userId) { db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId); }
 
 export function resolveSession(db, token) {
   if (!token || typeof token !== "string") return null;
+  const hashed = hashToken(token);
   const row = db.prepare(
-    "SELECT s.token, s.expires_at AS expiresAt, s.last_seen AS lastSeen, s.user_id AS userId, " +
+    "SELECT s.token, s.created_at AS createdAt, s.expires_at AS expiresAt, s.last_seen AS lastSeen, s.user_id AS userId, " +
     "u.username, u.display_name AS displayName, u.role, u.active, u.must_change_password AS mustChangePassword " +
-    "FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?",
-  ).get(token);
+    "FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? OR s.token = ?",
+  ).get(hashed, token);
   if (!row) return null;
   if (!row.active) {
-    db.prepare("DELETE FROM sessions WHERE token = ?").run(token);
+    db.prepare("DELETE FROM sessions WHERE token = ?").run(row.token);
     return null;
   }
-  if (Date.parse(row.expiresAt) <= Date.now()) {
-    db.prepare("DELETE FROM sessions WHERE token = ?").run(token);
+  const maxAbsolute = Date.parse(row.createdAt) + MAX_SESSION_DAYS * 86400_000;
+  if (Date.parse(row.expiresAt) <= Date.now() || (Number.isFinite(maxAbsolute) && maxAbsolute <= Date.now())) {
+    db.prepare("DELETE FROM sessions WHERE token = ?").run(row.token);
     return null;
   }
   const newExpiry = addDaysIso(SESSION_DAYS);
   const seen = nowIso();
-  db.prepare("UPDATE sessions SET last_seen = ?, expires_at = ? WHERE token = ?").run(seen, newExpiry, token);
+  db.prepare("UPDATE sessions SET last_seen = ?, expires_at = ? WHERE token = ?").run(seen, newExpiry, row.token);
   return {
     token,
     expiresAt: newExpiry,
@@ -294,6 +331,7 @@ export function resolveSession(db, token) {
       role: row.role,
       active: true,
       mustChangePassword: !!row.mustChangePassword,
+      allowedClients: getUserClients(db, row.userId),
     },
   };
 }

@@ -662,7 +662,7 @@
         "</div></td></tr>";
     }).join("");
     let body;
-    if (!statusTotal) body = acctEmpty("There are no items to display", filter === "all" ? "Add an asset to start the register." : "Nothing in this status right now.", '<button type="button" class="btn primary" data-crud="new-fixed-asset">Add asset</button>');
+    if (!statusTotal) body = acctEmpty("There are no items to display", filter === "all" ? "Add an asset to start the register." : "Nothing in this status right now.", '<button type="button" class="btn primary" data-crud="new-asset">Add asset</button>');
     else if (!list.length) body = acctEmpty("No assets match your search", "Try a different number or name, or clear the search.");
     else body = acctTable(acctSortHead("fixed_assets", [["number", "Number"], ["name", "Name"], ["status", "Status"], ["date", "Purchase date"], ["cost", "Cost", true], ["dep", "Accum. depreciation", true], ["book", "Book value", true], ["", ""]]), rows);
     const assetTabs = '<nav class="ios-invoice-tabs" aria-label="Fixed asset status">' + ["draft", "registered", "disposed", "all"].map((f) => {
@@ -673,7 +673,7 @@
     document.getElementById("main").innerHTML = acctShell(
       "Fixed assets",
       "Add assets as drafts, register them, run depreciation after a preview, or dispose of them.",
-      '<div class="invoice-tabs-actions-row">' + assetTabs + '<div class="ios-actions ios-inv-title-actions"><button type="button" class="btn" data-acct-act="dep">Depreciation…</button><button type="button" class="btn primary" data-crud="new-fixed-asset">+ New</button></div></div>' +
+      '<div class="invoice-tabs-actions-row">' + assetTabs + '<div class="ios-actions ios-inv-title-actions"><button type="button" class="btn" data-acct-act="dep">Depreciation…</button><button type="button" class="btn primary" data-crud="new-asset">+ New</button></div></div>' +
       acctFilters("fixed_assets", "", "Search number or name", list.length, statusTotal) + body,
       "",
       lock
@@ -786,6 +786,7 @@
     } else if (st === "posted" && !e.reversed_by && e.manual_reversal_blocked) {
       h += '<span class="muted" title="' + acctEsc(e.manual_reversal_blocked) + '">Source workflow</span>';
     }
+    h += '<button type="button" class="' + cls + '" data-record-files="journal" data-record="' + acctEsc(e.entry_no) + '" data-label="Journal #' + acctEsc(e.entry_no) + '">Files</button>';
     return h;
   }
   function acctJournalStatus(e) {

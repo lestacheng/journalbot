@@ -210,13 +210,14 @@ function iosPoSentLabel(d) {
   return "—";
 }
 function iosCsvEscape(v) {
-  const s = String(v == null ? "" : v);
-  if (/[",\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+  let s = String(v == null ? "" : v);
+  if (/^[=+@\t\r]|^-(?!\d+(\.\d+)?$)/.test(s)) s = "'" + s;
+  if (/[",\n\r]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
   return s;
 }
 function iosDownloadCsv(filename, headers, rows) {
   const lines = [headers.map(iosCsvEscape).join(",")].concat(rows.map((r) => r.map(iosCsvEscape).join(",")));
-  const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
+  const blob = new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

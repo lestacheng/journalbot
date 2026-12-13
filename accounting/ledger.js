@@ -294,13 +294,13 @@ export class Ledger {
     if (reason) fail(reason);
     return this.reverseEntry(c.id, entryNo, options);
   }
-  #writeLines(clientId, entryId, lines) {
+  #writeLines(clientId, entryId, lines, { allowInactive = false } = {}) {
     if (!Array.isArray(lines) || lines.length < 2) fail("A journal entry needs at least two lines (one debit and one credit)");
     this.db.prepare("DELETE FROM journal_lines WHERE entry_id=?").run(entryId);
     const ins = this.db.prepare("INSERT INTO journal_lines (entry_id, line_no, account_id, description, debit, credit) VALUES (?,?,?,?,?,?)");
     lines.forEach((l, i) => {
       const acc = this.getAccount(clientId, l.account);
-      if (!acc.active) fail(`Account ${acc.code} ${acc.name} is inactive`);
+      if (!acc.active && !allowInactive) fail(`Account ${acc.code} ${acc.name} is inactive`);
       const debit = toCents(l.debit), credit = toCents(l.credit);
       if (debit > 0 && credit > 0) fail(`Line ${i + 1} has both a debit and a credit; use one side only`);
       if (debit === 0 && credit === 0) fail(`Line ${i + 1} (${acc.code} ${acc.name}) has no amount`);
@@ -310,7 +310,7 @@ export class Ledger {
   // Runs fn in a transaction. If already inside one (e.g. issuing an invoice), joins it instead of nesting.
   #tx(fn) {
     if (this.db.isTransaction) return fn();
-    this.db.exec("BEGIN");
+    this.db.exec("BEGIN IMMEDIATE");
     try { const r = fn(); this.db.exec("COMMIT"); return r; } catch (e) { this.db.exec("ROLLBACK"); throw e; }
   }
   /** Public wrapper so the invoice / bill / bank modules can share one transaction. */
@@ -325,7 +325,7 @@ export class Ledger {
       const { lastInsertRowid } = this.db.prepare(
         "INSERT INTO journal_entries (client_id, entry_no, date, memo, reference, auto_reverse_date, is_cash_basis, source_type) VALUES (?,?,?,?,?,?,?,?)"
       ).run(c.id, next, date, String(memo), String(reference), auto_reverse_date || null, is_cash_basis ? 1 : 0, String(source_type || "manual"));
-      this.#writeLines(c.id, Number(lastInsertRowid), lines);
+      this.#writeLines(c.id, Number(lastInsertRowid), lines, { allowInactive: source_type === "reversal" });
       return this.#format(this.#entry(c.id, next), c);
     });
   }
@@ -348,21 +348,23 @@ export class Ledger {
   }
   postEntry(clientRef, entryNo) {
     const c = this.getClient(clientRef);
-    const e = this.#entry(c.id, entryNo);
-    if (e.status === "posted") fail(`Journal entry #${entryNo} is already posted`);
-    if (e.status === "void") fail(`Journal entry #${entryNo} was discarded`);
-    if (e.lines.length < 2) fail(`Journal entry #${entryNo} needs at least two lines`);
-    if (e.total_debit !== e.total_credit) fail(`Journal entry #${entryNo} is not balanced: debits ${money(e.total_debit, c.currency)}, credits ${money(e.total_credit, c.currency)}, difference ${money(Math.abs(e.total_debit - e.total_credit), c.currency)}`);
-    if (e.total_debit === 0) fail(`Journal entry #${entryNo} has no amounts`);
-    this.checkLockDate(c.id, e.date, { action: "post" });
-    this.db.prepare("UPDATE journal_entries SET status='posted', posted_at=datetime('now') WHERE id=?").run(e.id);
-    this.addAuditNote(c.id, { entity_type: "journal", entity_id: entryNo, kind: "system", body: `Posted journal entry #${entryNo} dated ${e.date}` });
-    // If auto_reverse_date is already due (on/before today), create the reversal now; otherwise wait until processDueReversals.
-    if (e.auto_reverse_date) {
-      const today = new Date().toISOString().slice(0, 10);
-      if (e.auto_reverse_date <= today) this.processDueReversals(c.id, { as_of: today });
-    }
-    return this.#format(this.#entry(c.id, entryNo), c);
+    return this.#tx(() => {
+      const e = this.#entry(c.id, entryNo);
+      if (e.status === "posted") fail(`Journal entry #${entryNo} is already posted`);
+      if (e.status === "void") fail(`Journal entry #${entryNo} was discarded`);
+      if (e.lines.length < 2) fail(`Journal entry #${entryNo} needs at least two lines`);
+      if (e.total_debit !== e.total_credit) fail(`Journal entry #${entryNo} is not balanced: debits ${money(e.total_debit, c.currency)}, credits ${money(e.total_credit, c.currency)}, difference ${money(Math.abs(e.total_debit - e.total_credit), c.currency)}`);
+      if (e.total_debit === 0) fail(`Journal entry #${entryNo} has no amounts`);
+      this.checkLockDate(c.id, e.date, { action: "post" });
+      this.db.prepare("UPDATE journal_entries SET status='posted', posted_at=datetime('now') WHERE id=?").run(e.id);
+      this.addAuditNote(c.id, { entity_type: "journal", entity_id: entryNo, kind: "system", body: `Posted journal entry #${entryNo} dated ${e.date}` });
+      // If auto_reverse_date is already due (on/before today), create the reversal now; otherwise wait until processDueReversals.
+      if (e.auto_reverse_date) {
+        const today = new Date().toISOString().slice(0, 10);
+        if (e.auto_reverse_date <= today) this.processDueReversals(c.id, { as_of: today });
+      }
+      return this.#format(this.#entry(c.id, entryNo), c);
+    });
   }
   discardDraft(clientRef, entryNo) {
     const c = this.getClient(clientRef);
@@ -374,20 +376,22 @@ export class Ledger {
   /** Reverse a posted entry with a new posted entry that swaps debits and credits. */
   reverseEntry(clientRef, entryNo, { date, memo } = {}) {
     const c = this.getClient(clientRef);
-    const e = this.#entry(c.id, entryNo);
-    if (e.status !== "posted") fail(`Only posted entries can be reversed; #${entryNo} is ${e.status}`);
-    const already = this.db.prepare("SELECT entry_no FROM journal_entries WHERE reverses_id=? AND status='posted'").get(e.id);
-    if (already) fail(`Journal entry #${entryNo} was already reversed by #${already.entry_no}`);
-    let revDate = date || e.date;
-    checkDate(revDate);
-    // Locked natural date → first open day (corrections must always be possible)
-    revDate = this.checkLockDate(c.id, revDate, { adjust: true, action: "reverse" });
-    const lines = e.lines.map((l) => ({ account: l.code, description: l.description, debit: fromCents(l.credit), credit: fromCents(l.debit) }));
-    const draft = this.createDraft(c.id, { date: revDate, memo: memo || `Reversal of journal entry #${entryNo}${e.memo ? ": " + e.memo : ""}`, reference: e.reference, lines, source_type: "reversal" });
-    this.db.prepare("UPDATE journal_entries SET reverses_id=? WHERE client_id=? AND entry_no=?").run(e.id, c.id, draft.entry_no);
-    const posted = this.postEntry(c.id, draft.entry_no);
-    this.addAuditNote(c.id, { entity_type: "journal", entity_id: entryNo, kind: "system", body: `Reversed by journal entry #${posted.entry_no} dated ${revDate}` });
-    return posted;
+    return this.#tx(() => {
+      const e = this.#entry(c.id, entryNo);
+      if (e.status !== "posted") fail(`Only posted entries can be reversed; #${entryNo} is ${e.status}`);
+      const already = this.db.prepare("SELECT entry_no FROM journal_entries WHERE reverses_id=? AND status='posted'").get(e.id);
+      if (already) fail(`Journal entry #${entryNo} was already reversed by #${already.entry_no}`);
+      let revDate = date || e.date;
+      checkDate(revDate);
+      // Locked natural date → first open day (corrections must always be possible)
+      revDate = this.checkLockDate(c.id, revDate, { adjust: true, action: "reverse" });
+      const lines = e.lines.map((l) => ({ account: l.code, description: l.description, debit: fromCents(l.credit), credit: fromCents(l.debit) }));
+      const draft = this.createDraft(c.id, { date: revDate, memo: memo || `Reversal of journal entry #${entryNo}${e.memo ? ": " + e.memo : ""}`, reference: e.reference, lines, source_type: "reversal" });
+      this.db.prepare("UPDATE journal_entries SET reverses_id=? WHERE client_id=? AND entry_no=?").run(e.id, c.id, draft.entry_no);
+      const posted = this.postEntry(c.id, draft.entry_no);
+      this.addAuditNote(c.id, { entity_type: "journal", entity_id: entryNo, kind: "system", body: `Reversed by journal entry #${posted.entry_no} dated ${revDate}` });
+      return posted;
+    });
   }
   listEntries(clientRef, { status, from, to, limit = 100 } = {}) {
     const c = this.getClient(clientRef);
@@ -460,17 +464,133 @@ export class Ledger {
       has_cost_of_sales_accounts: cost_of_sales.length > 0,
     };
   }
+  #fiscalYearStart(clientId, asOf) {
+    let fye = "03-31";
+    try {
+      const row = this.db.prepare("SELECT financial_year_end FROM org_settings WHERE client_id=?").get(clientId);
+      if (row && /^\d{2}-\d{2}$/.test(String(row.financial_year_end || ""))) fye = String(row.financial_year_end);
+    } catch {}
+    const ref = asOf || new Date().toISOString().slice(0, 10);
+    const y = Number(ref.slice(0, 4));
+    const [fyeM, fyeD] = fye.split("-").map(Number);
+    // Fiscal year end in reference calendar year:
+    const fyeThisYear = `${String(y).padStart(4, "0")}-${String(fyeM).padStart(2, "0")}-${String(fyeD).padStart(2, "0")}`;
+    // Previous fiscal year end is either last year's FYE (if ref <= fyeThisYear) or this year's FYE (if ref > fyeThisYear)
+    const prevEndYear = ref > fyeThisYear ? y : y - 1;
+    const prevEnd = new Date(Date.UTC(prevEndYear, fyeM - 1, fyeD));
+    prevEnd.setUTCDate(prevEnd.getUTCDate() + 1);
+    return prevEnd.toISOString().slice(0, 10);
+  }
   balanceSheet(clientRef, { as_of } = {}) {
     const c = this.getClient(clientRef);
     const rows = this.#balances(c.id, { to: as_of });
-    const pick = (type, sign) => rows.filter((r) => r.type === type).map((r) => ({ code: r.code, account: r.name, amount: fromCents(sign * (r.debit - r.credit)) })).filter((r) => r.amount !== 0);
-    const assets = pick("asset", 1), liabilities = pick("liability", -1), equity = pick("equity", -1);
-    const sum = (xs) => Math.round(xs.reduce((s, r) => s + r.amount, 0) * 100) / 100;
-    const profit = this.profitAndLoss(c.id, { to: as_of }).net_profit;
-    const totalEquity = Math.round((sum(equity) + profit) * 100) / 100;
-    return { client: c.name, currency: c.currency, as_of: as_of || "today", assets, total_assets: sum(assets), liabilities, total_liabilities: sum(liabilities),
-      equity: [...equity, { code: "", account: "Profit / (loss) for the period", amount: profit }], total_equity: totalEquity,
-      total_liabilities_and_equity: Math.round((sum(liabilities) + totalEquity) * 100) / 100,
-      balanced: Math.round(sum(assets) * 100) === Math.round((sum(liabilities) + totalEquity) * 100) };
+    const pickCents = (type, sign) => rows.filter((r) => r.type === type).map((r) => ({ code: r.code, account: r.name, cents: sign * (r.debit - r.credit) })).filter((r) => r.cents !== 0);
+    const assetsC = pickCents("asset", 1), liabC = pickCents("liability", -1), eqC = pickCents("equity", -1);
+    const toOut = (xs) => xs.map(({ code, account, cents }) => ({ code, account, amount: fromCents(cents) }));
+    const sumC = (xs) => xs.reduce((s, r) => s + r.cents, 0);
+
+    const refDate = as_of || new Date().toISOString().slice(0, 10);
+    const fyStart = this.#fiscalYearStart(c.id, refDate);
+    const prevDay = new Date(Date.parse(fyStart + "T00:00:00Z") - 86400000).toISOString().slice(0, 10);
+    const plCents = (range) => this.#balances(c.id, range)
+      .reduce((s, r) => s + (r.type === "income" ? (r.credit - r.debit) : r.type === "expense" ? -(r.debit - r.credit) : 0), 0);
+    const priorCents = plCents({ to: prevDay });
+    const currentCents = plCents({ from: fyStart, to: as_of });
+    const profitCents = priorCents + currentCents;
+
+    const totalAssetsC = sumC(assetsC);
+    const totalLiabC = sumC(liabC);
+    const totalEquityC = sumC(eqC) + profitCents;
+    const eqLines = toOut(eqC);
+    if (priorCents !== 0) eqLines.push({ code: "", account: "Retained earnings (prior periods)", amount: fromCents(priorCents) });
+    eqLines.push({ code: "", account: "Current year earnings", amount: fromCents(currentCents) });
+
+    return {
+      client: c.name, currency: c.currency, as_of: as_of || "today",
+      fiscal_year_start: fyStart,
+      assets: toOut(assetsC), total_assets: fromCents(totalAssetsC),
+      liabilities: toOut(liabC), total_liabilities: fromCents(totalLiabC),
+      equity: eqLines,
+      prior_years_earnings: fromCents(priorCents),
+      current_year_earnings: fromCents(currentCents),
+      total_equity: fromCents(totalEquityC),
+      total_liabilities_and_equity: fromCents(totalLiabC + totalEquityC),
+      balanced: totalAssetsC === (totalLiabC + totalEquityC),
+    };
+  }
+  /** Post a year-end closing entry zeroing income/expense balances into Retained Earnings. */
+  closeFinancialYear(clientRef, { year_end, retained_earnings_account = "3100", lock_period = false, memo } = {}) {
+    const c = this.getClient(clientRef);
+    const end = checkDate(year_end);
+    this.checkLockDate(c.id, end, { action: "close financial year" });
+    return this.#tx(() => {
+      let reAcc = this.db.prepare("SELECT * FROM accounts WHERE client_id=? AND code=?").get(c.id, String(retained_earnings_account));
+      if (!reAcc && String(retained_earnings_account) === "3100") {
+        this.addAccount(c.id, "3100", "Retained earnings", "equity");
+        reAcc = this.db.prepare("SELECT * FROM accounts WHERE client_id=? AND code=?").get(c.id, "3100");
+      }
+      if (!reAcc) fail(`Retained earnings account ${retained_earnings_account} not found`);
+      if (reAcc.type !== "equity") fail(`Retained earnings account ${reAcc.code} must be an equity account`);
+      if (!reAcc.active) fail(`Retained earnings account ${reAcc.code} is inactive`);
+
+      const rows = this.#balances(c.id, { to: end }).filter((r) => r.type === "income" || r.type === "expense");
+      const lines = [];
+      let netProfitCents = 0;
+      for (const r of rows) {
+        const netCredit = r.credit - r.debit; // positive for normal income, negative for normal expense
+        if (netCredit === 0) continue;
+        netProfitCents += netCredit;
+        if (netCredit > 0) {
+          lines.push({ account: r.code, description: `Close ${r.name} to retained earnings`, debit: fromCents(netCredit), credit: 0 });
+        } else {
+          lines.push({ account: r.code, description: `Close ${r.name} to retained earnings`, debit: 0, credit: fromCents(-netCredit) });
+        }
+      }
+      if (!lines.length) fail(`No unclosed income or expense balances to close as of ${end}`);
+      if (netProfitCents > 0) {
+        lines.push({ account: reAcc.code, description: `Net profit for period ended ${end}`, debit: 0, credit: fromCents(netProfitCents) });
+      } else if (netProfitCents < 0) {
+        lines.push({ account: reAcc.code, description: `Net loss for period ended ${end}`, debit: fromCents(-netProfitCents), credit: 0 });
+      }
+      const draft = this.createDraft(c.id, {
+        date: end,
+        memo: memo || `Year-end close as of ${end}`,
+        reference: `YE-${end}`,
+        lines,
+        source_type: "year_end_close",
+      });
+      const posted = this.postEntry(c.id, draft.entry_no);
+      if (lock_period) {
+        this.db.prepare("INSERT INTO org_settings (client_id, lock_date) VALUES (?, ?) ON CONFLICT(client_id) DO UPDATE SET lock_date=excluded.lock_date").run(c.id, end);
+      }
+      this.addAuditNote(c.id, { entity_type: "client", entity_id: c.id, kind: "system", body: `Closed financial year ${end} (entry #${posted.entry_no}, net ${money(netProfitCents, c.currency)})` });
+      return {
+        closed: true,
+        year_end: end,
+        retained_earnings_account: `${reAcc.code} ${reAcc.name}`,
+        net_profit: fromCents(netProfitCents),
+        journal_entry: posted,
+        lock_date: lock_period ? end : this.getLockDate(c.id),
+      };
+    });
+  }
+  /** Post opening / conversion balances as a balanced journal entry. */
+  postOpeningBalances(clientRef, { date, balances, memo = "Opening / conversion balances", reference = "OPENING" } = {}) {
+    const c = this.getClient(clientRef);
+    const d = checkDate(date);
+    this.checkLockDate(c.id, d, { action: "post opening balances" });
+    if (!Array.isArray(balances) || balances.length < 2) fail("Provide at least two balanced account lines for opening balances");
+    return this.#tx(() => {
+      const lines = balances.map((b) => ({
+        account: b.account,
+        description: b.description || "Opening balance",
+        debit: b.debit || 0,
+        credit: b.credit || 0,
+      }));
+      const draft = this.createDraft(c.id, { date: d, memo, reference, lines, source_type: "opening_balance" });
+      const posted = this.postEntry(c.id, draft.entry_no);
+      this.addAuditNote(c.id, { entity_type: "client", entity_id: c.id, kind: "system", body: `Posted opening balances dated ${d} (entry #${posted.entry_no})` });
+      return { posted: true, date: d, journal_entry: posted };
+    });
   }
 }

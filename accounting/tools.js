@@ -253,6 +253,11 @@ export const TOOLS = [
   { name: "save_saved_report", description: "Save a custom report definition on the server.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, name: { type: "string" }, tab: { type: "string" }, status: { type: "string" }, from: { type: "string" }, to: { type: "string" }, compare: { type: "string" }, mode: { type: "string" } }, required: ["client", "name", "tab"] } },
   { name: "delete_saved_report", description: "Delete a saved custom report.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" } }, required: ["client", "id"] } },
   { name: "setup_guide_status", description: "Setup guide progress.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" } }, required: ["client"] } },
+  { name: "close_financial_year", description: "Close a financial year by rolling income and expense balances into Retained Earnings.", inputSchema: { type: "object", properties: { client: { type: "string" }, year_end: { type: "string", description: "YYYY-MM-DD" }, retained_earnings_account: { type: "string" }, lock_period: { type: "boolean" }, memo: { type: "string" } }, required: ["client", "year_end"] } },
+  { name: "post_opening_balances", description: "Post balanced opening / conversion balances on a conversion date.", inputSchema: { type: "object", properties: { client: { type: "string" }, date: { type: "string", description: "YYYY-MM-DD" }, balances: { type: "array" }, memo: { type: "string" }, reference: { type: "string" } }, required: ["client", "date", "balances"] } },
+  { name: "set_fx_rate", description: "Set a dated exchange rate (1 foreign unit = rate base units).", inputSchema: { type: "object", properties: { client: { type: "string" }, currency: { type: "string" }, date: { type: "string" }, rate: { type: "number" } }, required: ["client", "currency", "rate"] } },
+  { name: "get_fx_rate", description: "Look up the effective exchange rate for a currency as of a date.", inputSchema: { type: "object", properties: { client: { type: "string" }, currency: { type: "string" }, date: { type: "string" } }, required: ["client", "currency"] } },
+  { name: "revalue_foreign_currency", description: "Preview or post period-end unrealized FX revaluation for open foreign-currency AR/AP.", inputSchema: { type: "object", properties: { client: { type: "string" }, as_of: { type: "string" }, rates: { type: "object" }, post: { type: "boolean" }, auto_reverse_date: { type: "string" }, memo: { type: "string" } }, required: ["client", "as_of"] } },
 ];
 
 export function callTool(ledger, name, a = {}) {
@@ -274,6 +279,8 @@ export function callTool(ledger, name, a = {}) {
     case "trial_balance": return ledger.trialBalance(a.client, a);
     case "profit_and_loss": return (a && String(a.basis || "").toLowerCase() === "cash") ? mods(ledger).xero.profit_and_loss_cash(a.client, a) : ledger.profitAndLoss(a.client, a);
     case "balance_sheet": return ledger.balanceSheet(a.client, a);
+    case "close_financial_year": return ledger.closeFinancialYear(a.client, a);
+    case "post_opening_balances": return ledger.postOpeningBalances(a.client, a);
     // contacts
     case "add_contact": return mods(ledger).trade.addContact(a.client, a.name, a.type, a);
     case "list_contacts": return mods(ledger).trade.listContacts(a.client, a);
@@ -417,6 +424,9 @@ export function callTool(ledger, name, a = {}) {
     case "set_homepage_widgets": return mods(ledger).xero.set_homepage_widgets(a.client, a.widgets || []);
     case "list_currencies": return mods(ledger).xero.list_currencies(a.client);
     case "add_currency": return mods(ledger).xero.add_currency(a.client, a);
+    case "set_fx_rate": return mods(ledger).xero.set_fx_rate(a.client, a);
+    case "get_fx_rate": return mods(ledger).xero.get_fx_rate(a.client, a);
+    case "revalue_foreign_currency": return mods(ledger).xero.revalue_foreign_currency(a.client, a);
     case "sales_tax_report": return mods(ledger).xero.sales_tax_report(a.client, a);
     case "business_snapshot": return mods(ledger).xero.business_snapshot(a.client, a);
     case "cash_summary": return mods(ledger).xero.cash_summary(a.client, a);

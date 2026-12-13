@@ -187,8 +187,28 @@ export function ensureAccountingUpgrade(db, { dbFile } = {}) {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_audit_notes_entity ON audit_notes(client_id, entity_type, entity_id);
+    CREATE TABLE IF NOT EXISTS action_audit_log (
+      id INTEGER PRIMARY KEY,
+      client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+      action TEXT NOT NULL,
+      actor_id TEXT,
+      actor_name TEXT,
+      actor_role TEXT,
+      source TEXT NOT NULL DEFAULT 'web',
+      summary TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_action_audit_log_client ON action_audit_log(client_id, id DESC);
   `);
-  meta.tables_created.push("audit_notes");
+  meta.tables_created.push("audit_notes", "action_audit_log");
+  for (const [col, def] of [
+    ["actor_id", "TEXT"],
+    ["actor_name", "TEXT"],
+    ["actor_role", "TEXT"],
+    ["source", "TEXT NOT NULL DEFAULT 'system'"],
+  ]) {
+    if (ensureColumn(db, "audit_notes", col, def)) meta.columns_added.push(`audit_notes.${col}`);
+  }
 
   // ---- bank statement lines: payee + discuss ----
   for (const [col, def] of [
@@ -420,8 +440,27 @@ export function ensureAccountingUpgrade(db, { dbFile } = {}) {
     if (ensureColumn(db, "org_settings", col, def)) meta.columns_added.push("org_settings." + col);
   }
   if (ensureColumn(db, "documents", "tax_mode", "TEXT NOT NULL DEFAULT 'none'")) meta.columns_added.push("documents.tax_mode");
+  if (ensureColumn(db, "documents", "currency", "TEXT")) meta.columns_added.push("documents.currency");
+  if (ensureColumn(db, "documents", "fx_rate", "REAL NOT NULL DEFAULT 1")) meta.columns_added.push("documents.fx_rate");
+  if (ensureColumn(db, "documents", "foreign_total_cents", "INTEGER")) meta.columns_added.push("documents.foreign_total_cents");
   if (ensureColumn(db, "document_lines", "tax_rate_id", "INTEGER")) meta.columns_added.push("document_lines.tax_rate_id");
   if (ensureColumn(db, "document_lines", "tax_amount", "INTEGER NOT NULL DEFAULT 0")) meta.columns_added.push("document_lines.tax_amount");
+  if (ensureColumn(db, "document_payments", "fx_rate", "REAL NOT NULL DEFAULT 1")) meta.columns_added.push("document_payments.fx_rate");
+  if (ensureColumn(db, "document_payments", "foreign_amount_cents", "INTEGER")) meta.columns_added.push("document_payments.foreign_amount_cents");
+  if (ensureColumn(db, "document_payments", "fx_gain_loss_cents", "INTEGER NOT NULL DEFAULT 0")) meta.columns_added.push("document_payments.fx_gain_loss_cents");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS fx_rates (
+      id INTEGER PRIMARY KEY,
+      client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+      currency TEXT NOT NULL,
+      rate_date TEXT NOT NULL,
+      rate REAL NOT NULL CHECK (rate > 0),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE (client_id, currency, rate_date)
+    );
+    CREATE INDEX IF NOT EXISTS idx_fx_rates_lookup ON fx_rates(client_id, currency, rate_date DESC);
+  `);
+  meta.tables_created.push("fx_rates");
   db.exec(`
     CREATE TABLE IF NOT EXISTS tax_components (
       id INTEGER PRIMARY KEY,

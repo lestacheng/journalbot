@@ -558,10 +558,19 @@ function closeInvoicePreview() {
 async function openInvoicePreview(number) {
   let panel = document.getElementById('invoicePreviewPanel');
   if (!panel) {
-    document.body.insertAdjacentHTML('beforeend', '<div id="invoicePreviewOverlay" class="invoice-preview-overlay"></div><aside id="invoicePreviewPanel" class="invoice-preview-panel" role="dialog" aria-label="Invoice preview" aria-hidden="true"><div class="invoice-preview-toolbar"><button type="button" class="invoice-preview-close" aria-label="Close invoice preview">×</button></div><div class="invoice-preview-document"></div></aside>');
+    document.body.insertAdjacentHTML('beforeend', '<div id="invoicePreviewOverlay" class="invoice-preview-overlay"></div><aside id="invoicePreviewPanel" class="invoice-preview-panel" role="dialog" aria-label="Invoice preview" aria-hidden="true"><div class="invoice-preview-toolbar" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><button type="button" class="btn small" data-invoice-print>Print / PDF</button><button type="button" class="invoice-preview-close" aria-label="Close invoice preview">×</button></div><div class="invoice-preview-document"></div></aside>');
     panel = document.getElementById('invoicePreviewPanel');
     document.getElementById('invoicePreviewOverlay').addEventListener('click', closeInvoicePreview);
     panel.querySelector('.invoice-preview-close').addEventListener('click', closeInvoicePreview);
+    panel.querySelector('[data-invoice-print]')?.addEventListener('click', () => {
+      const html = panel.querySelector('.invoice-preview-document')?.innerHTML || '';
+      const w = window.open('', '_blank', 'width=860,height=960');
+      if (!w) { window.print(); return; }
+      w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Invoice</title><style>body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;color:#0f172a;padding:32px;max-width:780px;margin:0 auto}table{width:100%;border-collapse:collapse;margin:18px 0;border-top:3px solid #1677cf}th,td{padding:8px 10px;border-bottom:1px solid #e2e8f0;text-align:left}th:last-child,td:last-child{text-align:right}.invoice-preview-meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:16px 0;padding:12px;background:#f8fafc;border-radius:8px}.invoice-preview-meta span{display:block;font-size:11px;color:#64748b}.invoice-preview-totals{margin-left:auto;max-width:280px;display:grid;gap:6px}.invoice-preview-totals>div{display:flex;justify-content:space-between}.invoice-preview-totals .due{font-weight:700;font-size:16px;border-top:1px solid #cbd5e1;padding-top:6px}@media print{body{padding:0}}</style></head><body>' + html + '</body></html>');
+      w.document.close();
+      w.focus();
+      w.print();
+    });
   }
   const version = ++invoicePreviewVersion;
   const documentView = panel.querySelector('.invoice-preview-document');
@@ -1109,7 +1118,11 @@ document.addEventListener('click', async event => {
     try {
       const quotes = await api('list_quotes', {client:clientId()});
       const columns = ['number','contact','date','expiry_date','memo','tax_mode','lines'];
-      const quoteCell = value => '"' + String(value ?? '').replaceAll('"','""') + '"';
+      const quoteCell = value => {
+        let s = String(value ?? '');
+        if (/^[=+@\t\r]|^-(?!\d+(\.\d+)?$)/.test(s)) s = "'" + s;
+        return '"' + s.replaceAll('"','""') + '"';
+      };
       const csv = [columns.join(','), ...quotes.map(q => columns.map(key => quoteCell(key === 'lines' ? JSON.stringify(q.lines) : q[key])).join(','))].join('\r\n');
       const url = URL.createObjectURL(new Blob(['\ufeff' + csv], {type:'text/csv;charset=utf-8'}));
       const link = document.createElement('a'); link.href = url; link.download = 'quotes.csv'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -1471,8 +1484,11 @@ document.addEventListener("click", (ev) => {
   }
   const exp = ev.target.closest('[data-ios-export]');
   if (exp) {
-    ev.preventDefault();
-    showNotice("Export downloads are not available yet.", false);
+    const kind = exp.getAttribute('data-ios-export') || '';
+    if (['invoices', 'credit-notes', 'repeating-invoices', 'sales'].includes(kind) || !kind) {
+      ev.preventDefault();
+      showNotice("Export downloads are not available yet.", false);
+    }
   }
 }, true);
 

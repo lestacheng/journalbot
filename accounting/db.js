@@ -11,6 +11,8 @@ export const ACCOUNT_TYPES = ["asset", "liability", "equity", "income", "expense
 export function openDb(file = process.env.JOURNALBOT_DB || "/data/journalbot/accounting.db") {
   if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
+  if (file !== ":memory:") db.exec("PRAGMA journal_mode = WAL;");
+  db.exec("PRAGMA busy_timeout = 5000;");
   db.exec("PRAGMA foreign_keys = ON;");
   db.exec(`
     CREATE TABLE IF NOT EXISTS clients (

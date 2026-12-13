@@ -98,7 +98,6 @@ export function routeInbound(store, waMessage) {
     };
   }
 
-  if (typeof store.isVerified === 'function') return { action:"chat", phone, text:text || (image ? "Please analyze this image." : "Please analyze this document."), image:!!image, document:!!document, video:!!video };
   if (store.allowlistEmpty()) {
     return { action: "ignore", reason: "allowlist-empty" };
   }
@@ -107,5 +106,5 @@ export function routeInbound(store, waMessage) {
     return { action: "ignore", reason: "not-allowed" };
   }
 
-  return { action: "chat", phone, text: text || (image ? "Please analyze this image." : "Please analyze this document."), image: Boolean(image), document: Boolean(document) };
+  return { action: "chat", phone, text: text || (image ? "Please analyze this image." : "Please analyze this document."), image: Boolean(image), document: Boolean(document), video: Boolean(video) };
 }

@@ -144,6 +144,7 @@ export class BankRec {
       const ins = this.db.prepare("INSERT INTO bank_statement_lines (client_id, bank_account_id, date, description, reference, money_in, money_out) VALUES (?,?,?,?,?,?,?)");
       const seenInBatch = new Set();
       for (const p of prepared) {
+        this.ledger.checkLockDate(c.id, p.date, { action: "add bank statement line" });
         const key = JSON.stringify(p);
         const exists = dup.get(c.id, bank.id, p.date, p.description, p.reference, p.money_in, p.money_out);
         if (!allow_duplicates && (exists || seenInBatch.has(key))) { skipped.push({ ...this.#fmtStmt(p), reason: "already recorded" }); continue; }
@@ -235,28 +236,34 @@ export class BankRec {
     const c = this.ledger.getClient(clientRef);
     const bank = this.#bank(c.id, bank_account);
     const s = this.#getStmt(c.id, bank.id, statement_line);
+    this.ledger.checkLockDate(c.id, s.date, { action: "match bank statement line" });
     if (s.journal_line_id) fail(`Bank statement line ${s.id} is already matched. Unmatch it first to change the match.`);
     const b = this.#findBook(c.id, bank.id, { journal_line_id, journal_entry, journal_line });
     if (b.statement_line_id) fail(`Journal entry #${b.entry_no} (line ${b.line_no}) is already matched to bank statement line ${b.statement_line_id}`);
     if (s.money_in !== b.debit || s.money_out !== b.credit) {
       fail(`The amounts do not agree: statement line ${s.id} is ${money2(s)}, book line (entry #${b.entry_no}) is ${money2(b)}. Only the same amount in the same direction can be matched.`);
     }
-    this.db.prepare("INSERT INTO bank_matches (statement_line_id, journal_line_id, method) VALUES (?,?,?)").run(s.id, b.journal_line_id, method);
-    const amt = this.#stmtAmount(s);
-    this.db.prepare("INSERT OR REPLACE INTO bank_match_allocations (statement_line_id, journal_line_id, amount, method) VALUES (?,?,?,?)")
-      .run(s.id, b.journal_line_id, amt, method);
-    return { matched: true, method, statement_line: this.#fmtStmt(s), book_line: this.#fmtBook(b),
-      days_apart: daysApart(s.date, b.date) || undefined };
+    return this.ledger.transaction(() => {
+      this.db.prepare("INSERT INTO bank_matches (statement_line_id, journal_line_id, method) VALUES (?,?,?)").run(s.id, b.journal_line_id, method);
+      const amt = this.#stmtAmount(s);
+      this.db.prepare("INSERT OR REPLACE INTO bank_match_allocations (statement_line_id, journal_line_id, amount, method) VALUES (?,?,?,?)")
+        .run(s.id, b.journal_line_id, amt, method);
+      return { matched: true, method, statement_line: this.#fmtStmt(s), book_line: this.#fmtBook(b),
+        days_apart: daysApart(s.date, b.date) || undefined };
+    });
   }
 
   unmatch(clientRef, { bank_account, statement_line }) {
     const c = this.ledger.getClient(clientRef);
     const bank = this.#bank(c.id, bank_account);
     const s = this.#getStmt(c.id, bank.id, statement_line);
+    this.ledger.checkLockDate(c.id, s.date, { action: "unmatch bank statement line" });
     if (!s.journal_line_id && !(this.allocatedToStatement(s.id) > 0)) fail(`Bank statement line ${s.id} is not matched`);
-    this.db.prepare("DELETE FROM bank_matches WHERE statement_line_id=?").run(s.id);
-    this.db.prepare("DELETE FROM bank_match_allocations WHERE statement_line_id=?").run(s.id);
-    return { unmatched: true, statement_line: this.#fmtStmt(s) };
+    return this.ledger.transaction(() => {
+      this.db.prepare("DELETE FROM bank_matches WHERE statement_line_id=?").run(s.id);
+      this.db.prepare("DELETE FROM bank_match_allocations WHERE statement_line_id=?").run(s.id);
+      return { unmatched: true, statement_line: this.#fmtStmt(s) };
+    });
   }
 
   /** Auto-match: exact amount and direction, dates the same or within `days` days, and only when unambiguous on both sides. */
@@ -294,14 +301,16 @@ export class BankRec {
   }
 
   /** Reconciliation report as of a date. */
-  report(clientRef, { bank_account, as_of, statement_closing_balance } = {}) {
+  report(clientRef, { bank_account, as_of, statement_closing_balance, opening_statement_balance } = {}) {
     const c = this.ledger.getClient(clientRef);
     const bank = this.#bank(c.id, bank_account);
     const asOf = as_of ? checkDate(as_of) : today();
     const books = this.#bookLines(c.id, bank.id, asOf);
     const stmts = this.#stmtLines(c.id, bank.id, asOf);
     const bookBal = books.reduce((s, b) => s + b.debit - b.credit, 0);
-    const stmtTotal = stmts.reduce((s, x) => s + x.money_in - x.money_out, 0);
+    const openingCents = (opening_statement_balance !== undefined && opening_statement_balance !== null && opening_statement_balance !== "")
+      ? parseAmount(opening_statement_balance) : 0;
+    const stmtTotal = openingCents + stmts.reduce((s, x) => s + x.money_in - x.money_out, 0);
     const allocations = this.db.prepare(`SELECT a.statement_line_id, a.journal_line_id, a.amount
       FROM bank_match_allocations a JOIN bank_statement_lines s ON s.id=a.statement_line_id
       JOIN journal_lines l ON l.id=a.journal_line_id JOIN journal_entries e ON e.id=l.entry_id
@@ -324,6 +333,7 @@ export class BankRec {
       report: "Bank reconciliation",
       client: c.name, currency: c.currency, bank_account: `${bank.code} ${bank.name}`, as_of: asOf,
       balance_per_books: fromCents(bookBal),
+      ...(openingCents ? { opening_statement_balance: fromCents(openingCents) } : {}),
       balance_per_bank_statement: fromCents(stmtTotal),
       difference_books_minus_statement: fromCents(difference),
       matched_items: matchedCount,
@@ -356,6 +366,7 @@ export class BankRec {
     const c = this.ledger.getClient(clientRef);
     const bank = this.#bank(c.id, bank_account);
     const s = this.#getStmt(c.id, bank.id, statement_line);
+    this.ledger.checkLockDate(c.id, s.date, { action: "reconcile bank statement line" });
     const target = this.#stmtAmount(s);
     let already = this.allocatedToStatement(s.id);
     return this.ledger.transaction(() => {
@@ -384,24 +395,19 @@ export class BankRec {
       for (const adj of adjustments) {
         const amt = toCents(adj.amount);
         const side = adj.side || "fee";
-        const lines = s.money_in > 0
-          ? (side === "fee" || side === "minor_out"
-            ? [{ account: adj.account || "5500", debit: fromCents(amt), description: adj.description || "Bank fee" },
-               { account: bank.code, credit: fromCents(amt), description: adj.description || "Bank fee" }]
-            : [{ account: bank.code, debit: fromCents(amt), description: adj.description || "Adjustment" },
-               { account: adj.account || "4900", credit: fromCents(amt), description: adj.description || "Adjustment" }])
-          : (side === "fee" || side === "minor_out"
-            ? [{ account: adj.account || "5500", debit: fromCents(amt), description: adj.description || "Bank fee" },
-               { account: bank.code, credit: fromCents(amt), description: adj.description || "Bank fee" }]
-            : [{ account: bank.code, debit: fromCents(amt), description: adj.description || "Adjustment" },
-               { account: adj.account || "4900", credit: fromCents(amt), description: adj.description || "Adjustment" }]);
-        // For money_out statement, fee increases expense and reduces bank further — allocate the bank leg
-        const draft = this.ledger.createDraft(c.id, { date: s.date, memo: adj.description || "Bank adjustment", reference: s.reference || "", lines, source_type: "bank_spend" });
+        const isOut = side === "fee" || side === "minor_out";
+        const lines = isOut
+          ? [{ account: adj.account || "5500", debit: fromCents(amt), description: adj.description || "Bank fee" },
+             { account: bank.code, credit: fromCents(amt), description: adj.description || "Bank fee" }]
+          : [{ account: bank.code, debit: fromCents(amt), description: adj.description || "Adjustment" },
+             { account: adj.account || "4900", credit: fromCents(amt), description: adj.description || "Adjustment" }];
+        const draft = this.ledger.createDraft(c.id, { date: s.date, memo: adj.description || "Bank adjustment", reference: s.reference || "", lines, source_type: isOut ? "bank_spend" : "bank_receive" });
         const posted = this.ledger.postEntry(c.id, draft.entry_no);
         const book = this.#findBook(c.id, bank.id, { journal_entry: posted.entry_no });
         this.db.prepare("INSERT INTO bank_match_allocations (statement_line_id, journal_line_id, amount, method) VALUES (?,?,?,'manual')")
           .run(s.id, book.journal_line_id, amt);
-        added += amt;
+        const sameDir = (s.money_in > 0 && !isOut) || (s.money_out > 0 && isOut);
+        added += sameDir ? amt : -amt;
       }
       for (const m of matches) {
         const b = this.#findBook(c.id, bank.id, m);

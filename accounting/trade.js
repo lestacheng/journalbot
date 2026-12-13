@@ -31,6 +31,56 @@ function positiveCents(amount, what = "amount") {
   return c;
 }
 
+/**
+ * Server-side GST/VAT/Sales tax calculation for a single line.
+ * Supports exclusive, inclusive, compound components, and non-recoverable input tax.
+ */
+export function computeLineTax(db, clientId, { amountCents, taxRateId = null, taxMode = "none", explicitTaxCents = null } = {}) {
+  let taxBasis = "none";
+  try {
+    const os = db.prepare("SELECT tax_basis FROM org_settings WHERE client_id=?").get(clientId);
+    if (os && os.tax_basis) taxBasis = String(os.tax_basis).toLowerCase();
+  } catch {}
+  if (taxMode === "none") {
+    return { netCents: amountCents, taxCents: 0, recoverableTaxCents: 0, nonRecoverableTaxCents: 0 };
+  }
+  if (taxBasis === "none" && !taxRateId && explicitTaxCents == null) {
+    return { netCents: amountCents, taxCents: 0, recoverableTaxCents: 0, nonRecoverableTaxCents: 0 };
+  }
+  if (!taxRateId) {
+    const taxCents = explicitTaxCents != null ? explicitTaxCents : 0;
+    return { netCents: amountCents, taxCents, recoverableTaxCents: taxCents, nonRecoverableTaxCents: 0 };
+  }
+  const rateRow = db.prepare("SELECT * FROM tax_rates WHERE id=? AND client_id=?").get(Number(taxRateId), clientId);
+  if (!rateRow) fail(`Tax rate #${taxRateId} not found`);
+  const comps = db.prepare("SELECT * FROM tax_components WHERE tax_rate_id=? ORDER BY sort_order, id").all(rateRow.id);
+  let effRate = 0;
+  let nonRecovEff = 0;
+  if (comps.length) {
+    for (const comp of comps) {
+      const r = Number(comp.rate) || 0;
+      const contrib = Number(comp.is_compound) ? r * (1 + effRate / 100) : r;
+      effRate += contrib;
+      if (Number(comp.non_recoverable)) nonRecovEff += contrib;
+    }
+  } else {
+    effRate = Number(rateRow.rate) || 0;
+  }
+  let netCents = amountCents;
+  let taxCents = 0;
+  if (taxMode === "inclusive" && effRate > 0) {
+    netCents = Math.round(amountCents / (1 + effRate / 100));
+    taxCents = amountCents - netCents;
+  } else {
+    netCents = amountCents;
+    taxCents = explicitTaxCents != null ? explicitTaxCents : Math.round(amountCents * effRate / 100);
+  }
+  const nonRecovRatio = effRate > 0 ? Math.min(1, Math.max(0, nonRecovEff / effRate)) : 0;
+  const nonRecoverableTaxCents = Math.round(taxCents * nonRecovRatio);
+  const recoverableTaxCents = taxCents - nonRecoverableTaxCents;
+  return { netCents, taxCents, recoverableTaxCents, nonRecoverableTaxCents };
+}
+
 export class Trade {
   /** ledger: the existing Ledger (journal entries, accounts, clients). */
   constructor(ledger) { this.ledger = ledger; this.db = ledger.db; }
@@ -115,7 +165,7 @@ export class Trade {
   }
   #unallocatedCredits(clientId, asOf, contactId = null, kind = null) {
     return this.db.prepare(`SELECT cn.id,cn.kind,cn.number,cn.date,cn.contact_id,ct.name AS contact_name,
-      COALESCE((SELECT SUM(amount) FROM credit_note_lines WHERE credit_note_id=cn.id),0) -
+      COALESCE((SELECT SUM(amount + COALESCE(tax_amount,0)) FROM credit_note_lines WHERE credit_note_id=cn.id),0) -
       COALESCE((SELECT SUM(amount) FROM credit_allocations WHERE credit_note_id=cn.id AND allocation_date<=? AND (removal_date IS NULL OR removal_date>?)),0) AS remaining
       FROM credit_notes cn JOIN contacts ct ON ct.id=cn.contact_id
       WHERE cn.client_id=? AND cn.date<=? AND cn.journal_entry_id IS NOT NULL
@@ -383,7 +433,13 @@ export class Trade {
       tax_mode: doc.tax_mode || "none",
       subtotal: fromCents(lines.reduce((sum, l) => sum + (Number(l.amount) || 0), 0)),
       tax_total: fromCents(lines.reduce((sum, l) => sum + (Number(l.tax_amount) || 0), 0)),
-      total: fromCents(total), paid: fromCents(paid), credited: fromCents(credited), outstanding: doc.status === "draft" ? undefined : fromCents(doc.status === "void" ? 0 : outstanding), currency: client.currency,
+      total: fromCents(total), paid: fromCents(paid), credited: fromCents(credited), outstanding: doc.status === "draft" ? undefined : fromCents(doc.status === "void" ? 0 : outstanding),
+      currency: client.currency,
+      ...(doc.currency && doc.currency !== client.currency ? {
+        document_currency: doc.currency,
+        fx_rate: Number(doc.fx_rate || 1),
+        foreign_total: doc.foreign_total_cents != null ? fromCents(doc.foreign_total_cents) : undefined,
+      } : {}),
       control_account: control ? `${control.code} ${control.name}` : undefined,
       journal_entry: this.#entryNo(doc.journal_entry_id), void_journal_entry: this.#entryNo(doc.void_entry_id), void_date: doc.void_date || undefined,
       credit_allocations: this.db.prepare('SELECT cn.number, a.amount, a.allocation_date, a.removal_date FROM credit_allocations a JOIN credit_notes cn ON cn.id=a.credit_note_id WHERE a.document_id=? ORDER BY a.id').all(doc.id).map(a=>({...a,amount:fromCents(a.amount)})),
@@ -421,7 +477,34 @@ export class Trade {
     if (!isPaymentAccount(a) && a.code !== "2200") fail(a.code + " " + a.name + " is not a bank or credit card account");
     return a;
   }
-  #writeDocLines(clientId, kind, docId, lines) {
+  #resolveFxRate(clientId, baseCurrency, currency, date, explicitRate) {
+    const cur = String(currency || baseCurrency).trim().toUpperCase();
+    if (cur === baseCurrency) return { currency: baseCurrency, fxRate: 1 };
+    if (explicitRate != null && explicitRate !== "") {
+      const r = Number(explicitRate);
+      if (!Number.isFinite(r) || r <= 0) fail(`Invalid exchange rate for ${cur}`);
+      return { currency: cur, fxRate: r };
+    }
+    try {
+      const dated = this.db.prepare("SELECT rate FROM fx_rates WHERE client_id=? AND currency=? AND rate_date<=? ORDER BY rate_date DESC LIMIT 1").get(clientId, cur, date);
+      if (dated && Number(dated.rate) > 0) return { currency: cur, fxRate: Number(dated.rate) };
+    } catch {}
+    try {
+      const fallback = this.db.prepare("SELECT rate FROM currencies WHERE client_id=? AND code=?").get(clientId, cur);
+      if (fallback && Number(fallback.rate) > 0) return { currency: cur, fxRate: Number(fallback.rate) };
+    } catch {}
+    fail(`No exchange rate configured for ${cur} on or before ${date}. Set a rate with set_fx_rate or pass fx_rate.`);
+  }
+  #ensureFxAccounts(clientId) {
+    const ensure = (code, name, type) => {
+      if (!this.db.prepare("SELECT id FROM accounts WHERE client_id=? AND code=?").get(clientId, code)) {
+        this.db.prepare("INSERT INTO accounts (client_id, code, name, type) VALUES (?,?,?,?)").run(clientId, code, name, type);
+      }
+    };
+    ensure("4910", "Foreign exchange gain", "income");
+    ensure("5910", "Foreign exchange loss", "expense");
+  }
+  #writeDocLines(clientId, kind, docId, lines, { taxMode = "none", fxRate = 1 } = {}) {
     const k = KINDS[kind];
     if (!Array.isArray(lines) || lines.length < 1) fail(`${an(k.label)} ${k.label.toLowerCase()} needs at least one line (description, ${k.lineType} account, amount)`);
     this.db.prepare("DELETE FROM document_lines WHERE document_id=?").run(docId);
@@ -432,30 +515,44 @@ export class Trade {
     if (hasUnitAmount) insertCols.push("unit_amount");
     if (hasTaxCols) insertCols.push("tax_rate_id", "tax_amount");
     const ins = this.db.prepare(`INSERT INTO document_lines (${insertCols.join(",")}) VALUES (${insertCols.map(() => "?").join(",")})`);
+    const allowedTypes = kind === "bill" ? ["expense", "asset", "liability"] : ["income", "liability"];
+    let foreignTotalCents = 0;
     lines.forEach((l, i) => {
       const a = this.#account(clientId, l.account, k.lineType);
       if (!a.active) fail(`Account ${a.code} ${a.name} is inactive`);
-      if (a.type !== k.lineType) fail(`Line ${i + 1}: ${a.code} ${a.name} is ${an(a.type)} ${a.type} account. ${k.label} lines should use ${an(k.lineType)} ${k.lineType} account.`);
-      const amt = positiveCents(l.amount, `amount on line ${i + 1}`);
+      if (!allowedTypes.includes(a.type)) fail(`Line ${i + 1}: ${a.code} ${a.name} is ${an(a.type)} ${a.type} account. ${k.label} lines must use ${allowedTypes.join(" or ")} accounts.`);
+      const rawAmt = positiveCents(l.amount, `amount on line ${i + 1}`);
       const qty = Number(l.quantity ?? 1);
-      const unitAmount = Number(l.unit_amount ?? l.price ?? (fromCents(amt) / (qty || 1)));
+      const unitAmount = Number(l.unit_amount ?? l.price ?? (fromCents(rawAmt) / (qty || 1)));
       if (!Number.isFinite(qty) || qty <= 0) fail(`Quantity on line ${i + 1} must be greater than zero`);
       if (!Number.isFinite(unitAmount) || unitAmount < 0) fail(`Unit price on line ${i + 1} must be zero or greater`);
-      let taxCents = 0; let taxRateId = null;
+      let taxRateId = null;
+      let explicitTaxCents = null;
       if (hasTaxCols) {
         taxRateId = l.tax_rate_id ? Number(l.tax_rate_id) : null;
-        if (l.tax_amount != null && l.tax_amount !== "") taxCents = Math.max(0, Math.round(Number(l.tax_amount) * 100));
+        if (l.tax_amount != null && l.tax_amount !== "") explicitTaxCents = toCents(l.tax_amount, `tax amount on line ${i + 1}`);
       }
-      const values = [docId, i + 1, String(l.description || ""), a.id, amt];
+      const effectiveMode = (taxMode === "none" && taxRateId) ? "exclusive" : taxMode;
+      const computed = computeLineTax(this.db, clientId, {
+        amountCents: rawAmt,
+        taxRateId,
+        taxMode: effectiveMode,
+        explicitTaxCents,
+      });
+      foreignTotalCents += computed.netCents + computed.taxCents;
+      const baseNetCents = fxRate === 1 ? computed.netCents : Math.round(computed.netCents * fxRate);
+      const baseTaxCents = fxRate === 1 ? computed.taxCents : Math.round(computed.taxCents * fxRate);
+      const values = [docId, i + 1, String(l.description || ""), a.id, baseNetCents];
       if (hasQuantity) values.push(qty);
       if (hasUnitAmount) values.push(Math.round(unitAmount * 100) / 100);
-      if (hasTaxCols) values.push(taxRateId, taxCents);
+      if (hasTaxCols) values.push(taxRateId, baseTaxCents);
       ins.run(...values);
     });
+    return { foreignTotalCents };
   }
 
   /** Create a DRAFT invoice or bill. Nothing is posted to the journal until it is issued. */
-  createDraft(clientRef, kind, { contact, number, date, due_date, memo = "", lines, control_account, tax_mode }) {
+  createDraft(clientRef, kind, { contact, number, date, due_date, memo = "", lines, control_account, tax_mode, currency, fx_rate }) {
     const k = KINDS[kind];
     const c = this.ledger.getClient(clientRef);
     checkDate(date);
@@ -470,18 +567,27 @@ export class Trade {
       else if (taxMode === "tax inclusive" || taxMode === "inclusive") taxMode = "inclusive";
       else if (taxMode === "no tax" || taxMode === "none") taxMode = "none";
       else if (!["exclusive","inclusive","none"].includes(taxMode)) taxMode = "none";
-      let hasTaxMode = false; try { hasTaxMode = this.db.prepare("PRAGMA table_info(documents)").all().map(c => c.name).includes("tax_mode"); } catch (e) {}
+      const fx = this.#resolveFxRate(c.id, c.currency, currency, date, fx_rate);
+      let docCols = []; try { docCols = this.db.prepare("PRAGMA table_info(documents)").all().map(col => col.name); } catch (e) {}
+      const hasTaxMode = docCols.includes("tax_mode");
+      const hasFxCols = docCols.includes("currency") && docCols.includes("fx_rate") && docCols.includes("foreign_total_cents");
       const { lastInsertRowid } = hasTaxMode
         ? this.db.prepare("INSERT INTO documents (client_id, kind, number, contact_id, date, due_date, memo, control_account_id, tax_mode) VALUES (?,?,?,?,?,?,?,?,?)")
             .run(c.id, kind, number, ct.id, date, due_date || null, String(memo || ""), control.id, taxMode)
         : this.db.prepare("INSERT INTO documents (client_id, kind, number, contact_id, date, due_date, memo, control_account_id) VALUES (?,?,?,?,?,?,?,?)")
             .run(c.id, kind, number, ct.id, date, due_date || null, String(memo || ""), control.id);
-      this.#writeDocLines(c.id, kind, Number(lastInsertRowid), lines);
+      const docId = Number(lastInsertRowid);
+      const { foreignTotalCents } = this.#writeDocLines(c.id, kind, docId, lines, { taxMode, fxRate: fx.fxRate });
+      if (hasFxCols) {
+        const isForeign = fx.currency !== c.currency;
+        this.db.prepare("UPDATE documents SET currency=?, fx_rate=?, foreign_total_cents=? WHERE id=?")
+          .run(isForeign ? fx.currency : null, fx.fxRate, isForeign ? foreignTotalCents : null, docId);
+      }
       return { ...this.#format(this.#docRow(c.id, kind, number), c),
         next_step: `This is a draft, so nothing is in the books yet. Show it to the person; call ${kind === "invoice" ? "issue_invoice" : "issue_bill"} only after they approve.` };
     });
   }
-  updateDraft(clientRef, kind, number, { contact, date, due_date, memo, lines, control_account, tax_mode }) {
+  updateDraft(clientRef, kind, number, { contact, date, due_date, memo, lines, control_account, tax_mode, currency, fx_rate }) {
     const k = KINDS[kind];
     const c = this.ledger.getClient(clientRef);
     const d = this.#docRow(c.id, kind, number);
@@ -496,15 +602,25 @@ export class Trade {
       const after = this.#docRow(c.id, kind, number);
       if (after.due_date && after.due_date < after.date) fail(`The due date ${after.due_date} is before the ${k.label.toLowerCase()} date ${after.date}`);
       if (memo !== undefined) this.db.prepare("UPDATE documents SET memo=? WHERE id=?").run(String(memo), d.id);
+      let activeTaxMode = after.tax_mode || "none";
       if (tax_mode !== undefined) {
         let tm = String(tax_mode || "none").toLowerCase();
         if (tm === "tax exclusive" || tm === "exclusive") tm = "exclusive";
         else if (tm === "tax inclusive" || tm === "inclusive") tm = "inclusive";
         else if (tm === "no tax" || tm === "none") tm = "none";
+        activeTaxMode = tm;
         try { this.db.prepare("UPDATE documents SET tax_mode=? WHERE id=?").run(tm, d.id); } catch (e) {}
       }
       if (control_account !== undefined) { const ctl = this.#controlAccount(c.id, kind, control_account); this.db.prepare("UPDATE documents SET control_account_id=? WHERE id=?").run(ctl.id, d.id); }
-      if (lines !== undefined) this.#writeDocLines(c.id, kind, d.id, lines);
+      const fx = this.#resolveFxRate(c.id, c.currency, currency !== undefined ? currency : (after.currency || c.currency), after.date, fx_rate !== undefined ? fx_rate : (currency !== undefined ? undefined : after.fx_rate));
+      if (lines !== undefined) {
+        const { foreignTotalCents } = this.#writeDocLines(c.id, kind, d.id, lines, { taxMode: activeTaxMode, fxRate: fx.fxRate });
+        try {
+          const isForeign = fx.currency !== c.currency;
+          this.db.prepare("UPDATE documents SET currency=?, fx_rate=?, foreign_total_cents=? WHERE id=?")
+            .run(isForeign ? fx.currency : null, fx.fxRate, isForeign ? foreignTotalCents : null, d.id);
+        } catch {}
+      }
       return this.#format(this.#docRow(c.id, kind, number), c);
     });
   }
@@ -539,11 +655,28 @@ export class Trade {
     } catch (e) {}
     let taxTotal = 0;
     try { taxTotal = this.db.prepare("SELECT COALESCE(SUM(tax_amount),0) AS t FROM document_lines WHERE document_id=?").get(d.id).t || 0; } catch (e) { taxTotal = 0; }
-    if (taxBasis === "none") taxTotal = 0;
     let netOnly = 0;
     try { netOnly = this.db.prepare("SELECT COALESCE(SUM(amount),0) AS t FROM document_lines WHERE document_id=?").get(d.id).t || 0; } catch (e) { netOnly = Math.max(0, total - taxTotal); }
     const gross = netOnly + taxTotal;
-    if (taxTotal > 0) {
+    // For bills, split recoverable vs non-recoverable input tax (non-recoverable is expensed to the line account)
+    let recoverableTaxTotal = taxTotal;
+    const billPostingLines = [];
+    if (kind === "bill") {
+      recoverableTaxTotal = 0;
+      for (const l of lines) {
+        const lineTax = Number(l.tax_amount || 0);
+        let nonRecov = 0;
+        if (lineTax > 0 && l.tax_rate_id) {
+          const calc = computeLineTax(this.db, c.id, { amountCents: l.amount, taxRateId: l.tax_rate_id, taxMode: "exclusive", explicitTaxCents: lineTax });
+          nonRecov = calc.nonRecoverableTaxCents;
+          recoverableTaxTotal += calc.recoverableTaxCents;
+        } else {
+          recoverableTaxTotal += lineTax;
+        }
+        billPostingLines.push({ account: l.code, debit: fromCents(l.amount + nonRecov), description: l.description });
+      }
+    }
+    if (recoverableTaxTotal > 0) {
       try { this.ledger.getAccount(c.id, taxAccount); }
       catch (e) { this.db.prepare("INSERT INTO accounts (client_id, code, name, type) VALUES (?,?,?,?)").run(c.id, taxAccount, "Sales tax / GST control", "liability"); }
     }
@@ -554,8 +687,8 @@ export class Trade {
           ...(taxTotal > 0 ? [{ account: taxAccount, credit: fromCents(taxTotal), description: "Sales tax" }] : []),
         ]
       : [
-          ...lines.map((l) => ({ account: l.code, debit: fromCents(l.amount), description: l.description })),
-          ...(taxTotal > 0 ? [{ account: taxAccount, debit: fromCents(taxTotal), description: "Purchase tax" }] : []),
+          ...billPostingLines,
+          ...(recoverableTaxTotal > 0 ? [{ account: taxAccount, debit: fromCents(recoverableTaxTotal), description: "Purchase tax" }] : []),
           { account: control, credit: fromCents(gross), description: d.contact_name },
         ];
     return this.ledger.transaction(() => {
@@ -566,8 +699,8 @@ export class Trade {
     });
   }
 
-  /** Record money received for an invoice / paid for a bill. Posts the journal entry; part payments allowed. */
-  recordPayment(clientRef, kind, number, { date, amount, bank_account, reference = "", allow_overpayment = false }) {
+  /** Record money received for an invoice / paid for a bill. Posts the journal entry; part payments and FX realized gain/loss supported. */
+  recordPayment(clientRef, kind, number, { date, amount, foreign_amount, fx_rate, bank_account, reference = "", allow_overpayment = false }) {
     const k = KINDS[kind];
     const c = this.ledger.getClient(clientRef);
     const d = this.#docRow(c.id, kind, number);
@@ -578,7 +711,24 @@ export class Trade {
     if (date < d.date) fail("The payment date " + date + " is before the " + k.label.toLowerCase() + " date " + d.date);
     const latestCreditChange = this.db.prepare('SELECT MAX(dt) AS date FROM (SELECT COALESCE(removal_date,allocation_date) AS dt FROM credit_allocations WHERE document_id=? UNION ALL SELECT COALESCE(removal_date,allocation_date) FROM overpayment_allocations WHERE document_id=? UNION ALL SELECT COALESCE(removal_date,allocation_date) FROM advance_allocations WHERE document_id=?)').get(d.id,d.id,d.id).date;
     if (latestCreditChange && date < latestCreditChange) fail('The payment date cannot be before a credit allocation or removal already recorded for this document.');
-    const cents = positiveCents(amount, "payment amount");
+
+    const isForeign = Boolean(d.currency && d.currency !== c.currency);
+    const docFxRate = Number(d.fx_rate || 1);
+    let cents, bankCents, payFxRate = 1, foreignCents = null, fxGainLossCents = 0;
+    if (isForeign && (foreign_amount != null || fx_rate != null)) {
+      const fx = this.#resolveFxRate(c.id, c.currency, d.currency, date, fx_rate);
+      payFxRate = fx.fxRate;
+      foreignCents = positiveCents(foreign_amount != null ? foreign_amount : amount, "payment amount");
+      // Booked carrying amount in base currency (exact AR/AP reduction)
+      cents = Math.round(foreignCents * docFxRate);
+      // Actual cash settled in base currency at payment-date FX rate
+      bankCents = Math.round(foreignCents * payFxRate);
+      fxGainLossCents = kind === "invoice" ? (bankCents - cents) : (cents - bankCents);
+    } else {
+      cents = positiveCents(amount, "payment amount");
+      bankCents = cents;
+    }
+
     const { outstanding } = this.#outstanding(d);
     if (outstanding < 0) fail('The document balance is inconsistent; correct its allocations first.');
     const excess = Math.max(0, cents - outstanding);
@@ -586,16 +736,35 @@ export class Trade {
     const bank = this.#bankAccount(c.id, bank_account);
     const control = this.db.prepare("SELECT code FROM accounts WHERE id=?").get(d.control_account_id).code;
     const memo = `${kind === "invoice" ? "Payment received" : "Payment made"}: ${k.label} ${d.number} - ${d.contact_name}`;
+    if (fxGainLossCents !== 0) this.#ensureFxAccounts(c.id);
     const jl = kind === "invoice"
-      ? [{ account: bank.code, debit: fromCents(cents), description: d.contact_name }, { account: control, credit: fromCents(cents), description: d.number }]
-      : [{ account: control, debit: fromCents(cents), description: d.number }, { account: bank.code, credit: fromCents(cents), description: d.contact_name }];
+      ? [
+          { account: bank.code, debit: fromCents(bankCents), description: d.contact_name },
+          { account: control, credit: fromCents(cents), description: d.number },
+          ...(fxGainLossCents > 0 ? [{ account: "4910", credit: fromCents(fxGainLossCents), description: `Realized FX gain on ${d.number}` }] : []),
+          ...(fxGainLossCents < 0 ? [{ account: "5910", debit: fromCents(-fxGainLossCents), description: `Realized FX loss on ${d.number}` }] : []),
+        ]
+      : [
+          { account: control, debit: fromCents(cents), description: d.number },
+          { account: bank.code, credit: fromCents(bankCents), description: d.contact_name },
+          ...(fxGainLossCents > 0 ? [{ account: "4910", credit: fromCents(fxGainLossCents), description: `Realized FX gain on ${d.number}` }] : []),
+          ...(fxGainLossCents < 0 ? [{ account: "5910", debit: fromCents(-fxGainLossCents), description: `Realized FX loss on ${d.number}` }] : []),
+        ];
     return this.ledger.transaction(() => {
       const draft = this.ledger.createDraft(c.id, { date, memo, reference: String(reference || d.number), lines: jl });
       const posted = this.ledger.postEntry(c.id, draft.entry_no);
       const payment = this.db.prepare("INSERT INTO document_payments (document_id, date, amount, bank_account_id, reference, journal_entry_id) VALUES (?,?,?,?,?,?)")
         .run(d.id, date, cents, bank.id, String(reference || ""), this.#entryId(c.id, posted.entry_no));
+      try {
+        this.db.prepare("UPDATE document_payments SET fx_rate=?, foreign_amount_cents=?, fx_gain_loss_cents=? WHERE id=?")
+          .run(payFxRate, foreignCents, fxGainLossCents, payment.lastInsertRowid);
+      } catch {}
       if (excess) this.db.prepare('INSERT INTO payment_overpayments(payment_id,amount) VALUES(?,?)').run(payment.lastInsertRowid,excess);
-      return { ...this.#format(this.#docRow(c.id, kind, number), c), payment_journal_entry: posted };
+      return {
+        ...this.#format(this.#docRow(c.id, kind, number), c),
+        payment_journal_entry: posted,
+        ...(fxGainLossCents !== 0 ? { realized_fx_gain_loss: fromCents(fxGainLossCents) } : {}),
+      };
     });
   }
 
@@ -634,6 +803,12 @@ export class Trade {
     if (this.db.prepare('SELECT 1 FROM advance_allocations WHERE document_id=? AND (removal_date IS NULL OR removal_date>?) LIMIT 1').get(d.id,date || today())) fail('Remove all advance allocations before voiding this document.');
     if (this.db.prepare('SELECT 1 FROM overpayment_allocations WHERE document_id=? AND (removal_date IS NULL OR removal_date>?) LIMIT 1').get(d.id,date || today())) fail('Remove all overpayment allocations before voiding this document.');
     if (this.#payments(d.id).some(p=>p.overpayment_id && !p.reversed)) fail('Reverse the overpayment from payment history before voiding this document.');
+    for (const p of this.#payments(d.id)) {
+      if (p.reversed) continue;
+      const matched = this.db.prepare('SELECT 1 FROM journal_lines l JOIN bank_match_allocations m ON m.journal_line_id=l.id WHERE l.entry_id=? LIMIT 1').get(p.entry_id) ||
+        this.db.prepare('SELECT 1 FROM journal_lines l JOIN bank_matches m ON m.journal_line_id=l.id WHERE l.entry_id=? LIMIT 1').get(p.entry_id);
+      if (matched) fail('Unmatch the bank statement before voiding this document.');
+    }
     if (d.status === "draft") {
       this.db.prepare("UPDATE documents SET status='void' WHERE id=?").run(d.id);
       return { kind, number: d.number, status: "void", note: "It was a draft, so no journal entry was needed." };
@@ -807,7 +982,7 @@ export class Trade {
       const laterAdvance=this.db.prepare('SELECT MAX(COALESCE(removal_date,allocation_date)) AS date FROM advance_allocations WHERE document_id=?').get(d.id).date;
       if ((laterAdvance && effective < laterAdvance) || (laterOver && effective < laterOver) || (laterDoc && effective < laterDoc) || (laterCredit && effective < laterCredit)) fail('The allocation date cannot be before a payment or allocation already recorded for this document or credit note.');
       const cents = positiveCents(amount,'allocation amount');
-      const total = this.db.prepare('SELECT COALESCE(SUM(amount),0) AS n FROM credit_note_lines WHERE credit_note_id=?').get(cn.id).n;
+      const total = this.db.prepare('SELECT COALESCE(SUM(amount + COALESCE(tax_amount,0)),0) AS n FROM credit_note_lines WHERE credit_note_id=?').get(cn.id).n;
       const used = this.db.prepare('SELECT COALESCE(SUM(amount),0) AS n FROM credit_allocations WHERE credit_note_id=? AND removal_date IS NULL').get(cn.id).n;
       if (cents > total - used) fail('The allocation exceeds the credit note’s available balance.');
       const remaining = this.#outstanding(d).outstanding;

@@ -328,7 +328,7 @@
   async function renderTaxSettings(client) {
     txEnsureStyles();
     const s = await txApi("get_tax_settings", { client }).catch(() => ({ tax_basis: "none" }));
-    const primary = '<button type="button" class="btn primary" form="txSettingsForm">Save</button>';
+    const primary = '<button type="submit" class="btn primary" form="txSettingsForm">Save</button>';
     const form = '<form id="txSettingsForm" class="ios-card form-grid tx-form" style="padding:18px;display:grid;gap:14px">' +
       '<p class="ios-note">Hong Kong organisations usually keep Tax basis as None. Turn on Accrual or Cash only if you charge GST/VAT/sales tax.</p>' +
       '<div><strong>Sales Tax</strong><div class="tx-settings-row" style="margin-top:8px">' +
@@ -513,7 +513,7 @@
   async function renderProfitsTax(client) {
     txEnsureStyles();
     const s = await txApi("get_tax_settings", { client }).catch(() => ({}));
-    const primary = '<button type="button" class="btn primary" form="txProfitsForm">Post provision</button>';
+    const primary = '<button type="submit" class="btn primary" form="txProfitsForm">Post provision</button>';
     const form = '<form id="txProfitsForm" class="ios-card form-grid tx-form" style="padding:18px;display:grid;gap:12px">' +
       '<p class="ios-note">Hong Kong has no GST/VAT. Use this to post a year-end profits tax provision: debit 5700 Profits tax expense, credit 2300 Profits tax payable. Posted journals are never deleted.</p>' +
       '<p class="ios-note">Prepare the profits tax computation separately using the profit and loss report, general ledger and fixed-asset schedule. Review accounting-to-tax adjustments, capital allowances and any available losses before entering the provision. This screen does not calculate assessable profits or file a return.</p>' +
@@ -544,9 +544,23 @@
   }
   function wireTaxCommon(page) {
     const main = document.getElementById("main");
-    if (!main || main.dataset.txWired === page) return;
-    main.dataset.txWired = page;
-    main.onclick = null;
+    if (!main) return;
+    main.querySelectorAll("[data-tx-search]").forEach((input) => {
+      input.addEventListener("input", () => {
+        __txSearch[input.getAttribute("data-tx-search")] = input.value;
+        clearTimeout(input._txT);
+        input._txT = setTimeout(() => jbHandleTaxTab(txClient()), 200);
+      });
+    });
+    if (main.dataset.txBound === "1") return;
+    main.dataset.txBound = "1";
+    main.addEventListener("change", (ev) => {
+      const box = ev.target.closest("[data-tx-rate-check]");
+      if (!box) return;
+      const rid = String(box.getAttribute("data-tx-rate-check") || "");
+      if (box.checked) __txSelectedRates.add(rid); else __txSelectedRates.delete(rid);
+      renderTaxRates(txClient());
+    });
     main.addEventListener("click", async (ev) => {
       const group = ev.target.closest("[data-tx-group]");
       if (group) { __txGroupBy = group.getAttribute("data-tx-group") || "component"; return renderSalesTaxSummary(txClient()); }
@@ -563,6 +577,52 @@
       const kind = act.getAttribute("data-tx-act");
       const id = act.getAttribute("data-id");
       try {
+        if (kind === "hide-gs") {
+          __txHideGettingStarted = true;
+          try { localStorage.setItem("jb_tax_gs_hidden", "1"); } catch {}
+          return renderTaxRates(txClient());
+        }
+        if (kind === "bulk-del-rates") {
+          const ids = [...__txSelectedRates];
+          if (!ids.length) return;
+          if (!confirm(`Delete ${ids.length} selected tax rate(s)? Rates in use cannot be deleted.`)) return;
+          for (const rid of ids) await txWrite("delete_tax_rate", { client: txClient(), id: Number(rid) });
+          __txSelectedRates.clear();
+          txNotice(`Deleted ${ids.length} tax rate(s).`, true);
+          return renderTaxRates(txClient());
+        }
+        if (kind === "update-report") {
+          const fromIn = main.querySelector("[data-tx-from]");
+          const toIn = main.querySelector("[data-tx-to]");
+          if (fromIn) __txReportFrom = fromIn.value || "";
+          if (toIn) __txReportTo = toIn.value || "";
+          return jbHandleTaxTab(txClient());
+        }
+        if (kind === "toggle-export") {
+          const menu = main.querySelector("[data-tx-export-menu]");
+          if (menu) menu.hidden = !menu.hidden;
+          return;
+        }
+        if (kind === "print-report" || kind === "export-pdf") {
+          window.print();
+          return;
+        }
+        if (kind === "export-csv") {
+          const table = main.querySelector("table.tx-sum-table, .ios-table-wrap table");
+          if (!table) { txNotice("No tax table to export.", false); return; }
+          const rows = [...table.querySelectorAll("tr")].map((tr) => [...tr.querySelectorAll("th,td")].map((c) => c.textContent.trim()));
+          if (!rows.length) { txNotice("No rows to export.", false); return; }
+          const safeCell = (v) => {
+            let s = String(v ?? "");
+            if (/^[=+@\t\r]|^-(?!\d+(\.\d+)?$)/.test(s)) s = "'" + s;
+            return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+          };
+          const csv = rows.map((r) => r.map(safeCell).join(",")).join("\n");
+          const url = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
+          const a = document.createElement("a"); a.href = url; a.download = "sales-tax-report.csv"; a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1500);
+          return;
+        }
         if (kind === "new-rate") return txOpenRate(null);
         if (kind === "edit-rate") {
           const rates = await txApi("list_tax_rates", { client: txClient() });
@@ -576,11 +636,17 @@
           txNotice("Tax rate deleted.", true);
           return renderTaxRates(txClient());
         }
-        if (kind === "save-return") {
-          const { from, to } = txRange();
-          if (!from || !to) { txNotice("Set the From and To dates in the header first.", false); return; }
-          await txWrite("save_tax_return_draft", { client: txClient(), from, to, group_by: __txGroupBy });
-          txNotice("Draft tax return saved.", true);
+        if (kind === "save-return" || kind === "save-publish-return") {
+          const { from, to } = txReportRange();
+          if (!from || !to) { txNotice("Set the From and To dates first.", false); return; }
+          if (kind === "save-publish-return" && !confirm("Save and publish this tax return as an immutable snapshot? The lock date may be set to the period end.")) return;
+          const draft = await txWrite("save_tax_return_draft", { client: txClient(), from, to, group_by: __txGroupBy });
+          if (kind === "save-publish-return") {
+            await txWrite("publish_tax_return", { client: txClient(), id: Number(draft.id) });
+            txNotice("Tax return published.", true);
+          } else {
+            txNotice("Draft tax return saved.", true);
+          }
           if (typeof selectTab === "function") return selectTab("tax_returns");
           return renderTaxReturns(txClient());
         }
@@ -606,13 +672,6 @@
           });
         }
       } catch (e) { txNotice(e.message || String(e), false); }
-    });
-    main.querySelectorAll("[data-tx-search]").forEach((input) => {
-      input.addEventListener("input", () => {
-        __txSearch[input.getAttribute("data-tx-search")] = input.value;
-        clearTimeout(input._txT);
-        input._txT = setTimeout(() => jbHandleTaxTab(txClient()), 200);
-      });
     });
   }
 
