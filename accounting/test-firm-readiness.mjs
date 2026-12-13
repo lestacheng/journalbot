@@ -28,18 +28,21 @@ function req(port, method, path, { headers = {}, body } = {}) {
 }
 
 const dir = mkdtempSync(join(tmpdir(), 'jb-firm-'));
+const srvSchema = `test_firm_srv_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
 let proc = null;
+let db = null;
+let udb = null;
 try {
   // ---- Part 1: Opening balances, Balance Sheet FY split, Year-End Close, Opening Accum Dep ----
-  const db = openDb(join(dir, 'unit.db'));
+  db = await openDb(':memory:');
   const ledger = new Ledger(db);
   const client = 'Firm Audit HK Ltd';
   const call = (name, args = {}) => callTool(ledger, name, { client, ...args });
-  call('create_client', { name: client });
-  call('update_org_settings', { financial_year_end: '12-31' });
+  await call('create_client', { name: client });
+  await call('update_org_settings', { financial_year_end: '12-31' });
 
   // Opening / conversion balances
-  const ob = call('post_opening_balances', {
+  const ob = await call('post_opening_balances', {
     date: '2025-01-01',
     balances: [
       { account: '1010', debit: 50000 },
@@ -51,7 +54,7 @@ try {
   assert.equal(ob.posted, true);
 
   // Onboarding existing fixed asset with pre-existing accum_dep
-  const fa = call('add_fixed_asset', {
+  const fa = await call('add_fixed_asset', {
     name: 'Existing Server',
     purchase_date: '2024-01-01',
     purchase_price: 10000,
@@ -59,81 +62,88 @@ try {
     useful_life_years: 5,
   });
   assert.equal(fa.accum_dep, 2000);
-  assert.throws(() => call('add_fixed_asset', {
+  await assert.rejects(() => call('add_fixed_asset', {
     name: 'Bad Asset',
     purchase_price: 1000,
     opening_accum_dep: 1500,
   }), /exceed/);
 
   // 2025 activity: +10,000 income, -3,000 rent => 2025 net profit = 7,000
-  const j25 = call('draft_journal_entry', {
+  const j25 = await call('draft_journal_entry', {
     date: '2025-06-15',
     lines: [{ account: '1010', debit: 10000 }, { account: '4000', credit: 10000 }],
   });
-  call('post_journal_entry', { entry_no: j25.entry_no });
-  const j25e = call('draft_journal_entry', {
+  await call('post_journal_entry', { entry_no: j25.entry_no });
+  const j25e = await call('draft_journal_entry', {
     date: '2025-07-01',
     lines: [{ account: '5100', debit: 3000 }, { account: '1010', credit: 3000 }],
   });
-  call('post_journal_entry', { entry_no: j25e.entry_no });
+  await call('post_journal_entry', { entry_no: j25e.entry_no });
 
   // 2026 activity: +4,000 income
-  const j26 = call('draft_journal_entry', {
+  const j26 = await call('draft_journal_entry', {
     date: '2026-02-10',
     lines: [{ account: '1010', debit: 4000 }, { account: '4000', credit: 4000 }],
   });
-  call('post_journal_entry', { entry_no: j26.entry_no });
+  await call('post_journal_entry', { entry_no: j26.entry_no });
 
   // Balance Sheet as of 2026-03-31 separates prior years (7,000) vs current year (4,000)
-  const bsBefore = call('balance_sheet', { as_of: '2026-03-31' });
+  const bsBefore = await call('balance_sheet', { as_of: '2026-03-31' });
   assert.equal(bsBefore.balanced, true);
   assert.equal(bsBefore.prior_years_earnings, 7000);
   assert.equal(bsBefore.current_year_earnings, 4000);
   assert.equal(bsBefore.total_equity, 69000);
 
   // Close 2025 financial year & lock 2025-12-31
-  const closed = call('close_financial_year', { year_end: '2025-12-31', lock_period: true });
+  const closed = await call('close_financial_year', { year_end: '2025-12-31', lock_period: true });
   assert.equal(closed.closed, true);
   assert.equal(closed.net_profit, 7000);
   assert.equal(closed.lock_date, '2025-12-31');
 
   // After closing 2025, prior_years_earnings is 0 (moved into 3100 Retained earnings), current_year_earnings is 4,000, still balanced!
-  const bsAfter = call('balance_sheet', { as_of: '2026-03-31' });
+  const bsAfter = await call('balance_sheet', { as_of: '2026-03-31' });
   assert.equal(bsAfter.balanced, true);
   assert.equal(bsAfter.prior_years_earnings, 0);
   assert.equal(bsAfter.current_year_earnings, 4000);
   assert.equal(bsAfter.total_equity, 69000);
   const reLine = bsAfter.equity.find((e) => e.code === '3100');
   assert.equal(reLine?.amount, 7000);
-  db.close();
+  await db.close({ dropSchema: true });
+  db = null;
 
   // ---- Part 2: Hashed session tokens, password-change revocation, per-client assignments ----
-  const udb = openUsersDb(join(dir, 'users.db'));
-  const boot = ensureBootstrapAdmin(udb, join(dir, 'init-pw.txt'));
-  const staff = addUser(udb, { username: 'alice', displayName: 'Alice', password: 'Password1234', role: 'staff' });
-  const s1 = signIn(udb, 'alice', 'Password1234', '127.0.0.1');
-  const s2 = signIn(udb, 'alice', 'Password1234', '127.0.0.1');
+  udb = await openUsersDb({ schema: `test_firm_users_${Date.now()}_${Math.floor(Math.random() * 1e6)}` });
+  await ensureBootstrapAdmin(udb, join(dir, 'init-pw.txt'));
+  const staff = await addUser(udb, { username: 'alice', displayName: 'Alice', password: 'Password1234', role: 'staff' });
+  const s1 = await signIn(udb, 'alice', 'Password1234', '127.0.0.1');
+  const s2 = await signIn(udb, 'alice', 'Password1234', '127.0.0.1');
   assert.equal(s1.ok, true);
   assert.equal(s2.ok, true);
   // Raw token must NOT be stored in sessions table
-  const rawRow = udb.prepare('SELECT token FROM sessions WHERE token = ?').get(s1.token);
+  const rawRow = await udb.get('SELECT token FROM sessions WHERE token = ?', s1.token);
   assert.equal(rawRow, undefined, 'Session token must be hashed at rest');
   // Resolving by raw token works
-  assert.equal(resolveSession(udb, s1.token)?.user.username, 'alice');
+  assert.equal((await resolveSession(udb, s1.token))?.user.username, 'alice');
   // Changing password with keepToken revokes s2 while keeping s1
-  changeOwnPassword(udb, staff.id, 'Password1234', 'NewPassword5678', s1.token);
-  assert.ok(resolveSession(udb, s1.token), 'Current session stays valid');
-  assert.equal(resolveSession(udb, s2.token), null, 'Other sessions revoked on password change');
+  await changeOwnPassword(udb, staff.id, 'Password1234', 'NewPassword5678', s1.token);
+  assert.ok(await resolveSession(udb, s1.token), 'Current session stays valid');
+  assert.equal(await resolveSession(udb, s2.token), null, 'Other sessions revoked on password change');
   // Per-client assignment
-  setUserClients(udb, staff.id, [1, 3]);
-  assert.deepEqual(getUserClients(udb, staff.id), [1, 3]);
-  assert.deepEqual(resolveSession(udb, s1.token).user.allowedClients, [1, 3]);
-  udb.close();
+  await setUserClients(udb, staff.id, [1, 3]);
+  assert.deepEqual(await getUserClients(udb, staff.id), [1, 3]);
+  assert.deepEqual((await resolveSession(udb, s1.token)).user.allowedClients, [1, 3]);
+  await udb.close({ dropSchema: true });
+  udb = null;
 
   // ---- Part 3: Live accounting/server.js HTTP checks (MCP guardrail, RBAC, Per-Client, Journal Attachments) ----
   const port = 18810 + Math.floor(Math.random() * 1000);
   proc = spawn(process.execPath, ['accounting/server.js'], {
-    env: { ...process.env, JOURNALBOT_ACCOUNTING_PORT: String(port), JOURNALBOT_DB: join(dir, 'srv.db'), JOURNALBOT_FILES_DIR: join(dir, 'files') },
+    env: {
+      ...process.env,
+      JOURNALBOT_ACCOUNTING_PORT: String(port),
+      JOURNALBOT_PG_SCHEMA: srvSchema,
+      JOURNALBOT_FILES_DIR: join(dir, 'files'),
+    },
     stdio: 'pipe',
   });
   let ready = false;
@@ -214,5 +224,11 @@ try {
   console.log('Firm readiness tests passed.');
 } finally {
   if (proc) proc.kill('SIGTERM');
+  if (db) await db.close({ dropSchema: true }).catch(() => {});
+  if (udb) await udb.close({ dropSchema: true }).catch(() => {});
+  try {
+    const cleanup = await openDb({ schema: srvSchema });
+    await cleanup.close({ dropSchema: true });
+  } catch {}
   rmSync(dir, { recursive: true, force: true });
 }

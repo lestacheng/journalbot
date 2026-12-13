@@ -1,60 +1,98 @@
-// Offline, verified accounting backup. Run only with all accounting/file writers stopped.
-import { DatabaseSync } from 'node:sqlite';
-import { createHash, randomUUID } from 'node:crypto';
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+#!/usr/bin/env node
+// JournalBot PostgreSQL online backup & restore (pg_dump custom format + client-files SHA-256 verification).
+// Usage:
+//   node accounting/backup.mjs create <files-dir> <new-backup-dir> [--schema <schema>]
+//   node accounting/backup.mjs restore <backup-dir> <new-files-dir> [--schema <schema>]
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 
-const [command, sourceArg, destinationArg] = process.argv.slice(2);
-if (!['create', 'restore'].includes(command) || !sourceArg || !destinationArg) {
-  console.error('Usage: node backup.mjs create <offline-data-directory> <new-backup-directory>\n       node backup.mjs restore <backup-directory> <new-restore-directory>');
-  process.exit(2);
-}
-const source = resolve(sourceArg), destination = resolve(destinationArg);
-if (existsSync(destination) || destination === source || destination.startsWith(source + '/')) throw new Error('Destination must be a new directory outside the source.');
-const temporary = destination + '.tmp-' + randomUUID();
-const digest = path => createHash('sha256').update(readFileSync(path)).digest('hex');
-function verify(path) {
-  const manifest = JSON.parse(readFileSync(join(path, 'manifest.json'), 'utf8'));
-  if (manifest.version !== 1 || !Array.isArray(manifest.files)) throw new Error('Invalid backup manifest.');
-  const recordedIds = manifest.files.map(file => file.id).sort();
-  if (new Set(recordedIds).size !== recordedIds.length || JSON.stringify(readdirSync(join(path, 'client-files')).sort()) !== JSON.stringify(recordedIds)) throw new Error('Unexpected, missing or duplicate files in backup.');
-  for (const file of manifest.files) {
-    if (!/^[a-f0-9-]{36}$/.test(file.id) || !/^[a-f0-9]{64}$/.test(file.sha256)) throw new Error('Invalid file entry.');
-    const name = join(path, 'client-files', file.id);
-    if (!lstatSync(name).isFile() || digest(name) !== file.sha256) throw new Error('File missing or damaged: ' + file.id);
+const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+
+function parseArgs(argv) {
+  const pos = [];
+  let schema = process.env.JOURNALBOT_PG_SCHEMA || null;
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--schema" && argv[i + 1]) { schema = argv[++i]; continue; }
+    pos.push(argv[i]);
   }
-  if (digest(join(path, 'accounting.db')) !== manifest.database_sha256) throw new Error('Database checksum mismatch.');
-  const db = new DatabaseSync(join(path, 'accounting.db'), { readOnly: true });
-  try {
-    if (db.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok') throw new Error('Database integrity check failed.');
-    const ids = db.prepare('SELECT id FROM client_files ORDER BY id').all().map(r => r.id);
-    if (JSON.stringify(ids) !== JSON.stringify(recordedIds)) throw new Error('Database and file manifest do not match.');
-  } finally { db.close(); }
+  return { cmd: pos[0], src: pos[1], dst: pos[2], schema };
 }
-try {
-  mkdirSync(temporary, { mode: 0o700 });
-  if (command === 'create') {
-    const input = join(source, 'accounting.db');
-    if (!existsSync(input)) throw new Error('Accounting database not found.');
-    const db = new DatabaseSync(input, { readOnly: true });
-    try { db.exec("VACUUM INTO '" + join(temporary, 'accounting.db').replaceAll("'", "''") + "'"); } finally { db.close(); }
-    mkdirSync(join(temporary, 'client-files'), { mode: 0o700 });
-    const snapshot = new DatabaseSync(join(temporary, 'accounting.db'), { readOnly: true });
-    let ids;
-    try { ids = snapshot.prepare('SELECT id FROM client_files ORDER BY id').all().map(r => r.id); } finally { snapshot.close(); }
-    const files = ids.map(id => {
-      if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error('Invalid file identifier.');
-      const from = join(source, 'client-files', id), to = join(temporary, 'client-files', id);
-      if (!lstatSync(from).isFile()) throw new Error('File missing or invalid: ' + id);
-      cpSync(from, to, { errorOnExist: true });
-      return { id, sha256: digest(to) };
-    });
-    writeFileSync(join(temporary, 'manifest.json'), JSON.stringify({ version: 1, created_at: new Date().toISOString(), database_sha256: digest(join(temporary, 'accounting.db')), files }, null, 2), { mode: 0o600 });
+
+function listFiles(dir) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((f) => statSync(join(dir, f)).isFile())
+    .sort();
+}
+
+export function createBackup(filesDir, outDir, { databaseUrl = process.env.DATABASE_URL, schema = null } = {}) {
+  if (!databaseUrl) throw new Error("DATABASE_URL is required for PostgreSQL backup.");
+  if (existsSync(outDir)) throw new Error(`Backup directory already exists: ${outDir}`);
+  mkdirSync(outDir, { recursive: true, mode: 0o700 });
+  const dumpFile = join(outDir, "journalbot.dump");
+  const pgArgs = ["--format=custom", "--no-owner", "--no-privileges", "-f", dumpFile];
+  if (schema) pgArgs.push("-n", schema);
+  pgArgs.push(databaseUrl);
+  execFileSync("pg_dump", pgArgs, { stdio: "pipe" });
+
+  const filesOut = join(outDir, "client-files");
+  mkdirSync(filesOut, { recursive: true, mode: 0o700 });
+  const fileManifest = [];
+  const srcFilesDir = existsSync(join(filesDir, "client-files")) ? join(filesDir, "client-files") : filesDir;
+  for (const name of listFiles(srcFilesDir)) {
+    const src = join(srcFilesDir, name);
+    const dst = join(filesOut, name);
+    cpSync(src, dst);
+    fileManifest.push({ name, size: statSync(dst).size, sha256: sha256(dst) });
+  }
+  const manifest = {
+    version: 2,
+    engine: "postgresql",
+    schema: schema || "public",
+    created_at: new Date().toISOString(),
+    dump: { file: "journalbot.dump", size: statSync(dumpFile).size, sha256: sha256(dumpFile) },
+    client_files: fileManifest,
+  };
+  writeFileSync(join(outDir, "manifest.json"), JSON.stringify(manifest, null, 2), { mode: 0o600 });
+  return manifest;
+}
+
+export function restoreBackup(backupDir, targetFilesDir, { databaseUrl = process.env.DATABASE_URL, schema = null } = {}) {
+  if (!databaseUrl) throw new Error("DATABASE_URL is required for PostgreSQL restore.");
+  const manifest = JSON.parse(readFileSync(join(backupDir, "manifest.json"), "utf8"));
+  const dumpFile = join(backupDir, manifest.dump.file);
+  if (sha256(dumpFile) !== manifest.dump.sha256) throw new Error("Backup dump checksum mismatch; restore aborted.");
+  for (const f of manifest.client_files || []) {
+    const p = join(backupDir, "client-files", f.name);
+    if (!existsSync(p) || sha256(p) !== f.sha256) throw new Error(`Backup file damaged or missing: ${f.name}`);
+  }
+  const pgArgs = ["--no-owner", "--no-privileges", "--clean", "--if-exists", "-d", databaseUrl];
+  if (schema) pgArgs.push("-n", schema);
+  pgArgs.push(dumpFile);
+  execFileSync("pg_restore", pgArgs, { stdio: "pipe" });
+
+  const dstFiles = join(targetFilesDir, "client-files");
+  mkdirSync(dstFiles, { recursive: true, mode: 0o700 });
+  for (const f of manifest.client_files || []) {
+    cpSync(join(backupDir, "client-files", f.name), join(dstFiles, f.name));
+  }
+  return { restored: true, files: (manifest.client_files || []).length };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const { cmd, src, dst, schema } = parseArgs(process.argv.slice(2));
+  if (!["create", "restore"].includes(cmd) || !src || !dst) {
+    console.error("Usage: node accounting/backup.mjs create <data-dir> <new-backup-dir> [--schema <schema>]");
+    console.error("       node accounting/backup.mjs restore <backup-dir> <new-restore-dir> [--schema <schema>]");
+    process.exit(2);
+  }
+  if (cmd === "create") {
+    const m = createBackup(resolve(src), resolve(dst), { schema });
+    console.log(JSON.stringify({ ok: true, engine: "postgresql", files: m.client_files.length }));
   } else {
-    verify(source);
-    for (const name of ['accounting.db', 'client-files', 'manifest.json']) cpSync(join(source, name), join(temporary, name), { recursive: true, errorOnExist: true });
+    const r = restoreBackup(resolve(src), resolve(dst), { schema });
+    console.log(JSON.stringify({ ok: true, ...r }));
   }
-  verify(temporary);
-  renameSync(temporary, destination);
-  console.log(command === 'create' ? 'Verified backup created: ' + destination : 'Verified restore staged: ' + destination);
-} catch (error) { rmSync(temporary, { recursive: true, force: true }); console.error(error.message); process.exitCode = 1; }
+}

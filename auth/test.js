@@ -57,81 +57,104 @@ function cookieFrom(res) {
   return null;
 }
 
-await test("bootstrap creates admin and password file", () => {
-  const dir = mkdtempSync(join(tmpdir(), "jb-auth-"));
-  const db = openUsersDb(join(dir, "users.db"));
-  const pwFile = join(dir, "initial-admin-password.txt");
-  const boot = ensureBootstrapAdmin(db, pwFile);
-  assert.equal(boot.created, true);
-  assert.ok(existsSync(pwFile));
-  const text = readFileSync(pwFile, "utf8");
-  assert.match(text, /Username: admin/);
-  assert.match(text, /Password: /);
-  const again = ensureBootstrapAdmin(db, pwFile);
-  assert.equal(again.created, false);
-  rmSync(dir, { recursive: true, force: true });
-});
+const pgSchema = (tag) => `test_auth_${tag}_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
 
-await test("sign-in wrong password fails; right password works", () => {
+await test("bootstrap creates admin and password file", async () => {
   const dir = mkdtempSync(join(tmpdir(), "jb-auth-"));
-  const db = openUsersDb(join(dir, "users.db"));
-  ensureBootstrapAdmin(db, join(dir, "pw.txt"));
-  const pw = readFileSync(join(dir, "pw.txt"), "utf8").match(/Password: (\S+)/)[1];
-  const bad = signIn(db, "admin", "wrong-password", "1.1.1.1");
-  assert.equal(bad.ok, false);
-  const good = signIn(db, "admin", pw, "1.1.1.1");
-  assert.equal(good.ok, true);
-  assert.equal(good.user.username, "admin");
-  const session = resolveSession(db, good.token);
-  assert.ok(session);
-  assert.equal(session.user.role, "admin");
-  rmSync(dir, { recursive: true, force: true });
-});
-
-await test("last active admin cannot be deleted or disabled", () => {
-  const dir = mkdtempSync(join(tmpdir(), "jb-auth-"));
-  const db = openUsersDb(join(dir, "users.db"));
-  ensureBootstrapAdmin(db, join(dir, "pw.txt"));
-  const admin = getUserByUsername(db, "admin");
-  assert.equal(countActiveAdmins(db), 1);
-  assert.throws(() => deleteUser(db, admin.id), /last active admin/);
-  assert.throws(() => setUserActive(db, admin.id, false), /last active admin/);
-  addUser(db, { username: "boss2", displayName: "Boss 2", password: "password123", role: "admin" });
-  assert.equal(countActiveAdmins(db), 2);
-  setUserActive(db, admin.id, false);
-  assert.equal(countActiveAdmins(db), 1);
-  assert.throws(() => deleteUser(db, getUserByUsername(db, "boss2").id), /last active admin/);
-  rmSync(dir, { recursive: true, force: true });
-});
-
-await test("staff can be added and deleted; reset ends sessions", () => {
-  const dir = mkdtempSync(join(tmpdir(), "jb-auth-"));
-  const db = openUsersDb(join(dir, "users.db"));
-  ensureBootstrapAdmin(db, join(dir, "pw.txt"));
-  const staff = addUser(db, { username: "alex", displayName: "Alex", password: "password123", role: "staff" });
-  const login = signIn(db, "alex", "password123", "2.2.2.2");
-  assert.equal(login.ok, true);
-  resetUserPassword(db, staff.id, "newpassword1");
-  assert.equal(resolveSession(db, login.token), null);
-  const again = signIn(db, "alex", "newpassword1", "2.2.2.2");
-  assert.equal(again.ok, true);
-  assert.equal(again.user.mustChangePassword, true);
-  deleteUser(db, staff.id);
-  assert.equal(getUserByUsername(db, "alex"), undefined);
-  rmSync(dir, { recursive: true, force: true });
-});
-
-await test("brute-force lock after repeated wrong passwords", () => {
-  const dir = mkdtempSync(join(tmpdir(), "jb-auth-"));
-  const db = openUsersDb(join(dir, "users.db"));
-  ensureBootstrapAdmin(db, join(dir, "pw.txt"));
-  for (let i = 0; i < 5; i++) {
-    const r = signIn(db, "admin", "bad", "9.9.9.9");
-    assert.equal(r.ok, false);
+  const db = await openUsersDb({ schema: pgSchema("boot") });
+  try {
+    const pwFile = join(dir, "initial-admin-password.txt");
+    const boot = await ensureBootstrapAdmin(db, pwFile);
+    assert.equal(boot.created, true);
+    assert.ok(existsSync(pwFile));
+    const text = readFileSync(pwFile, "utf8");
+    assert.match(text, /Username: admin/);
+    assert.match(text, /Password: /);
+    const again = await ensureBootstrapAdmin(db, pwFile);
+    assert.equal(again.created, false);
+  } finally {
+    await db.close({ dropSchema: true });
+    rmSync(dir, { recursive: true, force: true });
   }
-  const locked = signIn(db, "admin", "bad", "9.9.9.9");
-  assert.match(locked.error, /Too many wrong tries/);
-  rmSync(dir, { recursive: true, force: true });
+});
+
+await test("sign-in wrong password fails; right password works", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jb-auth-"));
+  const db = await openUsersDb({ schema: pgSchema("signin") });
+  try {
+    await ensureBootstrapAdmin(db, join(dir, "pw.txt"));
+    const pw = readFileSync(join(dir, "pw.txt"), "utf8").match(/Password: (\S+)/)[1];
+    const bad = await signIn(db, "admin", "wrong-password", "1.1.1.1");
+    assert.equal(bad.ok, false);
+    const good = await signIn(db, "admin", pw, "1.1.1.1");
+    assert.equal(good.ok, true);
+    assert.equal(good.user.username, "admin");
+    const session = await resolveSession(db, good.token);
+    assert.ok(session);
+    assert.equal(session.user.role, "admin");
+  } finally {
+    await db.close({ dropSchema: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test("last active admin cannot be deleted or disabled", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jb-auth-"));
+  const db = await openUsersDb({ schema: pgSchema("admin") });
+  try {
+    await ensureBootstrapAdmin(db, join(dir, "pw.txt"));
+    const admin = await getUserByUsername(db, "admin");
+    assert.equal(await countActiveAdmins(db), 1);
+    await assert.rejects(() => deleteUser(db, admin.id), /last active admin/);
+    await assert.rejects(() => setUserActive(db, admin.id, false), /last active admin/);
+    await addUser(db, { username: "boss2", displayName: "Boss 2", password: "password123", role: "admin" });
+    assert.equal(await countActiveAdmins(db), 2);
+    await setUserActive(db, admin.id, false);
+    assert.equal(await countActiveAdmins(db), 1);
+    const boss2 = await getUserByUsername(db, "boss2");
+    await assert.rejects(() => deleteUser(db, boss2.id), /last active admin/);
+  } finally {
+    await db.close({ dropSchema: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test("staff can be added and deleted; reset ends sessions", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jb-auth-"));
+  const db = await openUsersDb({ schema: pgSchema("staff") });
+  try {
+    await ensureBootstrapAdmin(db, join(dir, "pw.txt"));
+    const staff = await addUser(db, { username: "alex", displayName: "Alex", password: "password123", role: "staff" });
+    const login = await signIn(db, "alex", "password123", "2.2.2.2");
+    assert.equal(login.ok, true);
+    await resetUserPassword(db, staff.id, "newpassword1");
+    assert.equal(await resolveSession(db, login.token), null);
+    const again = await signIn(db, "alex", "newpassword1", "2.2.2.2");
+    assert.equal(again.ok, true);
+    assert.equal(again.user.mustChangePassword, true);
+    await deleteUser(db, staff.id);
+    assert.equal(await getUserByUsername(db, "alex"), undefined);
+  } finally {
+    await db.close({ dropSchema: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test("brute-force lock after repeated wrong passwords", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jb-auth-"));
+  const db = await openUsersDb({ schema: pgSchema("lock") });
+  try {
+    await ensureBootstrapAdmin(db, join(dir, "pw.txt"));
+    for (let i = 0; i < 5; i++) {
+      const r = await signIn(db, "admin", "bad", "9.9.9.9");
+      assert.equal(r.ok, false);
+    }
+    const locked = await signIn(db, "admin", "bad", "9.9.9.9");
+    assert.match(locked.error, /Too many wrong tries/);
+  } finally {
+    await db.close({ dropSchema: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 await test("OMB header rewrite strips proxy and browser markers, sets loopback Host", () => {
@@ -201,9 +224,11 @@ const directMcp = http.createServer((req, res) => {
 });
 const directMcpPort = await listen(directMcp);
 
+const intSchema = pgSchema("int");
 const env = {
   ...process.env,
   JOURNALBOT_GATEWAY_PORT: "0", // overridden - we spawn with fixed port
+  JOURNALBOT_PG_SCHEMA: intSchema,
   JOURNALBOT_USERS_DB: dbPath,
   JOURNALBOT_INITIAL_PASSWORD_FILE: pwFile,
   JOURNALBOT_OMB_UPSTREAM: "127.0.0.1:" + ombPort,

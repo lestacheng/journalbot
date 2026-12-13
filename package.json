@@ -9,8 +9,9 @@
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "type": "commonjs",
+  "type": "module",
   "dependencies": {
-    "openmausbot": "^0.1.199"
+    "openmausbot": "^0.1.199",
+    "pg": "^8.23.1"
   }
 }

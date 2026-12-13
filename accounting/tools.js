@@ -260,7 +260,7 @@ export const TOOLS = [
   { name: "revalue_foreign_currency", description: "Preview or post period-end unrealized FX revaluation for open foreign-currency AR/AP.", inputSchema: { type: "object", properties: { client: { type: "string" }, as_of: { type: "string" }, rates: { type: "object" }, post: { type: "boolean" }, auto_reverse_date: { type: "string" }, memo: { type: "string" } }, required: ["client", "as_of"] } },
 ];
 
-export function callTool(ledger, name, a = {}) {
+export async function callTool(ledger, name, a = {}) {
   switch (name) {
     case "list_clients": return ledger.listClients();
     case "create_client": return ledger.createClient(a.name, a.currency);
@@ -277,7 +277,7 @@ export function callTool(ledger, name, a = {}) {
     case "list_journal_entries": return ledger.listEntries(a.client, a);
     case "general_ledger": return ledger.generalLedger(a.client, a.account, a);
     case "trial_balance": return ledger.trialBalance(a.client, a);
-    case "profit_and_loss": return (a && String(a.basis || "").toLowerCase() === "cash") ? mods(ledger).books.profit_and_loss_cash(a.client, a) : ledger.profitAndLoss(a.client, a);
+    case "profit_and_loss": return (a && String(a.basis || "").toLowerCase() === "cash") ? await mods(ledger).books.profit_and_loss_cash(a.client, a) : await ledger.profitAndLoss(a.client, a);
     case "balance_sheet": return ledger.balanceSheet(a.client, a);
     case "close_financial_year": return ledger.closeFinancialYear(a.client, a);
     case "post_opening_balances": return ledger.postOpeningBalances(a.client, a);
@@ -341,7 +341,7 @@ export function callTool(ledger, name, a = {}) {
     case "add_audit_note": return ledger.addAuditNote(a.client, a);
     case "list_audit_notes": return ledger.listAuditNotes(a.client, a);
     case "process_due_reversals": return ledger.processDueReversals(a.client, a);
-    case "get_lock_date": return { client: a.client, lock_date: ledger.getLockDate(a.client), first_open_date: ledger.firstOpenDate(a.client) };
+    case "get_lock_date": return { client: a.client, lock_date: await ledger.getLockDate(a.client), first_open_date: await ledger.firstOpenDate(a.client) };
     case "list_asset_types": return mods(ledger).assets.listTypes(a.client);
     case "add_asset_type": return mods(ledger).assets.addType(a.client, a);
     case "register_fixed_asset": return mods(ledger).assets.register(a.client, a.id);
@@ -456,7 +456,7 @@ export const INSTRUCTIONS =
   "Also: customer and supplier payments against invoices/bills, receivables and payables ageing, and bank reconciliation.";
 
 /** Handle one JSON-RPC message. Returns a response object, or null for notifications. */
-export function handleRpc(ledger, msg) {
+export async function handleRpc(ledger, msg) {
   const { id, method, params } = msg || {};
   const reply = (result) => ({ jsonrpc: "2.0", id, result });
   const error = (code, message) => ({ jsonrpc: "2.0", id, error: { code, message } });
@@ -468,7 +468,7 @@ export function handleRpc(ledger, msg) {
     case "tools/list": return reply({ tools: TOOLS });
     case "tools/call": {
       try {
-        const result = callTool(ledger, params?.name, params?.arguments || {});
+        const result = await callTool(ledger, params?.name, params?.arguments || {});
         return reply({ content: [{ type: "text", text: JSON.stringify(result, null, 2) }] });
       } catch (e) {
         return reply({ content: [{ type: "text", text: `Error: ${e.message}` }], isError: true });
