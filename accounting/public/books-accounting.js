@@ -176,6 +176,18 @@
       ".ios-accounting .acct-preview{margin:0 0 16px}",
       ".ios-accounting .acct-preview .ios-card-b{padding-top:4px}",
       ".ios-accounting tr.acct-archived td{color:var(--muted)}",
+      ".ios-accounting .ios-tiles.cols-5{grid-template-columns:repeat(5,minmax(0,1fr))}",
+      ".ios-accounting .ios-tiles.cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}",
+      "@media(max-width:960px){.ios-accounting .ios-tiles.cols-5,.ios-accounting .ios-tiles.cols-3{grid-template-columns:repeat(2,minmax(0,1fr))}}",
+      "@media(max-width:600px){.ios-accounting .ios-tiles.cols-5,.ios-accounting .ios-tiles.cols-3{grid-template-columns:1fr}}",
+      ".ios-accounting .ios-card .form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}",
+      ".ios-accounting .ios-card .field{display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:600;color:var(--muted)}",
+      ".ios-accounting .ios-card .field input,.ios-accounting .ios-card .field select,.ios-accounting .ios-card .field textarea{width:100%;box-sizing:border-box;min-height:38px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:14px;font-weight:400}",
+      ".ios-accounting .ios-card .field input:focus,.ios-accounting .ios-card .field select:focus,.ios-accounting .ios-card .field textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}",
+      ".ios-accounting .ios-card .form-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:4px}",
+      ".ios-accounting .ios-tile.ok strong{color:#065f46}",
+      ".ios-accounting .ios-tile.bad strong{color:#b91c1c}",
+      ".ios-accounting .acct-spacer{height:16px}",
       ".acct-dlg .acct-dlg-stmt{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 12px;background:color-mix(in srgb,var(--accent) 5%,transparent)}",
       ".acct-dlg .acct-dlg-stmt strong{font-size:15px}",
       ".acct-dlg .acct-dlg-stmt .desc,.acct-dlg .desc{display:block;font-size:12px;color:var(--muted);margin-top:2px}",
@@ -1009,8 +1021,8 @@
 
   async function jbHandleAccountingTab(client) {
     ensureAcctStyles();
-    const mine = ["bank_accounts", "bank_rules", "bank", "coa", "fixed_assets", "journal", "repeating_journals"].includes(tab);
-    if (mine) acctHideChrome(); else acctRestoreChrome();
+    const allAcctTabs = ["bank_accounts", "bank_rules", "bank", "coa", "fixed_assets", "journal", "repeating_journals", "document_register", "currencies", "conversion_balances", "year_end_close", "audit_log"];
+    if (allAcctTabs.includes(tab)) acctHideChrome(); else acctRestoreChrome();
     if (tab === "bank_accounts") { await renderAcctBankAccounts(client); return true; }
     if (tab === "bank_rules") { await renderAcctBankRules(client); return true; }
     if (tab === "bank") { await renderAcctBankRec(client); return true; }
