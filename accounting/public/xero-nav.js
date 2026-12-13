@@ -2,7 +2,7 @@
 function renderTopnav() {
   const nav = document.getElementById('topnav');
   if (!nav || typeof sections === 'undefined') return;
-  const mainIds = ['home','sales','purchases','reporting','accounting','tax','contacts','projects','clients','chat'];
+  const mainIds = ['home','sales','purchases','reporting','accounting','tax','files','contacts','projects','clients','chat'];
   nav.innerHTML = sections.filter(s => mainIds.includes(s.id)).map((section) => {
     const on = activeSection === section.id ? ' on' : '';
     const tabs = (section.tabs || []).map(([id, label]) => {
@@ -15,7 +15,6 @@ function renderTopnav() {
   }).join('');
 }
 function closeTopMenus() {
-  document.querySelectorAll('.topnav-item.open').forEach((el) => el.classList.remove('open'));
   const create = document.getElementById('createMenu');
   const search = document.getElementById('searchPanel');
   if (create) { create.hidden = true; document.getElementById('createToggle')?.setAttribute('aria-expanded','false'); }
@@ -55,6 +54,7 @@ function wireTopbarOnce() {
       const item = btn.closest('.topnav-item');
       const open = item.classList.contains('open');
       document.querySelectorAll('.topnav-item.open').forEach((el) => el.classList.remove('open'));
+      expandedSection = open ? null : section.id;
       if (!open) item.classList.add('open');
       return;
     }

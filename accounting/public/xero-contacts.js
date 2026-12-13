@@ -67,9 +67,6 @@
       : (typeof iosTitle === "function" ? iosTitle(title, null, "") : '<div class="ios-title-row"><div><h1>' + ctEsc(title) + "</h1></div></div>");
     return '<div class="ios-sales ios-contacts">' + ctCrumb(title) + titleActions + body + "</div>";
   }
-  function ctActionRow(html) {
-    return html ? '<div class="ios-actions ios-inv-actions">' + html + "</div>" : "";
-  }
   function ctFilters(page, selectsHtml, placeholder, shown, total) {
     const q = __ctSearch[page] || "";
     return '<div class="ios-inv-filters">' + (selectsHtml || "") +
@@ -361,13 +358,13 @@
       return String(r.name || "");
     });
     const defaultType = mode === "supplier" ? "supplier" : "customer";
-    const titleActs = mode === "archived" ? "" :
-      '<button type="button" class="btn primary" data-ct-act="new" data-type="' + defaultType + '">New contact</button>';
-    const secondActs = mode === "archived" ? "" :
-      ctActionRow(
-        '<button type="button" class="btn" data-ct-act="add-to-group" ' + (__ctSelected.size ? "" : "disabled ") + '>Add to group</button>' +
-        '<button type="button" class="btn" data-ct-act="merge-selected" ' + (__ctSelected.size === 1 ? "" : "disabled ") + '>Merge</button>'
-      );
+    const titleActs = mode === "archived" ? "" : mode === "customer"
+      ? '<div class="ios-popover ios-inv-new"><button type="button" class="btn" id="ctCustomerMoreBtn" aria-label="More customer actions" aria-haspopup="menu" aria-expanded="false">⋮</button>' +
+        '<div class="ios-popover-menu" id="ctCustomerMoreMenu" role="menu" hidden>' +
+        '<button type="button" role="menuitem" data-ct-act="add-to-group" ' + (__ctSelected.size ? "" : "disabled ") + '>Add to group</button>' +
+        '<button type="button" role="menuitem" data-ct-act="merge-selected" ' + (__ctSelected.size === 1 ? "" : "disabled ") + '>Merge</button></div></div>' +
+        '<button type="button" class="btn primary" data-ct-act="new" data-type="customer">New contact</button>'
+      : '<button type="button" class="btn primary" data-ct-act="new" data-type="' + defaultType + '">New contact</button>';
     const filters = ctFilters(page, "", "Search name, email, phone or account number", list.length, total);
     let body;
     if (!total) {
@@ -406,8 +403,19 @@
       }).join("");
       body = '<div class="ios-table-wrap ios-inv-table"><table><thead><tr>' + head + "</tr></thead><tbody>" + rowsHtml + "</tbody></table></div>";
     }
-    document.getElementById("main").innerHTML = ctShell(title, secondActs + filters + body, titleActs);
+    const customerActionsRow = mode === "customer"
+      ? '<div class="invoice-tabs-actions-row"><span></span><div class="ios-actions ios-inv-title-actions">' + titleActs + '</div></div>'
+      : "";
+    document.getElementById("main").innerHTML = ctShell(title, customerActionsRow + filters + body, mode === "customer" ? "" : titleActs);
     wireContactsCommon(page);
+    const customerMoreBtn = document.getElementById("ctCustomerMoreBtn");
+    customerMoreBtn?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const menu = document.getElementById("ctCustomerMoreMenu");
+      if (!menu) return;
+      menu.hidden = !menu.hidden;
+      customerMoreBtn.setAttribute("aria-expanded", String(!menu.hidden));
+    });
   }
 
   async function renderContactGroups(client) {
@@ -566,14 +574,24 @@
   document.addEventListener("click", async (ev) => {
     const act = ev.target.closest("[data-ct-act]");
     if (!act) {
-      if (!ev.target.closest("#ctNewMenu") && !ev.target.closest("#ctNewBtn")) {
+      if (!ev.target.closest("#ctNewMenu") && !ev.target.closest("#ctNewBtn") && !ev.target.closest("#ctCustomerMoreMenu") && !ev.target.closest("#ctCustomerMoreBtn")) {
         const m = document.getElementById("ctNewMenu");
         if (m && !m.hidden) {
           m.hidden = true;
           document.getElementById("ctNewBtn")?.setAttribute("aria-expanded", "false");
         }
+        const customerMenu = document.getElementById("ctCustomerMoreMenu");
+        if (customerMenu && !customerMenu.hidden) {
+          customerMenu.hidden = true;
+          document.getElementById("ctCustomerMoreBtn")?.setAttribute("aria-expanded", "false");
+        }
       }
       return;
+    }
+    const customerMenu = document.getElementById("ctCustomerMoreMenu");
+    if (customerMenu && act.closest("#ctCustomerMoreMenu")) {
+      customerMenu.hidden = true;
+      document.getElementById("ctCustomerMoreBtn")?.setAttribute("aria-expanded", "false");
     }
     const kind = act.getAttribute("data-ct-act");
     const id = act.getAttribute("data-id");

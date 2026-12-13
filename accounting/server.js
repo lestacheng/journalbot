@@ -16,6 +16,22 @@ mkdirSync(fileDir, { recursive:true });
 ledger.db.exec(`CREATE TABLE IF NOT EXISTS client_files (id TEXT PRIMARY KEY, client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, source TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))`);
 ledger.db.exec(`CREATE TABLE IF NOT EXISTS whatsapp_contacts (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS whatsapp_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, contact_id TEXT NOT NULL REFERENCES whatsapp_contacts(id), kind TEXT NOT NULL, description TEXT NOT NULL, status TEXT NOT NULL DEFAULT '收到', created_at TEXT NOT NULL DEFAULT (datetime('now')));`);
+ledger.db.exec(`CREATE TABLE IF NOT EXISTS file_folders (id TEXT PRIMARY KEY, name TEXT NOT NULL)`);
+ledger.db.exec(`CREATE TABLE IF NOT EXISTS record_file_links (
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  record_kind TEXT NOT NULL CHECK(record_kind IN ('invoice','bill','bank_line')),
+  record_id INTEGER NOT NULL,
+  file_id TEXT NOT NULL REFERENCES client_files(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY(client_id,record_kind,record_id,file_id)
+)`);
+ledger.db.exec(`CREATE TABLE IF NOT EXISTS document_change_history (
+  id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL, kind TEXT NOT NULL,
+  number TEXT NOT NULL, action TEXT NOT NULL, actor_id TEXT, actor_name TEXT,
+  before_json TEXT, after_json TEXT, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS document_history_lookup ON document_change_history(client_id,kind,number,id);`);
+if (!ledger.db.prepare('PRAGMA table_info(client_files)').all().some(column => column.name === 'folder_id')) ledger.db.exec('ALTER TABLE client_files ADD COLUMN folder_id TEXT REFERENCES file_folders(id) ON DELETE SET NULL');
 if (!ledger.db.prepare('PRAGMA table_info(client_files)').all().some(column => column.name === 'contact_id')) ledger.db.exec('ALTER TABLE client_files ADD COLUMN contact_id TEXT REFERENCES whatsapp_contacts(id)');
 
 const readBody = (req) => new Promise((resolve, reject) => {
@@ -27,7 +43,8 @@ const readBody = (req) => new Promise((resolve, reject) => {
 const json = (res, status, body) => { res.writeHead(status, { "content-type": "application/json; charset=utf-8" }); res.end(JSON.stringify(body)); };
 
 // Read-only reports the Books page can fetch with GET.
-const REPORTS = new Set(["trial_balance", "profit_and_loss", "balance_sheet", "general_ledger", "list_journal_entries", "get_journal_entry", "list_accounts", "list_clients",
+const REPORTS = new Set([
+  "list_advances", "list_overpayments","trial_balance", "profit_and_loss", "balance_sheet", "general_ledger", "list_journal_entries", "get_journal_entry", "list_accounts", "list_clients",
   "list_contacts", "get_contact", "list_invoices", "get_invoice", "list_bills", "get_bill", "receivables_ageing", "payables_ageing",
   "list_bank_statement_lines", "bank_reconciliation", "list_bank_accounts",
   "get_homepage_widgets", "setup_guide_status", "get_org_settings", "global_search",
@@ -38,16 +55,16 @@ const REPORTS = new Set(["trial_balance", "profit_and_loss", "balance_sheet", "g
 
 // Writes the signed-in Books page can POST. Same tools the bots use (balance checks stay in tools/ledger).
 const WRITES = new Set([
-  "create_client", "rename_client", "delete_client",
+  "create_client", "rename_client", "delete_client", "allocate_overpayment", "remove_overpayment_allocation", "record_advance", "allocate_advance", "remove_advance_allocation", "reverse_advance",
   "add_account",
   "draft_journal_entry", "update_draft_entry", "post_journal_entry", "discard_draft_entry", "reverse_journal_entry",
   "add_contact", "update_contact", "merge_contacts", "add_contacts_to_group", "delete_contact",
-  "draft_invoice", "update_draft_invoice", "issue_invoice", "record_invoice_payment", "void_invoice",
-  "draft_bill", "update_draft_bill", "issue_bill", "record_bill_payment", "void_bill",
+  "draft_invoice", "update_draft_invoice", "issue_invoice", "record_invoice_payment", "reverse_invoice_payment", "void_invoice",
+  "draft_bill", "update_draft_bill", "issue_bill", "record_bill_payment", "reverse_bill_payment", "void_bill",
   "add_bank_statement_lines", "match_bank_statement_line", "unmatch_bank_statement_line", "auto_match_bank_statement",
   "set_homepage_widgets", "update_org_settings",
   "draft_quote", "update_quote_status", "draft_purchase_order", "update_purchase_order_status",
-  "draft_credit_note", "issue_credit_note", "archive_contact", "add_contact_group",
+  "draft_credit_note", "issue_credit_note", "void_credit_note", "allocate_credit_note", "remove_credit_allocation", "archive_contact", "add_contact_group",
   "add_product", "add_project", "update_project", "update_project_status", "duplicate_project", "delete_project", "add_time_entry", "update_time_entry", "delete_time_entry", "mark_time_invoiced", "add_project_task", "update_project_task", "delete_project_task", "add_project_expense", "update_project_expense", "delete_project_expense", "assign_project_staff", "update_staff_cost_rate", "invoice_project", "quote_project", "add_expense", "update_expense_status",
   "add_bank_rule", "delete_bank_rule", "add_fixed_asset", "add_tax_rate", "update_tax_rate", "delete_tax_rate", "update_tax_settings", "save_tax_return_draft", "publish_tax_return", "profits_tax_provision", "add_repeating", "delete_repeating",
   "add_currency", "add_tracking_category", "spend_money", "receive_money", "money_transfer",
@@ -59,6 +76,35 @@ createServer(async (req, res) => {
   let path = url.pathname.replace(/^\/books(?=\/|$)/, "") || "/";
   try {
     if (path === "/health") return json(res, 200, { ok: true, service: "journalbot-accounting" });
+
+    if (path === '/document-history' && req.method === 'GET') {
+      const client = ledger.getClient(url.searchParams.get('client'));
+      const kind = url.searchParams.get('kind');
+      if (!['invoice','bill'].includes(kind)) return json(res,400,{error:'Invalid document type'});
+      const number = String(url.searchParams.get('number') || '');
+      return json(res,200,ledger.db.prepare('SELECT id, action, actor_name, created_at, before_json, after_json FROM document_change_history WHERE client_id=? AND kind=? AND number=? ORDER BY id DESC').all(client.id,kind,number));
+    }
+
+    if (path === '/record-files' && ['GET','POST','DELETE'].includes(req.method)) {
+      const data = req.method === 'GET' ? Object.fromEntries(url.searchParams) : JSON.parse(await readBody(req));
+      const client = ledger.getClient(data.client);
+      const kind = String(data.kind || '');
+      let record;
+      if (kind === 'invoice' || kind === 'bill') record = ledger.db.prepare('SELECT id FROM documents WHERE client_id=? AND kind=? AND number=?').get(client.id,kind,String(data.record || ''));
+      else if (kind === 'bank_line' && /^\d+$/.test(String(data.record || ''))) record = ledger.db.prepare('SELECT id FROM bank_statement_lines WHERE client_id=? AND id=?').get(client.id,Number(data.record));
+      else return json(res,400,{error:'Invalid record type or identifier'});
+      if (!record) return json(res,404,{error:'Record not found'});
+      if (req.method === 'GET') {
+        const attached = ledger.db.prepare('SELECT f.id,f.name,f.mime,f.size FROM record_file_links l JOIN client_files f ON f.id=l.file_id WHERE l.client_id=? AND l.record_kind=? AND l.record_id=? ORDER BY f.name').all(client.id,kind,record.id);
+        const available = ledger.db.prepare('SELECT id,name,mime,size FROM client_files WHERE client_id=? ORDER BY name').all(client.id);
+        return json(res,200,{attached,available});
+      }
+      const file = ledger.db.prepare('SELECT id FROM client_files WHERE id=? AND client_id=?').get(String(data.file_id || ''),client.id);
+      if (!file) return json(res,404,{error:'File not found in this client'});
+      if (req.method === 'POST') ledger.db.prepare('INSERT OR IGNORE INTO record_file_links(client_id,record_kind,record_id,file_id) VALUES(?,?,?,?)').run(client.id,kind,record.id,file.id);
+      else ledger.db.prepare('DELETE FROM record_file_links WHERE client_id=? AND record_kind=? AND record_id=? AND file_id=?').run(client.id,kind,record.id,file.id);
+      return json(res,200,{ok:true});
+    }
 
     if (path === '/whatsapp-contacts' && req.method === 'GET') return json(res,200,ledger.db.prepare('SELECT c.id,c.name,c.created_at,c.updated_at,(SELECT COUNT(*) FROM client_files f WHERE f.contact_id=c.id) AS file_count FROM whatsapp_contacts c ORDER BY c.updated_at DESC').all());
     if (path === '/whatsapp-contacts' && req.method === 'POST') {
@@ -87,13 +133,26 @@ createServer(async (req, res) => {
       return result.changes ? json(res,200,{ok:true}) : json(res,404,{error:'Request not found'});
     }
 
+    if (path === '/file-folders' && req.method === 'GET') return json(res,200,ledger.db.prepare('SELECT * FROM file_folders ORDER BY name').all());
+    if (path === '/file-folders' && req.method === 'POST') {
+      const data=JSON.parse(await readBody(req)), name=String(data.name||'').trim().slice(0,180);
+      if (!name) return json(res,400,{error:'Folder name is required'});
+      const id=randomUUID(); ledger.db.prepare('INSERT INTO file_folders(id,name) VALUES(?,?)').run(id,name); return json(res,201,{id,name});
+    }
+    const folderMatch=path.match(/^\/file-folders\/([a-f0-9-]{36})$/);
+    if (folderMatch && req.method === 'PATCH') { const data=JSON.parse(await readBody(req)), name=String(data.name||'').trim().slice(0,180); if(!name) return json(res,400,{error:'Folder name is required'}); const result=ledger.db.prepare('UPDATE file_folders SET name=? WHERE id=?').run(name,folderMatch[1]); return result.changes?json(res,200,{ok:true}):json(res,404,{error:'Folder not found'}); }
+    if (folderMatch && req.method === 'DELETE') { const folderId=folderMatch[1]; if(!ledger.db.prepare('SELECT id FROM file_folders WHERE id=?').get(folderId)) return json(res,404,{error:'Folder not found'}); ledger.transaction(()=>{ ledger.db.prepare('UPDATE client_files SET folder_id=NULL WHERE folder_id=?').run(folderId); ledger.db.prepare('DELETE FROM file_folders WHERE id=?').run(folderId); }); return json(res,200,{ok:true}); }
     if (path === '/files' && req.method === 'GET') {
       const client = url.searchParams.get('client');
-      const rows = client === 'unassigned' ? ledger.db.prepare('SELECT f.*, c.name AS contact_name FROM client_files f LEFT JOIN whatsapp_contacts c ON c.id=f.contact_id WHERE f.client_id IS NULL ORDER BY f.created_at DESC').all() : ledger.db.prepare('SELECT f.*, c.name AS contact_name FROM client_files f LEFT JOIN whatsapp_contacts c ON c.id=f.contact_id WHERE f.client_id = ? ORDER BY f.created_at DESC').all(Number(client));
+      const folder = url.searchParams.get('folder');
+      if (folder) return json(res,200,ledger.db.prepare('SELECT f.*, c.name AS contact_name FROM client_files f LEFT JOIN whatsapp_contacts c ON c.id=f.contact_id WHERE f.folder_id=? ORDER BY f.created_at DESC').all(folder));
+      const rows = client === 'unassigned' ? ledger.db.prepare('SELECT f.*, c.name AS contact_name FROM client_files f LEFT JOIN whatsapp_contacts c ON c.id=f.contact_id WHERE f.client_id IS NULL AND f.folder_id IS NULL ORDER BY f.created_at DESC').all() : ledger.db.prepare('SELECT f.*, c.name AS contact_name FROM client_files f LEFT JOIN whatsapp_contacts c ON c.id=f.contact_id WHERE f.client_id = ? AND f.folder_id IS NULL ORDER BY f.created_at DESC').all(Number(client));
       return json(res, 200, rows);
     }
     if (path === '/files' && req.method === 'POST') {
       const client = url.searchParams.get('client');
+      const folderId = url.searchParams.get('folder') || null;
+      if (folderId && !ledger.db.prepare('SELECT id FROM file_folders WHERE id=?').get(folderId)) return json(res,400,{error:'Unknown folder'});
       const clientId = client && client !== 'unassigned' ? Number(client) : null;
       if (clientId !== null && (!Number.isSafeInteger(clientId) || !ledger.db.prepare('SELECT id FROM clients WHERE id=?').get(clientId))) return json(res,400,{error:'Unknown client'});
       const name = String(url.searchParams.get('name') || 'file').replace(/[\\/\x00-\x1f]/g,'_').slice(0,180);
@@ -104,7 +163,7 @@ createServer(async (req, res) => {
       const contactId = source === 'whatsapp' ? url.searchParams.get('contact') : null;
       if (contactId && !ledger.db.prepare('SELECT id FROM whatsapp_contacts WHERE id=?').get(contactId)) return json(res,400,{error:'Unknown contact'});
       writeFileSync(join(fileDir,id), Buffer.concat(chunks), { mode:0o600 });
-      try { ledger.db.prepare('INSERT INTO client_files(id,client_id,name,mime,size,source,contact_id) VALUES(?,?,?,?,?,?,?)').run(id,clientId,name,mime,size,source,contactId || null); }
+      try { ledger.db.prepare('INSERT INTO client_files(id,client_id,name,mime,size,source,contact_id,folder_id) VALUES(?,?,?,?,?,?,?,?)').run(id,clientId,name,mime,size,source,contactId || null,folderId); }
       catch (error) { unlinkSync(join(fileDir,id)); throw error; }
       return json(res,201,{id,name,size,client_id:clientId,source});
     }
@@ -117,10 +176,32 @@ createServer(async (req, res) => {
     }
     if (fileMatch && req.method === 'PATCH') {
       const data = JSON.parse(await readBody(req));
+      if (Object.prototype.hasOwnProperty.call(data, 'name')) {
+        const name = String(data.name || '').trim().replace(/[\\/\x00-\x1f]/g,'_').slice(0,180);
+        if (!name) return json(res,400,{error:'File name is required'});
+        const result = ledger.db.prepare('UPDATE client_files SET name=? WHERE id=?').run(name,fileMatch[1]);
+        return result.changes ? json(res,200,{ok:true}) : json(res,404,{error:'File not found'});
+      }
+      const folderId = data.folder || null;
+      if (folderId && !ledger.db.prepare('SELECT id FROM file_folders WHERE id=?').get(folderId)) return json(res,400,{error:'Unknown folder'});
       const clientId = data.client === null ? null : Number(data.client);
       if (clientId !== null && (!Number.isSafeInteger(clientId) || !ledger.db.prepare('SELECT id FROM clients WHERE id=?').get(clientId))) return json(res,400,{error:'Unknown client'});
-      const result = ledger.db.prepare('UPDATE client_files SET client_id=? WHERE id=?').run(clientId,fileMatch[1]);
+      if (ledger.db.prepare('SELECT 1 FROM record_file_links WHERE file_id=? AND (client_id IS NOT ?) LIMIT 1').get(fileMatch[1],clientId)) return json(res,409,{error:'Remove this file from linked records before moving it to another client.'});
+      const result = ledger.db.prepare('UPDATE client_files SET client_id=?, folder_id=? WHERE id=?').run(clientId,folderId,fileMatch[1]);
       return result.changes ? json(res,200,{ok:true}) : json(res,404,{error:'File not found'});
+    }
+    if (fileMatch && req.method === 'POST') {
+      const f=ledger.db.prepare('SELECT * FROM client_files WHERE id=?').get(fileMatch[1]); if(!f) return json(res,404,{error:'File not found'});
+      const id=randomUUID(); writeFileSync(join(fileDir,id),readFileSync(join(fileDir,f.id)),{mode:0o600});
+      try { ledger.db.prepare('INSERT INTO client_files(id,client_id,name,mime,size,source,contact_id,folder_id) VALUES(?,?,?,?,?,?,?,?)').run(id,f.client_id,'Copy of '+f.name,f.mime,f.size,f.source,f.contact_id,f.folder_id); } catch(e) { unlinkSync(join(fileDir,id)); throw e; } return json(res,201,{id});
+    }
+    if (fileMatch && req.method === 'DELETE') {
+      const file = ledger.db.prepare('SELECT id FROM client_files WHERE id=?').get(fileMatch[1]);
+      if (!file) return json(res,404,{error:'File not found'});
+      if (ledger.db.prepare('SELECT 1 FROM record_file_links WHERE file_id=? LIMIT 1').get(fileMatch[1])) return json(res,409,{error:'Remove this file from linked records before deleting it.'});
+      try { unlinkSync(join(fileDir,file.id)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      ledger.db.prepare('DELETE FROM client_files WHERE id=?').run(file.id);
+      return json(res,200,{ok:true});
     }
 
     if (path === "/mcp") {
@@ -154,6 +235,24 @@ createServer(async (req, res) => {
         if (args.amount != null) args.amount = Number(args.amount);
         if (args.days != null) args.days = Number(args.days);
       }
+      const documentAction = /^(draft|update_draft|issue|record|reverse|void)_(invoice|bill)(?:_payment)?$/.exec(tool);
+      if (documentAction) {
+        const kind = documentAction[2];
+        const client = ledger.getClient(args.client);
+        const getter = kind === 'invoice' ? 'get_invoice' : 'get_bill';
+        const before = documentAction[1] !== 'draft' && args.number ? callTool(ledger, getter, {client:client.id, number:args.number}) : null;
+        const result = ledger.transaction(() => {
+          const out = callTool(ledger, tool, args || {});
+          const number = String(args.number || out.number || '');
+          const after = callTool(ledger, getter, {client:client.id, number});
+          const actorId = String(req.headers['x-journalbot-user-id'] || '').slice(0,32) || null;
+          let actorName = null;
+          try { actorName = decodeURIComponent(String(req.headers['x-journalbot-username'] || '')).slice(0,150) || null; } catch {}
+          ledger.db.prepare('INSERT INTO document_change_history(client_id,kind,number,action,actor_id,actor_name,before_json,after_json) VALUES(?,?,?,?,?,?,?,?)').run(client.id,kind,number,tool,actorId,actorName,before ? JSON.stringify(before) : null,JSON.stringify(after));
+          return out;
+        });
+        return json(res, 200, result);
+      }
       return json(res, 200, callTool(ledger, tool, args || {}));
     }
 
@@ -182,4 +281,4 @@ createServer(async (req, res) => {
   } catch (e) {
     json(res, 400, { error: e.message });
   }
-}).listen(PORT, "0.0.0.0", () => console.log(`JournalBot accounting on :${PORT} (Books page /books/, MCP /books/mcp)`));
+}).listen(PORT, "127.0.0.1", () => console.log(`JournalBot accounting on 127.0.0.1:${PORT} (Books page /books/, MCP /books/mcp)`));

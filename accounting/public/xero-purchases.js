@@ -74,6 +74,12 @@ let __jbPoStatus = "all";
 let __jbPoSearch = "";
 let __jbPoSort = { key: "", dir: "asc" };
 
+function purchaseDocumentTabs(active) {
+  return '<nav class="ios-invoice-tabs" aria-label="Bills pages">' + [
+    ["bills", "Bills"], ["repeating_bills", "Repeating bills"], ["credit_notes_purchase", "Credit notes"],
+  ].map(([tabId, label]) => '<button type="button" class="ios-invoice-tab' + (active === tabId ? ' active' : '') + '" data-jump="' + tabId + '"' + (active === tabId ? ' aria-current="page"' : '') + '>' + label + '</button>').join('') + '</nav>';
+}
+
 const IOS_BILL_COL_DEFS = [
   { id: "number", label: "Number", sort: "number", num: false, always: true },
   { id: "contact", label: "Contact", sort: "contact", num: false, always: true },
@@ -283,7 +289,7 @@ const _renderTopnavPurchases = typeof renderTopnav === "function" ? renderTopnav
 renderTopnav = function renderTopnav() {
   const nav = document.getElementById("topnav");
   if (!nav || typeof sections === "undefined") return;
-  const mainIds = ["home","sales","purchases","reporting","accounting","tax","contacts","projects","clients","chat"];
+  const mainIds = ["home","sales","purchases","reporting","accounting","tax","files","contacts","projects","clients","chat"];
   nav.innerHTML = sections.filter((s) => mainIds.includes(s.id)).map((section) => {
     const on = activeSection === section.id ? " on" : "";
     let sourceTabs;
@@ -464,10 +470,6 @@ async function renderBillsPurchases(client) {
       ? rows.filter((r) => iosInvMatchesSearch([r.name, r.every_n, r.unit, r.next_date], query))
       : rows.filter((d) => iosInvMatchesSearch([d.number, d.supplier, d.contact, iosBillStatusLabel(d, today), d.status, d.date, d.due_date, iosBillReference(d), d.memo, d.total, d.outstanding], query));
   }
-  const actions =
-    '<button type="button" class="btn" data-jump="repeating_bills">Repeating bills</button>' +
-    '<button type="button" class="btn" data-jump="credit_notes_purchase">Credit notes</button>' +
-    '<button type="button" class="btn" data-ios-review-dups="1">Review duplicates</button>';
   const statusOptions = [
     { id: "all", label: "All", count: bills.length },
     { id: "draft", label: "Draft", count: draft.length },
@@ -561,41 +563,43 @@ async function renderBillsPurchases(client) {
           acts += '<button type="button" class="btn small primary" data-crud="issue-bill" data-no="' + esc(d.number) + '">Approve</button>';
           acts += '<button type="button" class="btn small danger" data-crud="void-bill" data-no="' + esc(d.number) + '">Void</button>';
         } else if (d.status === "issued") {
-          if (Number(d.outstanding) > 0) acts += '<button type="button" class="btn small primary" data-crud="pay-bill" data-no="' + esc(d.number) + '" data-amt="' + esc(d.outstanding) + '">Pay</button>';
+          acts += '<button type="button" class="btn small primary" data-crud="pay-bill" data-no="' + esc(d.number) + '" data-amt="' + esc(d.outstanding) + '">' + (Number(d.outstanding) > 0 ? 'Pay' : 'Record overpayment') + '</button>';
           acts += '<button type="button" class="btn small danger" data-crud="void-bill" data-no="' + esc(d.number) + '">Void</button>';
         }
-        acts += "</div>";
+        acts += '<button type="button" class="btn small" data-record-files="bill" data-record-id="' + esc(d.number) + '">Files</button><button type="button" class="btn small" data-record-history="bill" data-record-id="' + esc(d.number) + '">History</button></div>';
         return "<tr>" + vis.map((c) => billCell(d, c.id)).join("") + "<td>" + acts + "</td></tr>";
       }).join("") + "</tbody></table></div>";
   }
   document.getElementById("main").innerHTML = iosPurchasesShell(
     iosCrumb([{ label: "Purchases overview", jump: "purchases_overview" }, { label: "Bills" }]) +
-    iosTitle("Bills", null, '<div class="ios-actions ios-inv-title-actions"><button type="button" class="btn" data-jump="import_bills">Import</button><button type="button" class="btn" data-ios-export="bills">Export</button><div class="ios-popover ios-inv-new"><button type="button" class="btn primary" id="billNewBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="billNewMenu"><span>New</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>' +
-    '<div class="ios-popover-menu" id="billNewMenu" role="menu" aria-labelledby="billNewBtn" hidden>' +
-    '<button type="button" role="menuitem" data-jump="new_bill">Bill</button>' +
-    '<button type="button" role="menuitem" data-jump="new_repeating_bill">Repeating bill</button>' +
-    '<button type="button" role="menuitem" data-jump="new_purchase_credit_note">Credit note</button>' +
-    '<button type="button" role="menuitem" data-jump="new_purchase_order">Purchase order</button></div></div></div>') +
-    '<div class="ios-actions ios-inv-actions">' + actions + "</div>" +
+    iosTitle("Bills", null, "") +
+    '<div class="invoice-tabs-actions-row">' + purchaseDocumentTabs("bills") + '<div class="ios-actions ios-inv-title-actions"><div class="ios-popover ios-inv-new"><button type="button" class="btn" id="billMoreBtn" aria-label="More bill actions" aria-haspopup="menu" aria-expanded="false" aria-controls="billMoreMenu">⋮</button>' +
+    '<div class="ios-popover-menu" id="billMoreMenu" role="menu" aria-labelledby="billMoreBtn" hidden>' +
+    '<button type="button" role="menuitem" data-jump="import_bills">Import</button>' +
+    '<button type="button" role="menuitem" data-ios-export="bills">Export</button>' +
+    '<button type="button" role="menuitem" data-ios-review-dups="1">Review duplicates</button>' +
+    '<button type="button" role="menuitem" data-advances="bill">Supplier advances</button>' +
+    '</div></div><button type="button" class="btn primary" data-jump="new_bill">+ New</button></div></div>' +
     adv + filters + body
   );
-  const billNewBtn = document.getElementById("billNewBtn");
-  const billNewMenu = document.getElementById("billNewMenu");
-  const setBillNewOpen = (open, focusFirst) => {
-    if (!billNewMenu || !billNewBtn) return;
-    billNewMenu.hidden = !open;
-    billNewBtn.setAttribute("aria-expanded", String(open));
-    if (open && focusFirst) billNewMenu.querySelector('[role="menuitem"]')?.focus();
+  const billMoreBtn = document.getElementById("billMoreBtn");
+  const billMoreMenu = document.getElementById("billMoreMenu");
+  const setBillMoreOpen = (open, focusFirst) => {
+    if (!billMoreMenu || !billMoreBtn) return;
+    billMoreMenu.hidden = !open;
+    billMoreBtn.setAttribute("aria-expanded", String(open));
+    if (open && focusFirst) billMoreMenu.querySelector('[role="menuitem"]')?.focus();
   };
-  billNewBtn?.addEventListener("click", (ev) => {
+  billMoreBtn?.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    setBillNewOpen(billNewMenu.hidden);
+    setBillMoreOpen(billMoreMenu.hidden);
   });
-  billNewBtn?.addEventListener("keydown", (ev) => {
-    if (ev.key === "ArrowDown") { ev.preventDefault(); setBillNewOpen(true, true); }
+  billMoreBtn?.addEventListener("keydown", (ev) => {
+    if (ev.key === "ArrowDown") { ev.preventDefault(); setBillMoreOpen(true, true); }
   });
-  billNewMenu?.addEventListener("keydown", (ev) => {
-    const items = [...billNewMenu.querySelectorAll('[role="menuitem"]')];
+  billMoreMenu?.addEventListener("click", () => setBillMoreOpen(false));
+  billMoreMenu?.addEventListener("keydown", (ev) => {
+    const items = [...billMoreMenu.querySelectorAll('[role="menuitem"]')];
     const i = items.indexOf(document.activeElement);
     if (ev.key === "ArrowDown") { ev.preventDefault(); items[(i + 1) % items.length]?.focus(); }
     else if (ev.key === "ArrowUp") { ev.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
@@ -799,6 +803,7 @@ function iosReadBillLines(root) {
 
 async function renderNewBillPage(client) {
   const currency = iosSalesCurrency(client);
+  let savedDraftNumber = null;
   const saveMenu =
     '<div class="ios-popover"><button type="button" class="btn" id="billSaveBtn" aria-haspopup="menu" aria-expanded="false">Save</button>' +
     '<div class="ios-popover-menu" id="billSaveMenu" role="menu" hidden>' +
@@ -825,8 +830,7 @@ async function renderNewBillPage(client) {
   const attachBlock =
     '<div class="ios-attach-box" id="billAttachBox">' +
     "<strong>Attachments</strong>" +
-    '<p class="ios-note" style="margin:0 0 10px">JournalBot does not store uploaded bill files yet. No file is sent from this screen.</p>' +
-    '<button type="button" class="btn" id="billAttachBtn">Add attachment</button>' +
+    '<p class="ios-note" style="margin:0 0 10px">After saving, upload the supporting file to this client in Files, then use the bill’s Files button to link it.</p>' +
     "</div>";
   main.innerHTML = iosPurchasesShell(
     iosCrumb([{ label: "Purchases overview", jump: "purchases_overview" }, { label: "Bills", jump: "bills" }, { label: "New bill" }]) +
@@ -859,8 +863,9 @@ async function renderNewBillPage(client) {
       return null;
     }
     try {
-      const saved = await apiWrite("draft_bill", payload);
+      const saved = await apiWrite(savedDraftNumber ? "update_draft_bill" : "draft_bill", savedDraftNumber ? { ...payload, number: savedDraftNumber } : payload);
       const no = saved?.number || number;
+      savedDraftNumber = no;
       if (mode === "continue") {
         showNotice("Draft bill " + (no || "") + " saved. You can keep editing.", true);
         const numEl = form.querySelector('[name="number"]');
@@ -902,8 +907,11 @@ async function renderNewBillPage(client) {
     const number = String(fd.get("number") || "").trim();
     if (number) payload.number = number;
     try {
-      const saved = await apiWrite("draft_bill", payload);
+      const saved = await apiWrite(savedDraftNumber ? "update_draft_bill" : "draft_bill", savedDraftNumber ? { ...payload, number: savedDraftNumber } : payload);
       const no = saved?.number || number;
+      savedDraftNumber = no;
+      const numEl = form.querySelector('[name="number"]');
+      if (numEl && no) numEl.value = no;
       if (!confirm("Approve and issue " + no + "? This posts the journal entry.")) return;
       await apiWrite("issue_bill", { client, number: no });
       showNotice("Bill " + no + " issued.", true);
@@ -928,11 +936,16 @@ async function renderNewBillPage(client) {
   };
   wireMenu("billSaveBtn", "billSaveMenu");
   wireMenu("billApproveBtn", "billApproveMenu");
-  main.querySelectorAll("[data-bill-save]").forEach((b) => b.addEventListener("click", () => saveDraft(b.getAttribute("data-bill-save"))));
-  main.querySelectorAll("[data-bill-approve]").forEach((b) => b.addEventListener("click", () => approveBill(b.getAttribute("data-bill-approve"))));
-  document.getElementById("billAttachBtn")?.addEventListener("click", () => {
-    showNotice("Attachments are not stored in JournalBot yet. No file was uploaded.", false);
-  });
+  main.querySelectorAll("[data-bill-save]").forEach((b) => b.addEventListener("click", () => {
+    document.getElementById("billSaveMenu").hidden = true;
+    document.getElementById("billSaveBtn").setAttribute("aria-expanded", "false");
+    saveDraft(b.getAttribute("data-bill-save"));
+  }));
+  main.querySelectorAll("[data-bill-approve]").forEach((b) => b.addEventListener("click", () => {
+    document.getElementById("billApproveMenu").hidden = true;
+    document.getElementById("billApproveBtn").setAttribute("aria-expanded", "false");
+    approveBill(b.getAttribute("data-bill-approve"));
+  }));
 }
 
 async function renderNewRepeatingBillPage(client) {
@@ -985,8 +998,6 @@ async function renderNewPurchaseCreditNotePage(client) {
     '<div class="ios-popover"><button type="button" class="btn" id="cnSaveBtn" aria-haspopup="menu" aria-expanded="false">Save</button>' +
     '<div class="ios-popover-menu" id="cnSaveMenu" role="menu" hidden>' +
     '<button type="button" role="menuitem" data-cn-save="draft">Save as draft</button>' +
-    '<button type="button" role="menuitem" data-cn-save="continue">Save (continue editing)</button>' +
-    '<button type="button" role="menuitem" data-cn-save="submit">Save &amp; submit for approval</button>' +
     "</div></div>";
   const approveMenu =
     '<div class="ios-popover"><button type="button" class="btn primary" id="cnApproveBtn" aria-haspopup="menu" aria-expanded="false">Approve</button>' +
@@ -1016,7 +1027,7 @@ async function renderNewPurchaseCreditNotePage(client) {
     const note = String(document.getElementById("cnHistoryNote")?.value || "").trim();
     try {
       const saved = await apiWrite("draft_credit_note", {
-        client, kind: "purchase", contact: String(fd.get("contact")), date: String(fd.get("date")),
+        client, kind: "purchase", contact: String(fd.get("contact")), date: String(fd.get("date")), number: String(fd.get("number") || "").trim() || undefined,
         memo: [fd.get("reference"), fd.get("memo"), note].filter(Boolean).join(" · ") || undefined,
         lines,
       });
@@ -1039,7 +1050,7 @@ async function renderNewPurchaseCreditNotePage(client) {
     const note = String(document.getElementById("cnHistoryNote")?.value || "").trim();
     try {
       const saved = await apiWrite("draft_credit_note", {
-        client, kind: "purchase", contact: String(fd.get("contact")), date: String(fd.get("date")),
+        client, kind: "purchase", contact: String(fd.get("contact")), date: String(fd.get("date")), number: String(fd.get("number") || "").trim() || undefined,
         memo: [fd.get("reference"), fd.get("memo"), note].filter(Boolean).join(" · ") || undefined,
         lines,
       });
@@ -1202,9 +1213,22 @@ async function renderPurchaseOrdersIos(client) {
   }
   document.getElementById("main").innerHTML = iosPurchasesShell(
     iosCrumb([{ label: "Purchases overview", jump: "purchases_overview" }, { label: "Purchase orders" }]) +
-    iosTitle("Purchase orders", null, '<div class="ios-actions ios-inv-title-actions"><button type="button" class="btn" data-ios-export="purchase_orders">Export</button><button type="button" class="btn primary" data-jump="new_purchase_order">New</button></div>') +
+    iosTitle("Purchase orders", null, "") +
+    '<div class="invoice-tabs-actions-row"><span></span><div class="ios-actions ios-inv-title-actions"><div class="ios-popover ios-inv-new"><button type="button" class="btn" id="poMoreBtn" aria-label="More purchase order actions" aria-haspopup="menu" aria-expanded="false" aria-controls="poMoreMenu">⋮</button><div class="ios-popover-menu" id="poMoreMenu" role="menu" aria-labelledby="poMoreBtn" hidden><button type="button" role="menuitem" data-ios-export="purchase_orders">Export</button></div></div><button type="button" class="btn primary" data-jump="new_purchase_order">+ New</button></div></div>' +
     adv + filters + body
   );
+  const poMoreBtn = document.getElementById("poMoreBtn");
+  const poMoreMenu = document.getElementById("poMoreMenu");
+  poMoreBtn?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    if (!poMoreMenu) return;
+    poMoreMenu.hidden = !poMoreMenu.hidden;
+    poMoreBtn.setAttribute("aria-expanded", String(!poMoreMenu.hidden));
+  });
+  poMoreMenu?.addEventListener("click", () => {
+    poMoreMenu.hidden = true;
+    poMoreBtn?.setAttribute("aria-expanded", "false");
+  });
   const applyPoDates = () => {
     __jbPoDateFrom = document.getElementById("poDateFrom")?.value || "";
     __jbPoDateTo = document.getElementById("poDateTo")?.value || "";
@@ -1477,7 +1501,8 @@ async function renderRepeatingBillsPurchases(client) {
     : '<div class="ios-card">' + iosEmpty("No repeating bills", "Schedule bills that arrive on a cycle.", actions) + "</div>";
   document.getElementById("main").innerHTML = iosPurchasesShell(
     iosCrumb([{ label: "Purchases overview", jump: "purchases_overview" }, { label: "Bills", jump: "bills" }, { label: "Repeating bills" }]) +
-    iosTitle("Repeating bills", null, actions) + body
+    iosTitle("Bills", null, "") +
+    '<div class="invoice-tabs-actions-row">' + purchaseDocumentTabs("repeating_bills") + '<div class="ios-actions ios-inv-title-actions"><button type="button" class="btn primary" data-jump="new_repeating_bill">+ New</button></div></div>' + body
   );
 }
 
@@ -1599,21 +1624,32 @@ xeroHandleTab = async function xeroHandleTab(client) {
 
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape") return;
-  const nm = document.getElementById("billNewMenu");
+  const nm = document.getElementById("billMoreMenu");
   if (nm && !nm.hidden) {
     nm.hidden = true;
-    const nb = document.getElementById("billNewBtn");
+    const nb = document.getElementById("billMoreBtn");
     nb?.setAttribute("aria-expanded", "false");
     nb?.focus();
+  }
+  const poMenu = document.getElementById("poMoreMenu");
+  if (poMenu && !poMenu.hidden) {
+    poMenu.hidden = true;
+    const poBtn = document.getElementById("poMoreBtn");
+    poBtn?.setAttribute("aria-expanded", "false");
+    poBtn?.focus();
   }
   const cm = document.getElementById("purchasesCreateMenu");
   if (cm) cm.hidden = true;
 });
 
 document.addEventListener("click", (ev) => {
-  if (!ev.target.closest("#billNewMenu") && !ev.target.closest("#billNewBtn")) {
-    const nm = document.getElementById("billNewMenu");
-    if (nm && !nm.hidden) { nm.hidden = true; document.getElementById("billNewBtn")?.setAttribute("aria-expanded", "false"); }
+  if (!ev.target.closest("#billMoreMenu") && !ev.target.closest("#billMoreBtn")) {
+    const nm = document.getElementById("billMoreMenu");
+    if (nm && !nm.hidden) { nm.hidden = true; document.getElementById("billMoreBtn")?.setAttribute("aria-expanded", "false"); }
+  }
+  if (!ev.target.closest("#poMoreMenu") && !ev.target.closest("#poMoreBtn")) {
+    const poMenu = document.getElementById("poMoreMenu");
+    if (poMenu && !poMenu.hidden) { poMenu.hidden = true; document.getElementById("poMoreBtn")?.setAttribute("aria-expanded", "false"); }
   }
   if (!ev.target.closest("#purchasesCreateMenu") && !ev.target.closest("#purchasesCreateBtn")) {
     const m = document.getElementById("purchasesCreateMenu");

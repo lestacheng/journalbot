@@ -28,6 +28,7 @@ export function rewriteHeadersForOmb(incomingHeaders, ombHostHeader) {
     if (value === undefined) continue;
     const name = rawName.toLowerCase();
     if (name === "host") continue;
+    if (name.startsWith("x-journalbot-")) continue;
     if (name === "authorization") continue;
     if (PROXY_HEADERS.includes(name)) continue;
     if (BROWSER_MARKERS.includes(name)) continue;
@@ -63,6 +64,7 @@ export function rewriteHeadersForBooks(incomingHeaders, booksHostHeader) {
     if (value === undefined) continue;
     const name = rawName.toLowerCase();
     if (name === "host") continue;
+    if (name.startsWith("x-journalbot-")) continue;
     if (PROXY_HEADERS.includes(name)) continue;
     if (name === "connection") continue;
     if (name === "keep-alive") continue;

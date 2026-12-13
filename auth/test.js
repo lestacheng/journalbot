@@ -11,9 +11,11 @@ import {
   resetUserPassword, signIn, resolveSession, countActiveAdmins, changeOwnPassword,
   getUserByUsername, SESSION_COOKIE,
 } from "./users.js";
-import { rewriteHeadersForOmb, PROXY_HEADERS, BROWSER_MARKERS } from "./proxy.js";
+import { rewriteHeadersForOmb, rewriteHeadersForBooks, PROXY_HEADERS, BROWSER_MARKERS } from "./proxy.js";
 
 const results = [];
+assert.equal(rewriteHeadersForBooks({'x-journalbot-user-id':'999','x-journalbot-username':'forged'}, 'localhost')['x-journalbot-user-id'], undefined);
+assert.equal(rewriteHeadersForBooks({'x-journalbot-user-id':'999','x-journalbot-username':'forged'}, 'localhost')['x-journalbot-username'], undefined);
 function pass(name) { results.push({ name, ok: true }); console.log("  ok  " + name); }
 function fail(name, err) { results.push({ name, ok: false, err: String(err) }); console.error("  FAIL " + name + ": " + err); }
 async function test(name, fn) { try { await fn(); pass(name); } catch (e) { fail(name, e && e.stack ? e.stack : e); } }

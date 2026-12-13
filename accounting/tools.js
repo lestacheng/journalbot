@@ -96,7 +96,19 @@ export const TOOLS = [
   { name: "issue_invoice", description: "Issue a draft invoice: posts the journal entry (debit Accounts receivable 1100, credit the income account). Only issue after the person approved the draft.",
     inputSchema: { type: "object", properties: { client, number: invoiceNo }, required: ["client", "number"] } },
   { name: "record_invoice_payment", description: "Record money received from a customer for an issued invoice (part payments allowed). Posts: debit Bank, credit Accounts receivable, and lowers the amount still owed. Confirm the details with the person first.",
-    inputSchema: { type: "object", properties: { client, number: invoiceNo, date: date("Payment date"), amount: { type: "number" }, bank_account: bankAcct, reference: { type: "string" } }, required: ["client", "number", "date", "amount"] } },
+    inputSchema: { type: "object", properties: { client, number: invoiceNo, date: date("Payment date"), amount: { type: "number" }, bank_account: bankAcct, reference: { type: "string" }, allow_overpayment: { type: "boolean" } }, required: ["client", "number", "date", "amount"] } },
+  { name: "record_advance", description: "Record an unallocated customer receipt or supplier payment before an invoice or bill exists.", inputSchema:{type:"object",properties:{client,kind:{type:"string",enum:["invoice","bill"]},contact:{type:"string"},date:date("Payment date"),amount:{type:"number"},bank_account:bankAcct,reference:{type:"string"}},required:["client","kind","contact","date","amount"]} },
+  { name: "list_advances", description: "List customer or supplier advances and their allocations.", inputSchema:{type:"object",properties:{client,kind:{type:"string",enum:["invoice","bill"]}},required:["client"]} },
+  { name: "allocate_advance", description: "Allocate an advance to a document for the same contact.", inputSchema:{type:"object",properties:{client,id:{type:"integer"},document:{type:"string"},amount:{type:"number"},date:date("Allocation date")},required:["client","id","document","amount","date"]} },
+  { name: "remove_advance_allocation", description: "Remove an advance allocation.", inputSchema:{type:"object",properties:{client,id:{type:"integer"},date:date("Removal date")},required:["client","id","date"]} },
+  { name: "reverse_advance", description: "Reverse an advance after removing allocations and unmatching the bank statement.", inputSchema:{type:"object",properties:{client,id:{type:"integer"},date:date("Reversal date"),reason:{type:"string"}},required:["client","id","date"]} },
+  { name: "list_overpayments", description: "List available customer or supplier overpayments.", inputSchema: { type: "object", properties: { client, kind: {type:"string",enum:["invoice","bill"]} }, required:["client"] } },
+  { name: "allocate_overpayment", description: "Allocate an available overpayment to an issued invoice or bill for the same contact.", inputSchema: { type:"object", properties:{client,id:{type:"integer"},document:{type:"string"},amount:{type:"number"},date:date("Allocation date")},required:["client","id","document","amount","date"] } },
+  { name: "remove_overpayment_allocation", description: "Remove an overpayment allocation with an effective date.", inputSchema: {type:"object",properties:{client,id:{type:"integer"},date:date("Removal date")},required:["client","id","date"]} },
+  { name: "reverse_invoice_payment", description: "Reverse one invoice payment after unmatching its bank statement line.",
+    inputSchema: { type: "object", properties: { client, number: invoiceNo, journal_entry: { type: "integer" }, date: date("Reversal date"), reason: { type: "string" } }, required: ["client", "number", "journal_entry", "date"] } },
+  { name: "reverse_bill_payment", description: "Reverse one bill payment after unmatching its bank statement line.",
+    inputSchema: { type: "object", properties: { client, number: billNo, journal_entry: { type: "integer" }, date: date("Reversal date"), reason: { type: "string" } }, required: ["client", "number", "journal_entry", "date"] } },
   { name: "void_invoice", description: "Cancel an invoice. A draft is just marked void. An issued invoice is cancelled by posting reversing journal entries (for the invoice and any payments); nothing is deleted. Ask the person before voiding.",
     inputSchema: { type: "object", properties: { client, number: invoiceNo, date: date("Void date, default today") }, required: ["client", "number"] } },
   { name: "get_invoice", description: "Show one invoice: lines, payments, amount paid and still owed, and its journal entries.",
@@ -116,7 +128,7 @@ export const TOOLS = [
   { name: "issue_bill", description: "Issue a draft bill: posts the journal entry (debit the expense account, credit Accounts payable 2000). Only issue after the person approved the draft.",
     inputSchema: { type: "object", properties: { client, number: billNo }, required: ["client", "number"] } },
   { name: "record_bill_payment", description: "Record money paid to a supplier for an issued bill (part payments allowed). Posts: debit Accounts payable, credit Bank, and lowers the amount still owed. Confirm the details with the person first.",
-    inputSchema: { type: "object", properties: { client, number: billNo, date: date("Payment date"), amount: { type: "number" }, bank_account: bankAcct, reference: { type: "string" } }, required: ["client", "number", "date", "amount"] } },
+    inputSchema: { type: "object", properties: { client, number: billNo, date: date("Payment date"), amount: { type: "number" }, bank_account: bankAcct, reference: { type: "string" }, allow_overpayment: { type: "boolean" } }, required: ["client", "number", "date", "amount"] } },
   { name: "void_bill", description: "Cancel a bill. A draft is just marked void. An issued bill is cancelled by posting reversing journal entries (for the bill and any payments); nothing is deleted. Ask the person before voiding.",
     inputSchema: { type: "object", properties: { client, number: billNo, date: date("Void date, default today") }, required: ["client", "number"] } },
   { name: "get_bill", description: "Show one bill: lines, payments, amount paid and still owed, and its journal entries.",
@@ -182,10 +194,13 @@ export const TOOLS = [
   { name: "list_credit_notes", description: "List credit notes.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, kind: { type: "string" } }, required: ["client"] } },
   { name: "draft_credit_note", description: "Create a draft credit note.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, kind: { type: "string" }, contact: {}, number: { type: "string" }, date: { type: "string" }, memo: { type: "string" }, lines: { type: "array" } }, required: ["client", "kind", "contact", "lines"] } },
   { name: "issue_credit_note", description: "Issue a draft credit note.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, number: { type: "string" }, kind: { type: "string" } }, required: ["client", "number", "kind"] } },
+  { name: "void_credit_note", description: "Void a draft or reverse an issued credit note, preserving its journal history.", inputSchema: { type: "object", properties: { client: { type: "string" }, number: { type: "string" }, kind: { type: "string", enum: ["sales", "purchase"] }, date: { type: "string" }, reason: { type: "string" } }, required: ["client", "number", "kind"] } },
+  { name: "allocate_credit_note", description: "Apply an issued credit note to an invoice or bill belonging to the same contact.", inputSchema: { type: "object", properties: { client: { type: "string" }, kind: { type: "string", enum: ["sales", "purchase"] }, number: { type: "string" }, document: { type: "string" }, amount: { type: "number" }, date: { type: "string" } }, required: ["client", "number", "kind", "document", "amount", "date"] } },
+  { name: "remove_credit_allocation", description: "Remove a credit allocation with an effective date, retaining its history.", inputSchema: { type: "object", properties: { client: { type: "string" }, id: { type: "integer" }, date: { type: "string" } }, required: ["client", "id", "date"] } },
   { name: "list_bank_rules", description: "List bank rules.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" } }, required: ["client"] } },
   { name: "add_bank_rule", description: "Add a bank rule.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, name: { type: "string" }, match_value: { type: "string" }, account_code: { type: "string" }, match_field: { type: "string" }, match_type: { type: "string" }, direction: { type: "string" }, contact_name: { type: "string" } }, required: ["client", "name", "account_code"] } },
   { name: "delete_bank_rule", description: "Delete a bank rule.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" } }, required: ["client", "id"] } },
-  { name: "list_fixed_assets", description: "List fixed assets.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" } }, required: ["client"] } },
+  { name: "list_fixed_assets", description: "List fixed assets, optionally showing posted depreciation as of a date.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, as_of: date("As of") }, required: ["client"] } },
   { name: "add_fixed_asset", description: "Register a fixed asset.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, name: { type: "string" }, purchase_date: { type: "string" }, purchase_price: { type: "number" }, useful_life_years: { type: "number" } }, required: ["client", "name"] } },
   { name: "list_projects", description: "List projects with optional status filter (draft, in_progress, closed).", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, status: { type: "string" }, assigned: { type: "string" } }, required: ["client"] } },
   { name: "get_project", description: "Get one project with tasks, expenses, time, profitability.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, id: { type: "integer" } }, required: ["client", "id"] } },
@@ -252,7 +267,7 @@ export function callTool(ledger, name, a = {}) {
     case "update_draft_entry": return ledger.updateDraft(a.client, a.entry_no, a);
     case "post_journal_entry": return ledger.postEntry(a.client, a.entry_no);
     case "discard_draft_entry": return ledger.discardDraft(a.client, a.entry_no);
-    case "reverse_journal_entry": return ledger.reverseEntry(a.client, a.entry_no, a);
+    case "reverse_journal_entry": return ledger.reverseManualEntry(a.client, a.entry_no, { date: a.date, memo: a.memo });
     case "get_journal_entry": return ledger.getEntry(a.client, a.entry_no);
     case "list_journal_entries": return ledger.listEntries(a.client, a);
     case "general_ledger": return ledger.generalLedger(a.client, a.account, a);
@@ -271,6 +286,16 @@ export function callTool(ledger, name, a = {}) {
     case "draft_invoice": return mods(ledger).trade.createDraft(a.client, "invoice", { ...a, contact: a.customer });
     case "update_draft_invoice": return mods(ledger).trade.updateDraft(a.client, "invoice", a.number, { ...a, contact: a.customer });
     case "issue_invoice": return mods(ledger).trade.issue(a.client, "invoice", a.number);
+    case "record_advance": return mods(ledger).trade.recordAdvance(a.client,a);
+    case "list_advances": return mods(ledger).trade.listAdvances(a.client,a);
+    case "allocate_advance": return mods(ledger).trade.allocateAdvance(a.client,a);
+    case "remove_advance_allocation": return mods(ledger).trade.removeAdvanceAllocation(a.client,a);
+    case "reverse_advance": return mods(ledger).trade.reverseAdvance(a.client,a);
+    case "list_overpayments": return mods(ledger).trade.listOverpayments(a.client,a);
+    case "allocate_overpayment": return mods(ledger).trade.allocateOverpayment(a.client,a);
+    case "remove_overpayment_allocation": return mods(ledger).trade.removeOverpaymentAllocation(a.client,a);
+    case "reverse_invoice_payment": return mods(ledger).trade.reversePayment(a.client, "invoice", a.number, a);
+    case "reverse_bill_payment": return mods(ledger).trade.reversePayment(a.client, "bill", a.number, a);
     case "record_invoice_payment": return mods(ledger).trade.recordPayment(a.client, "invoice", a.number, a);
     case "void_invoice": return mods(ledger).trade.voidDocument(a.client, "invoice", a.number, a);
     case "get_invoice": return mods(ledger).trade.getDocument(a.client, "invoice", a.number);
@@ -350,6 +375,9 @@ export function callTool(ledger, name, a = {}) {
     case "list_credit_notes": return mods(ledger).xero.list_credit_notes(a.client, a);
     case "draft_credit_note": return mods(ledger).xero.draft_credit_note(a.client, a);
     case "issue_credit_note": return mods(ledger).xero.issue_credit_note(a.client, a.number, a.kind);
+    case "void_credit_note": return mods(ledger).xero.void_credit_note(a.client, a);
+    case "allocate_credit_note": return mods(ledger).trade.allocateCredit(a.client, a);
+    case "remove_credit_allocation": return mods(ledger).trade.removeCreditAllocation(a.client, a);
     case "list_bank_rules": return mods(ledger).rules.list(a.client, a);
     case "add_bank_rule": return mods(ledger).rules.create(a.client, a);
     case "delete_bank_rule": return mods(ledger).rules.deactivate(a.client, a.id);

@@ -14,5 +14,9 @@ data/
 
 # Temporary backups and local UI captures
 *.bak*
+.*-backup-*/
+.*-work/
 /served-books*.html
 /*.png
+accounting/preview-*.html
+accounting/previews/

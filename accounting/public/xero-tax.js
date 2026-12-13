@@ -516,6 +516,7 @@
     const primary = '<button type="button" class="btn primary" form="txProfitsForm">Post provision</button>';
     const form = '<form id="txProfitsForm" class="ios-card form-grid tx-form" style="padding:18px;display:grid;gap:12px">' +
       '<p class="ios-note">Hong Kong has no GST/VAT. Use this to post a year-end profits tax provision: debit 5700 Profits tax expense, credit 2300 Profits tax payable. Posted journals are never deleted.</p>' +
+      '<p class="ios-note">Prepare the profits tax computation separately using the profit and loss report, general ledger and fixed-asset schedule. Review accounting-to-tax adjustments, capital allowances and any available losses before entering the provision. This screen does not calculate assessable profits or file a return.</p>' +
       txField("Year end", txInput("year_end", "", 'type="date"')) +
       txField("Provision amount", txInput("amount", "", 'type="number" step="0.01" required')) +
       txField("Journal date", txInput("date", "", 'type="date"')) +

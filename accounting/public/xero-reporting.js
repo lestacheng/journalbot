@@ -68,6 +68,7 @@
     ".ios-reporting .rpt-body .ios-table-wrap{border-radius:0;box-shadow:none}",
     ".ios-reporting .rpt-body h3.rpt-block{margin:14px 18px 6px;font-size:14px}",
     ".ios-reporting .rpt-foot{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:12px 18px;border-top:1px solid color-mix(in srgb,var(--line) 80%,transparent);background:color-mix(in srgb,var(--ink) 2%,var(--card))}",
+    ".ios-reporting .rpt-foot #rptExportMenu{top:auto;bottom:calc(100% + 4px)}",
     ".ios-reporting .rpt-net{display:flex;justify-content:space-between;gap:12px;margin:8px 18px 16px;padding:12px 14px;border-radius:12px;background:color-mix(in srgb,var(--accent) 8%,var(--card));font-weight:700;font-variant-numeric:tabular-nums}",
     ".ios-reporting .rpt-empty{text-align:center;padding:48px 18px;color:var(--muted)}",
     ".ios-reporting .rpt-empty strong{display:block;color:var(--ink);font-size:16px;margin:0 0 6px}",
@@ -713,7 +714,7 @@ function jbRptReportingMenuHtml() {
 renderTopnav = function renderTopnav() {
   const nav = document.getElementById("topnav");
   if (!nav || typeof sections === "undefined") return;
-  const mainIds = ["home", "sales", "purchases", "reporting", "accounting", "tax", "contacts", "projects", "clients", "chat"];
+  const mainIds = ["home", "sales", "purchases", "reporting", "accounting", "tax", "files", "contacts", "projects", "clients", "chat"];
   nav.innerHTML = sections.filter((s) => mainIds.includes(s.id)).map((section) => {
     const on = activeSection === section.id ? " on" : "";
     let ddInner;
@@ -736,8 +737,38 @@ renderTopnav = function renderTopnav() {
       }).join("");
     }
     const dd = section.directTab ? "" : '<div class="topnav-dd">' + ddInner + "</div>";
-    return '<div class="topnav-item" data-section="' + section.id + '"><button type="button" class="topnav-btn' + on + '" data-section-btn="' + section.id + '">' + esc(section.label || section.id) + "</button>" + dd + "</div>";
+    return '<div class="topnav-item' + (expandedSection === section.id ? ' open' : '') + '" data-section="' + section.id + '"><button type="button" class="topnav-btn' + on + '" data-section-btn="' + section.id + '">' + esc(section.label || section.id) + "</button>" + dd + "</div>";
   }).join("");
+  const paths = {
+    home:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+    sales:'<path d="M4 7h16l-1 13H5L4 7zM9 7V5a3 3 0 0 1 6 0v2"/>',
+    purchases:'<path d="M3 4h2l2 11h10l3-8H6M8 20h.01M17 20h.01"/>',
+    reporting:'<path d="M4 20V4M4 20h16M8 16l4-5 3 2 5-7"/>',
+    accounting:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h5"/>',
+    tax:'<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>',
+    files:'<path d="M3 6h7l2 2h9v11H3z"/>',
+    contacts:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5"/>',
+    projects:'<rect x="3" y="6" width="18" height="14" rx="2"/><path d="M8 6V4h8v2M3 11h18M10 11v2h4v-2"/>',
+    clients:'<circle cx="12" cy="8" r="3"/><path d="M5 20v-2a7 7 0 0 1 14 0v2"/>',
+    chat:'<path d="M4 5h16v12H9l-5 3zM8 9h8M8 13h5"/>',
+    file:'<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6"/>',
+    folder:'<path d="M3 6h7l2 2h9v11H3z"/>',
+    money:'<circle cx="12" cy="12" r="9"/><path d="M12 7v10M15 9c-1-2-6-2-6 1s6 1 6 4-5 3-6 1"/>',
+    clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    chart:'<path d="M4 20V4M4 20h16M8 16v-4M12 16V8M16 16v-6"/>',
+    settings:'<circle cx="12" cy="12" r="3"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/>'
+  };
+  const iconForTab = (id) => /contact|customer|supplier|client|staff/.test(id) ? 'contacts' : /file|document/.test(id) ? 'folder' : /bank|payment|money|bill|invoice|credit|tax/.test(id) ? 'money' : /time|repeating/.test(id) ? 'clock' : /report|ledger|balance|profit|cash|journal|snapshot/.test(id) ? 'chart' : /setting|rule/.test(id) ? 'settings' : /project/.test(id) ? 'projects' : 'file';
+  nav.querySelectorAll('[data-section-btn]').forEach((button) => {
+    const id = button.dataset.sectionBtn || button.dataset.tab || '';
+    const key = button.dataset.sectionBtn ? id : iconForTab(id);
+    const label = button.textContent.trim();
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true'); svg.classList.add('nav-icon');
+    svg.innerHTML = paths[key] || paths.file;
+    const text = document.createElement('span'); text.className = 'nav-label'; text.textContent = label;
+    button.replaceChildren(svg, text); button.title = label; button.setAttribute('aria-label', label);
+  });
 };
 
 function jbRptShell(inner) {
@@ -1221,6 +1252,7 @@ async function renderReportTb(client) {
     if (showCmpD) cells += '<td class="num">' + jbRptAcctFmt(tb2?.total_debit, { force: true }) + "</td>";
     if (showCmpC) cells += '<td class="num">' + jbRptAcctFmt(tb2?.total_credit, { force: true }) + "</td>";
     body += '<tr class="rpt-total">' + cells + "</tr>";
+    exportRows.push(['','Total','',tb.total_debit || 0,tb.total_credit || 0,tb2?.total_debit || 0,tb2?.total_credit || 0]);
   }
   const period = jbRptPeriodLabel(null, null, to) + (cmp ? "  ·  compared with " + jbRptPrettyDate(cmp.to) : "");
   const html = '<div class="rpt-stmt">' +
@@ -1241,7 +1273,7 @@ async function renderReportTbRange(client) {
   jbRptEnsureDates();
   const from = __jbRptState.from, to = __jbRptState.to;
   const [openTb, closeTb] = await Promise.all([
-    api("trial_balance", { client, as_of: from }),
+    api("trial_balance", { client, as_of: jbRptAddDays(from, -1) }),
     api("trial_balance", { client, as_of: to }),
   ]);
   const map = new Map();
@@ -1298,7 +1330,7 @@ async function renderReportAged(client, kind) {
     } else {
       rows.push({ _group: name + " · " + jbRptMoney(data.currency, g.total || 0) });
       for (const d of (g.documents || [])) {
-        const label = (d.number || "") + " · " + (d.date || "") + (d.due_date ? " · due " + d.due_date : "");
+        const label = (d.type === 'credit_note' ? 'Unallocated credit ' : '') + (d.number || "") + " · " + (d.date || "") + (d.due_date ? " · due " + d.due_date : "");
         const bucket = {
           not_yet_due: 0, days_1_30: 0, days_31_60: 0, days_61_90: 0, over_90: 0, total: d.outstanding || 0,
         };
@@ -1315,6 +1347,7 @@ async function renderReportAged(client, kind) {
     }
   }
   const totals = data.totals || {};
+  if (!detail && rows.length) exportRows.push(['Total',totals.not_yet_due || 0,totals.days_1_30 || 0,totals.days_31_60 || 0,totals.days_61_90 || 0,totals.over_90 || 0,totals.total || 0]);
   __jbRptLastExport = {
     filename: kind + ".csv",
     headers: detail ? ["Contact", "Document", "Not yet due", "1-30", "31-60", "61-90", "Over 90", "Total"] : ["Name", "Not yet due", "1-30", "31-60", "61-90", "Over 90", "Total"],
@@ -1341,8 +1374,8 @@ async function renderReportLedger(client) {
   let body = jbRptEmptyHtml("Choose an account", "Select an account and press Update.");
   if (account) {
     const gl = await api("general_ledger", { client, account, from, to });
-    const rows = (gl.rows || []).map((r) => [r.date, "#" + r.entry_no, r.memo || r.description || "", r.debit || "", r.credit || "", r.balance]);
-    __jbRptLastExport = { filename: "general-ledger-" + account + ".csv", headers: ["Date", "Entry", "Memo", "Debit", "Credit", "Balance"], rows: (gl.rows || []).map((r) => [r.date, r.entry_no, r.memo || "", r.debit || 0, r.credit || 0, r.balance]) };
+    const rows = [["", "", "Opening balance", "", "", gl.opening_balance || 0], ...(gl.rows || []).map((r) => [r.date, "#" + r.entry_no, r.memo || r.description || "", r.debit || "", r.credit || "", r.balance])];
+    __jbRptLastExport = { filename: "general-ledger-" + account + ".csv", headers: ["Date", "Entry", "Memo", "Debit", "Credit", "Balance"], rows: [["", "", "Opening balance", "", "", gl.opening_balance || 0], ...(gl.rows || []).map((r) => [r.date, r.entry_no, r.memo || "", r.debit || 0, r.credit || 0, r.balance])] };
     body = jbRptTable(
       [{ label: "Date" }, { label: "Entry" }, { label: "Memo" }, { label: "Debit", num: true }, { label: "Credit", num: true }, { label: "Balance", num: true }],
       rows, { emptyTitle: "No movements", emptyDetail: "No posted lines on this account in the period." }
@@ -1358,14 +1391,16 @@ async function renderReportLedgerSummary(client) {
   jbRptEnsureDates();
   const from = __jbRptState.from, to = __jbRptState.to;
   const [openTb, closeTb] = await Promise.all([
-    api("trial_balance", { client, as_of: from }),
+    api("trial_balance", { client, as_of: jbRptAddDays(from, -1) }),
     api("trial_balance", { client, as_of: to }),
   ]);
   const openMap = new Map((openTb.rows || []).map((r) => [r.code, (r.debit || 0) - (r.credit || 0)]));
-  const rows = (closeTb.rows || []).map((r) => {
-    const close = (r.debit || 0) - (r.credit || 0);
+  const accounts = new Map([...(openTb.rows || []), ...(closeTb.rows || [])].map(r => [r.code, r]));
+  const closeMap = new Map((closeTb.rows || []).map(r => [r.code, (r.debit || 0) - (r.credit || 0)]));
+  const rows = [...accounts.values()].map((r) => {
+    const close = closeMap.get(r.code) || 0;
     const open = openMap.get(r.code) || 0;
-    return [r.code, r.account, r.type, open, close - open, close];
+    return [r.code, r.account, r.type, open, Math.round((close - open) * 100) / 100, close];
   });
   __jbRptLastExport = { filename: "general-ledger-summary.csv", headers: ["Code", "Account", "Type", "Opening", "Movement", "Closing"], rows };
   const body = jbRptTable(
@@ -1474,11 +1509,11 @@ async function renderReportBankSummary(client) {
   const rows = [];
   const exportRows = [];
   for (const b of banks) {
-    const recon = await api("bank_reconciliation", { client, account: b.code, as_of: to }).catch(() => null);
+    const recon = await api("bank_reconciliation", { client, bank_account: b.code, as_of: to }).catch(() => null);
     const bal = recon?.balance_per_books ?? recon?.books_balance ?? null;
-    const stmt = recon?.balance_per_bank ?? recon?.statement_balance ?? null;
-    rows.push([b.code, b.name, bal ?? "", stmt ?? "", recon?.reconciled ? "Yes" : (recon ? "No" : "—")]);
-    exportRows.push([b.code, b.name, bal ?? "", stmt ?? "", recon?.reconciled ? "Yes" : ""]);
+    const stmt = recon?.balance_per_bank_statement ?? recon?.balance_per_bank ?? recon?.statement_balance ?? null;
+    rows.push([b.code, b.name, bal ?? "", stmt ?? "", recon?.reconciles ? "Yes" : (recon ? "No" : "—")]);
+    exportRows.push([b.code, b.name, bal ?? "", stmt ?? "", recon?.reconciles ? "Yes" : ""]);
   }
   __jbRptLastExport = { filename: "bank-summary.csv", headers: ["Code", "Account", "Books", "Statement", "Reconciled"], rows: exportRows };
   const body = jbRptTable(
@@ -1491,38 +1526,49 @@ async function renderReportBankSummary(client) {
 
 async function renderReportBankRec(client) {
   jbRptEnsureDates();
+  __jbRptLastExport = null;
   const to = __jbRptState.to;
   const banks = await api("list_bank_accounts", { client }).catch(() => []);
-  if (!__jbRptState.account && banks[0]) __jbRptState.account = banks[0].code;
+  if (!banks.some(b => String(b.code) === String(__jbRptState.account))) __jbRptState.account = banks[0]?.code || '';
   const account = __jbRptState.account || "";
   const extra = '<label class="ios-field"><span>Bank account</span><select data-rpt-account>' +
     banks.map((a) => '<option value="' + esc(a.code) + '"' + (a.code === account ? " selected" : "") + ">" + esc(a.code + " " + a.name) + "</option>").join("") +
     "</select></label>";
   let body = jbRptEmptyHtml("Choose a bank account", "Select a bank account and press Update.");
   if (account) {
-    const recon = await api("bank_reconciliation", { client, account, as_of: to });
+    const recon = await api("bank_reconciliation", { client, bank_account: account, as_of: to });
     const currency = jbRptCurrency(client);
     const cards = [
       ["Balance per books", recon.balance_per_books ?? recon.books_balance],
-      ["Balance per statement", recon.balance_per_bank ?? recon.statement_balance],
-      ["Difference", recon.difference],
+      ["Balance per statement", recon.balance_per_bank_statement ?? recon.balance_per_bank ?? recon.statement_balance],
+      ["Difference", recon.difference_books_minus_statement ?? recon.difference],
     ];
     body = '<div class="ios-tiles" style="padding:12px 18px;grid-template-columns:repeat(3,minmax(0,1fr))">' +
       cards.map(([l, v]) => '<div class="ios-tile"><div class="lbl">' + esc(l) + "</div><strong>" + jbRptMoney(currency, v || 0) + "</strong></div>").join("") +
       "</div>";
     const unmatchedBooks = recon.unmatched_books || recon.unmatched_book_items || [];
     const unmatchedStmt = recon.unmatched_statement || recon.unmatched_statement_items || [];
+    const unmatchedAmount = r => r.remaining != null ? (r.money_out ? -r.remaining : r.remaining) : (r.amount ?? ((r.money_in || 0) - (r.money_out || 0)));
+    body += '<p class="ios-note" style="margin:8px 18px">' + esc(recon.result || (recon.reconciles ? 'Reconciled.' : 'Not reconciled.')) + '</p>' + (recon.note ? '<p class="ios-note" style="margin:8px 18px">' + esc(recon.note) + '</p>' : '');
     body += '<h3 class="rpt-block">Unmatched book items</h3>' + jbRptTable(
       [{ label: "Date" }, { label: "Memo" }, { label: "Amount", num: true }],
-      unmatchedBooks.map((r) => [r.date, r.memo || r.description || "", r.amount ?? ((r.debit || 0) - (r.credit || 0))]),
+      unmatchedBooks.map((r) => [r.date, r.memo || r.description || "", unmatchedAmount(r)]),
       { emptyTitle: "None", emptyDetail: "All book lines are matched." }
     );
     body += '<h3 class="rpt-block">Unmatched statement lines</h3>' + jbRptTable(
       [{ label: "Date" }, { label: "Description" }, { label: "Amount", num: true }],
-      unmatchedStmt.map((r) => [r.date, r.description || "", r.amount ?? ((r.money_in || 0) - (r.money_out || 0))]),
+      unmatchedStmt.map((r) => [r.date, r.description || "", unmatchedAmount(r)]),
       { emptyTitle: "None", emptyDetail: "All statement lines are matched." }
     );
-    __jbRptLastExport = { filename: "bank-reconciliation.csv", headers: ["Kind", "Date", "Detail", "Amount"], rows: unmatchedBooks.map((r) => ["book", r.date, r.memo || "", r.amount || 0]).concat(unmatchedStmt.map((r) => ["statement", r.date, r.description || "", r.amount || 0])) };
+    __jbRptLastExport = { filename: "bank-reconciliation.csv", headers: ["Kind", "Date", "Detail", "Amount"], rows: [
+      ['summary',to,'Client',recon.client || client],
+      ['summary',to,'Bank account',recon.bank_account || account],
+      ...cards.map(([label,value]) => ['summary',to,label,value ?? '']),
+      ['summary',to,'Status',recon.reconciles ? 'Reconciled' : 'Not reconciled'],
+      ...(recon.note ? [['summary',to,'Note',recon.note]] : []),
+      ...unmatchedBooks.map(r => ['book',r.date,r.memo || r.description || '',unmatchedAmount(r)]),
+      ...unmatchedStmt.map(r => ['statement',r.date,r.description || '',unmatchedAmount(r)])
+    ] };
   }
   document.getElementById("main").innerHTML = jbRptLayout("bank_rec_report", "Bank Reconciliation", account + " · " + jbRptPeriodLabel(null, null, to), jbRptControlsHtml("asof", extra), body);
   jbRptWireCommon("bank_rec_report");
@@ -2158,10 +2204,10 @@ function jbRptEstimateDepreciation(asset, asOf) {
 async function renderReportFixedAssets(client, kind) {
   jbRptEnsureDates();
   const to = __jbRptState.to;
-  const assets = await api("list_fixed_assets", { client }).catch(() => []);
+  const assets = await api("list_fixed_assets", { client, as_of: to });
   const list = Array.isArray(assets) ? assets : [];
   if (kind === "disposal_schedule") {
-    const disposed = list.filter((a) => a.status === "disposed");
+    const disposed = list.filter((a) => a.status === "disposed" && a.disposal_date && a.disposal_date <= to);
     __jbRptLastExport = { filename: "disposal-schedule.csv", headers: ["Name", "Number", "Purchase date", "Purchase price", "Status"], rows: disposed.map((a) => [a.name, a.asset_number || "", a.purchase_date || "", a.purchase_price || 0, a.status]) };
     const body = jbRptTable(
       [{ label: "Name" }, { label: "Number" }, { label: "Purchase date" }, { label: "Purchase price", num: true }, { label: "Status" }],
@@ -2173,17 +2219,17 @@ async function renderReportFixedAssets(client, kind) {
     return;
   }
   if (kind === "depreciation_schedule") {
-    const active = list.filter((a) => a.status !== "disposed");
+    const active = list.filter((a) => a.status === "registered");
     const rows = active.map((a) => {
       const d = jbRptEstimateDepreciation(a, to);
-      return [a.name, a.asset_number || "", a.purchase_date || "", a.purchase_price || 0, a.useful_life_years || "", d.annual, d.accumulated, d.nbv];
+      return [a.name, a.asset_number || "", a.purchase_date || "", a.purchase_price || 0, a.useful_life_years || "", d.annual, a.accum_dep || 0, a.book_value ?? a.purchase_price ?? 0];
     });
-    __jbRptLastExport = { filename: "depreciation-schedule.csv", headers: ["Name", "Number", "Purchase date", "Cost", "Life (years)", "Annual", "Accumulated (est.)", "Net book value (est.)"], rows };
+    __jbRptLastExport = { filename: "depreciation-schedule.csv", headers: ["Name", "Number", "Purchase date", "Cost", "Life (years)", "Annual estimate", "Posted accumulated depreciation", "Net book value"], rows };
     const body = jbRptTable(
-      [{ label: "Name" }, { label: "Number" }, { label: "Purchase date" }, { label: "Cost", num: true }, { label: "Life (yrs)", num: true }, { label: "Annual (est.)", num: true }, { label: "Accumulated (est.)", num: true }, { label: "NBV (est.)", num: true }],
+      [{ label: "Name" }, { label: "Number" }, { label: "Purchase date" }, { label: "Cost", num: true }, { label: "Life (yrs)", num: true }, { label: "Annual (est.)", num: true }, { label: "Posted depreciation", num: true }, { label: "Net book value", num: true }],
       rows,
       { emptyTitle: "No fixed assets", emptyDetail: "Register fixed assets under Accounting first." }
-    ) + '<p class="ios-note" style="margin:12px 18px">Estimated straight-line depreciation from the fixed asset register (cost, residual, useful life and purchase date). JournalBot does not post depreciation journals automatically — treat these as estimates, not posted amounts.</p>';
+    ) + '<p class="ios-note" style="margin:12px 18px">Accumulated depreciation includes posted asset runs through the report date. The annual amount is an estimate.</p>';
     document.getElementById("main").innerHTML = jbRptLayout(kind, "Depreciation Schedule", "As at " + jbRptPrettyDate(to), jbRptControlsHtml("asof", null, { columns: false }), body);
     jbRptWireCommon(kind);
     return;
@@ -2191,25 +2237,23 @@ async function renderReportFixedAssets(client, kind) {
   // fixed_asset_reconciliation
   const tb = await api("trial_balance", { client, as_of: to }).catch(() => ({ rows: [] }));
   const byCode = jbRptMapByCode(tb.rows || []);
-  const regCost = list.filter((a) => a.status !== "disposed").reduce((s, a) => s + (Number(a.purchase_price) || 0), 0);
+  const registered = list.filter((a) => a.status === "registered");
+  const regCost = registered.reduce((s, a) => s + (Number(a.purchase_price) || 0), 0);
   const assetAccounts = [...new Set(list.map((a) => a.asset_account || "1500"))];
   const bookCost = assetAccounts.reduce((s, code) => {
     const r = byCode.get(String(code));
     return s + (r ? (Number(r.debit) || 0) - (Number(r.credit) || 0) : 0);
   }, 0);
-  const rows = list.map((a) => {
-    const d = jbRptEstimateDepreciation(a, to);
-    return [a.name, a.asset_number || "", a.asset_account || "", a.purchase_price || 0, d.accumulated, d.nbv, a.status || ""];
-  });
-  __jbRptLastExport = { filename: "fixed-asset-reconciliation.csv", headers: ["Name", "Number", "Asset account", "Cost", "Accum. dep. (est.)", "NBV (est.)", "Status"], rows };
+  const rows = registered.map((a) => [a.name, a.asset_number || "", a.asset_account || "", a.purchase_price || 0, a.accum_dep || 0, a.book_value ?? a.purchase_price ?? 0, a.status || ""]);
+  __jbRptLastExport = { filename: "fixed-asset-reconciliation.csv", headers: ["Name", "Number", "Asset account", "Cost", "Posted accumulated depreciation", "Net book value", "Status"], rows };
   const summary = '<div class="ios-tiles" style="padding:12px 18px">' +
     [["Register cost", regCost], ["Book asset accounts", bookCost], ["Difference", Math.round((regCost - bookCost) * 100) / 100]]
       .map(([l, v]) => '<div class="ios-tile"><div class="lbl">' + esc(l) + "</div><strong>" + jbRptMoney(jbRptCurrency(client), v) + "</strong></div>").join("") + "</div>";
   const body = summary + jbRptTable(
-    [{ label: "Name" }, { label: "Number" }, { label: "Asset account" }, { label: "Cost", num: true }, { label: "Accum. (est.)", num: true }, { label: "NBV (est.)", num: true }, { label: "Status" }],
+    [{ label: "Name" }, { label: "Number" }, { label: "Asset account" }, { label: "Cost", num: true }, { label: "Posted depreciation", num: true }, { label: "Net book value", num: true }, { label: "Status" }],
     rows,
     { emptyTitle: "No fixed assets", emptyDetail: "Register fixed assets under Accounting first." }
-  ) + '<p class="ios-note" style="margin:12px 18px">Compares the fixed asset register cost with debit balances on the asset account codes. Accumulated depreciation is estimated only unless you have posted it yourself.</p>';
+  ) + '<p class="ios-note" style="margin:12px 18px">Compares registered asset costs with the asset accounts. Posted depreciation is shown separately; review any differences with the general ledger.</p>';
   document.getElementById("main").innerHTML = jbRptLayout(kind, "Fixed Asset Reconciliation", "As at " + jbRptPrettyDate(to), jbRptControlsHtml("asof", null, { columns: false }), body);
   jbRptWireCommon(kind);
 }

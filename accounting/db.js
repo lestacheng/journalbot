@@ -87,7 +87,9 @@ export function openDb(file = process.env.JOURNALBOT_DB || "/data/journalbot/acc
       line_no INTEGER NOT NULL,
       description TEXT NOT NULL DEFAULT '',
       account_id INTEGER NOT NULL REFERENCES accounts(id),
-      amount INTEGER NOT NULL CHECK (amount > 0)
+      amount INTEGER NOT NULL CHECK (amount > 0),
+      quantity REAL NOT NULL DEFAULT 1,
+      unit_amount REAL NOT NULL DEFAULT 0
     );
     -- Money received from customers (invoice) or paid to suppliers (bill). Each payment posts a journal entry.
     CREATE TABLE IF NOT EXISTS document_payments (
@@ -120,6 +122,41 @@ export function openDb(file = process.env.JOURNALBOT_DB || "/data/journalbot/acc
       journal_line_id INTEGER NOT NULL UNIQUE REFERENCES journal_lines(id) ON DELETE CASCADE,
       method TEXT NOT NULL DEFAULT 'manual' CHECK (method IN ('manual','auto')),
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS standalone_advances (
+      id INTEGER PRIMARY KEY,
+      client_id INTEGER NOT NULL REFERENCES clients(id),
+      contact_id INTEGER NOT NULL REFERENCES contacts(id),
+      kind TEXT NOT NULL CHECK(kind IN ('invoice','bill')),
+      date TEXT NOT NULL,
+      amount INTEGER NOT NULL CHECK(amount > 0),
+      journal_entry_id INTEGER NOT NULL REFERENCES journal_entries(id),
+      reference TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS advance_allocations (
+      id INTEGER PRIMARY KEY,
+      client_id INTEGER NOT NULL REFERENCES clients(id),
+      advance_id INTEGER NOT NULL REFERENCES standalone_advances(id),
+      document_id INTEGER NOT NULL REFERENCES documents(id),
+      amount INTEGER NOT NULL CHECK(amount > 0),
+      allocation_date TEXT NOT NULL,
+      removal_date TEXT
+    );
+    CREATE TABLE IF NOT EXISTS payment_overpayments (
+      id INTEGER PRIMARY KEY,
+      payment_id INTEGER NOT NULL UNIQUE REFERENCES document_payments(id),
+      amount INTEGER NOT NULL CHECK(amount > 0)
+    );
+    CREATE TABLE IF NOT EXISTS overpayment_allocations (
+      id INTEGER PRIMARY KEY,
+      client_id INTEGER NOT NULL REFERENCES clients(id),
+      overpayment_id INTEGER NOT NULL REFERENCES payment_overpayments(id),
+      document_id INTEGER NOT NULL REFERENCES documents(id),
+      amount INTEGER NOT NULL CHECK(amount > 0),
+      allocation_date TEXT NOT NULL,
+      removal_date TEXT
     );
   `);
   try { ensureAccountingUpgrade(db, { dbFile: file }); } catch (e) { console.error("accounting upgrade:", e.message); }

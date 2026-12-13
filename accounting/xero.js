@@ -146,6 +146,19 @@ export function ensureXeroSchema(db) {
       account_id INTEGER NOT NULL REFERENCES accounts(id),
       amount INTEGER NOT NULL CHECK (amount > 0)
     );
+    CREATE TABLE IF NOT EXISTS credit_allocations (
+      id INTEGER PRIMARY KEY,
+      client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+      credit_note_id INTEGER NOT NULL REFERENCES credit_notes(id),
+      document_id INTEGER NOT NULL REFERENCES documents(id),
+      amount INTEGER NOT NULL CHECK (amount > 0),
+      allocation_date TEXT NOT NULL,
+      removal_date TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      CHECK (removal_date IS NULL OR removal_date >= allocation_date)
+    );
+    CREATE INDEX IF NOT EXISTS credit_allocations_credit ON credit_allocations(credit_note_id);
+    CREATE INDEX IF NOT EXISTS credit_allocations_document ON credit_allocations(document_id);
     CREATE TABLE IF NOT EXISTS bank_rules (
       id INTEGER PRIMARY KEY,
       client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
@@ -235,6 +248,9 @@ export function ensureXeroSchema(db) {
       PRIMARY KEY (client_id, code)
     );
   `);
+  for (const [table, column, definition] of [['quotes','tax_mode',"TEXT NOT NULL DEFAULT 'none'"], ['quote_lines','tax_rate_id','INTEGER'], ['quote_lines','tax_amount','INTEGER NOT NULL DEFAULT 0'], ['credit_notes','void_date','TEXT'], ['credit_notes','void_reason',"TEXT NOT NULL DEFAULT ''"]]) {
+    if (!db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
 }
 function clientRow(db, clientRef) {
   const c = db.prepare("SELECT id, name, currency FROM clients WHERE id=? OR lower(name)=lower(?)")
@@ -261,6 +277,7 @@ export function createXeroApi(ledger) {
   const api = {
     get_org_settings(clientRef) {
       const c = clientRow(db, clientRef);
+      if (!db.prepare('PRAGMA table_info(org_settings)').all().some(col => col.name === 'invoice_templates')) db.exec("ALTER TABLE org_settings ADD COLUMN invoice_templates TEXT NOT NULL DEFAULT '{}'");
       let row = db.prepare("SELECT * FROM org_settings WHERE client_id=?").get(c.id);
       if (!row) {
         db.prepare("INSERT INTO org_settings (client_id, legal_name, base_currency) VALUES (?,?,?)").run(c.id, c.name, c.currency);
@@ -271,10 +288,11 @@ export function createXeroApi(ledger) {
     update_org_settings(clientRef, fields = {}) {
       const c = clientRow(db, clientRef);
       api.get_org_settings(c.id);
-      const allowed = ["legal_name","trading_name","address","phone","email","financial_year_end","lock_date","base_currency","invoice_prefix","bill_prefix","quote_prefix","po_prefix","tax_basis","tax_id_number","tax_id_display_name","tax_period","sales_amounts_are","purchase_amounts_are","sales_tax_account"];
+      const allowed = ["legal_name","trading_name","address","phone","email","financial_year_end","lock_date","base_currency","invoice_prefix","bill_prefix","quote_prefix","po_prefix","tax_basis","tax_id_number","tax_id_display_name","tax_period","sales_amounts_are","purchase_amounts_are","sales_tax_account","invoice_templates"];
       for (const key of allowed) {
         if (fields[key] === undefined) continue;
         let val = fields[key];
+        if (key === 'invoice_templates') { if (typeof val !== 'string' || val.length > 100000) throw new Error('Invalid invoice templates'); try { JSON.parse(val); } catch { throw new Error('Invalid invoice templates'); } }
         if (key === "lock_date" && (val === "" || val === null)) val = null;
         if (key === "lock_date" && val) checkDate(val);
         db.prepare("UPDATE org_settings SET " + key + "=?, updated_at=datetime('now') WHERE client_id=?").run(val, c.id);
@@ -426,29 +444,41 @@ export function createXeroApi(ledger) {
       if (status) rows = rows.filter((r) => r.status === status);
       return rows.map((q) => {
         const qlines = db.prepare("SELECT * FROM quote_lines WHERE quote_id=? ORDER BY line_no").all(q.id);
-        const total = qlines.reduce((s, l) => s + l.amount, 0);
-        return { ...q, currency: c.currency, total: fromCents(total), lines: qlines.map((l) => ({ ...l, amount: fromCents(l.amount) })) };
+        const subtotal = qlines.reduce((s, l) => s + l.amount, 0), tax = qlines.reduce((s,l) => s + l.tax_amount, 0);
+        return { ...q, currency: c.currency, subtotal:fromCents(subtotal), tax_total:fromCents(tax), total:fromCents(subtotal + tax), lines: qlines.map((l) => ({ ...l, amount: fromCents(l.amount), tax_amount:fromCents(l.tax_amount) })) };
       });
     },
-    draft_quote(clientRef, { contact, number, date, expiry_date, memo = "", lines }) {
+    draft_quote(clientRef, { contact, number, date, expiry_date, memo = "", lines, tax_mode = 'none', edit_number }) {
       const c = clientRow(db, clientRef);
       checkDate(date || today()); date = date || today();
       if (expiry_date) checkDate(expiry_date);
       const ct = db.prepare("SELECT * FROM contacts WHERE client_id=? AND (id=? OR lower(name)=lower(?))").get(c.id, Number(contact) || -1, String(contact || "").trim());
       if (!ct) fail("Customer not found. Add the contact first.");
       number = String(number || "").trim() || nextPrefixed(db, "quotes", c.id, api.get_org_settings(c.id).quote_prefix || "QU-");
-      if (db.prepare("SELECT 1 FROM quotes WHERE client_id=? AND lower(number)=lower(?)").get(c.id, number)) fail("Quote number already used");
+      const existing = db.prepare("SELECT * FROM quotes WHERE client_id=? AND lower(number)=lower(?)").get(c.id, edit_number || number);
+      if (edit_number && (!existing || existing.status !== 'draft')) fail('Only draft quotes can be edited');
+      if (!edit_number && existing) fail("Quote number already used");
       if (!Array.isArray(lines) || !lines.length) fail("Add at least one line");
-      const { lastInsertRowid } = db.prepare("INSERT INTO quotes (client_id, number, contact_id, date, expiry_date, memo) VALUES (?,?,?,?,?,?)").run(c.id, number, ct.id, date, expiry_date || null, String(memo || ""));
-      const qid = Number(lastInsertRowid);
-      const ins = db.prepare("INSERT INTO quote_lines (quote_id, line_no, description, account_code, quantity, unit_amount, amount) VALUES (?,?,?,?,?,?,?)");
+      if (!['none','exclusive','inclusive'].includes(tax_mode)) fail('Invalid tax mode');
+      db.exec('SAVEPOINT save_quote');
+      try {
+      const qid = edit_number ? existing.id : Number(db.prepare("INSERT INTO quotes (client_id, number, contact_id, date, expiry_date, memo, tax_mode) VALUES (?,?,?,?,?,?,?)").run(c.id, number, ct.id, date, expiry_date || null, String(memo || ''), tax_mode).lastInsertRowid);
+      if (edit_number) { number = existing.number; db.prepare('UPDATE quotes SET contact_id=?, date=?, expiry_date=?, memo=?, tax_mode=? WHERE id=?').run(ct.id,date,expiry_date || null,String(memo || ''),tax_mode,qid); db.prepare('DELETE FROM quote_lines WHERE quote_id=?').run(qid); }
+      const ins = db.prepare("INSERT INTO quote_lines (quote_id, line_no, description, account_code, quantity, unit_amount, amount, tax_rate_id, tax_amount) VALUES (?,?,?,?,?,?,?,?,?)");
       lines.forEach((line, i) => {
-        const qty = Number(line.quantity) || 1;
-        const unit = Number(line.unit_amount ?? line.amount) || 0;
-        const amt = toCents(line.amount != null ? line.amount : qty * unit);
-        ins.run(qid, i + 1, String(line.description || ""), line.account || line.account_code || null, qty, unit, amt);
+        const qty = Number(line.quantity ?? 1), unit = Number(line.unit_amount ?? line.amount);
+        if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unit) || unit < 0) fail('Invalid quote quantity or unit price');
+        const rate = line.tax_rate_id ? db.prepare('SELECT * FROM tax_rates WHERE id=? AND client_id=?').get(Number(line.tax_rate_id), c.id) : null;
+        if (line.tax_rate_id && (!rate || !['sales','both','none'].includes(rate.kind))) fail('Invalid sales tax rate');
+        const gross = Math.round(qty * unit * 100), percent = tax_mode === 'none' ? 0 : Number(rate?.rate || 0);
+        const tax = tax_mode === 'inclusive' ? Math.round(gross * percent / (100 + percent)) : Math.round(gross * percent / 100);
+        const net = tax_mode === 'inclusive' ? gross - tax : gross;
+        ins.run(qid, i + 1, String(line.description || ""), line.account || line.account_code || null, qty, unit, net, rate?.id || null, tax);
       });
-      return api.list_quotes(c.id).find((q) => q.number === number);
+      const result = api.list_quotes(c.id).find((q) => q.number === number);
+      db.exec('RELEASE SAVEPOINT save_quote');
+      return result;
+      } catch (error) { db.exec('ROLLBACK TO SAVEPOINT save_quote'); db.exec('RELEASE SAVEPOINT save_quote'); throw error; }
     },
     update_quote_status(clientRef, number, status) {
       const c = clientRow(db, clientRef);
@@ -505,7 +535,11 @@ export function createXeroApi(ledger) {
       return rows.map((cn) => {
         const clines = db.prepare("SELECT cl.line_no, cl.description, a.code AS account, cl.amount FROM credit_note_lines cl JOIN accounts a ON a.id = cl.account_id WHERE cl.credit_note_id=? ORDER BY cl.line_no").all(cn.id);
         const total = clines.reduce((s, l) => s + l.amount, 0);
-        return { ...cn, currency: c.currency, total: fromCents(total), lines: clines.map((l) => ({ ...l, amount: fromCents(l.amount) })) };
+        const journal = cn.journal_entry_id ? db.prepare('SELECT entry_no FROM journal_entries WHERE id=?').get(cn.journal_entry_id)?.entry_no : null;
+        const reversal = cn.void_entry_id ? db.prepare('SELECT entry_no FROM journal_entries WHERE id=?').get(cn.void_entry_id)?.entry_no : null;
+        const allocations = db.prepare('SELECT a.id,a.allocation_date,a.removal_date,a.amount,d.number AS document FROM credit_allocations a JOIN documents d ON d.id=a.document_id WHERE a.credit_note_id=? ORDER BY a.id').all(cn.id).map(a => ({...a,amount:fromCents(a.amount)}));
+        const allocated = allocations.filter(a => !a.removal_date).reduce((sum,a)=>sum + Math.round(a.amount*100),0);
+        return { ...cn, journal_entry: journal, void_journal_entry: reversal, currency: c.currency, total: fromCents(total), allocated:fromCents(allocated), available:cn.status === 'issued' ? fromCents(total-allocated) : 0, allocations, lines: clines.map((l) => ({ ...l, amount: fromCents(l.amount) })) };
       });
     },
     draft_credit_note(clientRef, { kind, contact, number, date, memo = "", lines }) {
@@ -539,10 +573,34 @@ export function createXeroApi(ledger) {
       const journalLines = kind === "sales"
         ? [{ account: "1100", description: "Credit note " + cn.number, credit: fromCents(total) }, ...clines.map((l) => ({ account: l.code, description: l.description, debit: fromCents(l.amount) }))]
         : [...clines.map((l) => ({ account: l.code, description: l.description, credit: fromCents(l.amount) })), { account: "2000", description: "Credit note " + cn.number, debit: fromCents(total) }];
-      const draft = ledger.createDraft(c.id, { date: cn.date, memo: "Credit note " + cn.number + " · " + contact.name, reference: cn.number, lines: journalLines });
-      const posted = ledger.postEntry(c.id, draft.entry_no);
-      db.prepare("UPDATE credit_notes SET status='issued', journal_entry_id=? WHERE id=?").run(db.prepare("SELECT id FROM journal_entries WHERE client_id=? AND entry_no=?").get(c.id, posted.entry_no).id, cn.id);
-      return api.list_credit_notes(c.id, { kind }).find((x) => x.number === cn.number);
+      return ledger.transaction(() => {
+        const draft = ledger.createDraft(c.id, { date: cn.date, memo: "Credit note " + cn.number + " · " + contact.name, reference: cn.number, lines: journalLines });
+        const posted = ledger.postEntry(c.id, draft.entry_no);
+        db.prepare("UPDATE credit_notes SET status='issued', journal_entry_id=? WHERE id=?").run(db.prepare("SELECT id FROM journal_entries WHERE client_id=? AND entry_no=?").get(c.id, posted.entry_no).id, cn.id);
+        return api.list_credit_notes(c.id, { kind }).find((x) => x.number === cn.number);
+      });
+    },
+    void_credit_note(clientRef, { number, kind, date, reason = '' } = {}) {
+      const c = clientRow(db, clientRef);
+      if (!['sales','purchase'].includes(kind)) fail('Invalid credit note kind');
+      const cn = db.prepare('SELECT * FROM credit_notes WHERE client_id=? AND kind=? AND lower(number)=lower(?)').get(c.id,kind,String(number || '').trim());
+      if (!cn) fail('Credit note not found');
+      if (cn.status === 'void') fail('Credit note is already void');
+      const voidDate = checkDate(date || today());
+      if (voidDate < cn.date) fail('The void date cannot be before the credit note date');
+      if (db.prepare('SELECT 1 FROM credit_allocations WHERE credit_note_id=? AND (removal_date IS NULL OR removal_date>?) LIMIT 1').get(cn.id,voidDate)) fail('Remove all allocations on or before the void date before voiding this credit note.');
+      if (cn.status === 'issued') ledger.checkLockDate(c.id, voidDate, { action:'void credit note' });
+      return ledger.transaction(() => {
+        let reversalId = null;
+        if (cn.status === 'issued') {
+          const original = db.prepare('SELECT entry_no FROM journal_entries WHERE id=? AND client_id=? AND status=?').get(cn.journal_entry_id,c.id,'posted');
+          if (!original) fail('The original posted journal could not be found');
+          const reversed = ledger.reverseEntry(c.id,original.entry_no,{date:voidDate,memo:'Void credit note ' + cn.number});
+          reversalId = db.prepare('SELECT id FROM journal_entries WHERE client_id=? AND entry_no=?').get(c.id,reversed.entry_no).id;
+        }
+        db.prepare("UPDATE credit_notes SET status='void', void_entry_id=?, void_date=?, void_reason=? WHERE id=?").run(reversalId,voidDate,String(reason || '').trim().slice(0,1000),cn.id);
+        return api.list_credit_notes(c.id,{kind}).find(x => x.id === cn.id);
+      });
     },
     list_bank_rules(clientRef) { const c = clientRow(db, clientRef); return db.prepare("SELECT * FROM bank_rules WHERE client_id=? ORDER BY name").all(c.id); },
     add_bank_rule(clientRef, rule = {}) {
@@ -1517,7 +1575,7 @@ export function createXeroApi(ledger) {
         if (!l.quote_id) continue;
         const q = db.prepare("SELECT q.*, ct.name AS contact FROM quotes q JOIN contacts ct ON ct.id=q.contact_id WHERE q.id=?").get(l.quote_id);
         if (!q) continue;
-        const sum = db.prepare("SELECT COALESCE(SUM(amount),0) AS a FROM quote_lines WHERE quote_id=?").get(q.id).a;
+        const sum = db.prepare("SELECT COALESCE(SUM(amount + tax_amount),0) AS a FROM quote_lines WHERE quote_id=?").get(q.id).a;
         docs.push({ id: q.id, number: q.number, status: q.status, date: q.date, total: fromCents(sum), contact: q.contact, kind: "quote" });
       }
       return docs;
@@ -1565,6 +1623,9 @@ export function createXeroApi(ledger) {
         const dcols = db.prepare("PRAGMA table_info(document_lines)").all().map((c) => c.name);
         if (!dcols.includes("tax_rate_id")) db.exec("ALTER TABLE document_lines ADD COLUMN tax_rate_id INTEGER");
         if (!dcols.includes("tax_amount")) db.exec("ALTER TABLE document_lines ADD COLUMN tax_amount INTEGER NOT NULL DEFAULT 0");
+        if (!dcols.includes("quantity")) db.exec("ALTER TABLE document_lines ADD COLUMN quantity REAL NOT NULL DEFAULT 1");
+        if (!dcols.includes("unit_amount")) db.exec("ALTER TABLE document_lines ADD COLUMN unit_amount REAL NOT NULL DEFAULT 0");
+        db.exec("UPDATE document_lines SET unit_amount=amount/100.0 WHERE unit_amount=0 AND amount>0");
       } catch (e) {}
       try {
         const docs = db.prepare("PRAGMA table_info(documents)").all().map((c) => c.name);

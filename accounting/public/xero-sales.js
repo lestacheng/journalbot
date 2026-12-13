@@ -20,6 +20,10 @@ const SALES_MENU_TABS = [
 ];
 let __jbInvStatus = "all";
 let __jbInvSearch = "";
+let __jbRepeatingSearch = "";
+let __jbRepeatingStatus = "all";
+let __jbCreditSearch = "";
+let __jbCreditStatus = "all";
 let __jbQuoteStatus = "all";
 
 (function ensureSalesTabs() {
@@ -42,7 +46,7 @@ let __jbQuoteStatus = "all";
 renderTopnav = function renderTopnav() {
   const nav = document.getElementById("topnav");
   if (!nav || typeof sections === "undefined") return;
-  const mainIds = ["home","sales","purchases","reporting","accounting","tax","contacts","projects","clients","chat"];
+  const mainIds = ["home","sales","purchases","reporting","accounting","tax","files","contacts","projects","clients","chat"];
   nav.innerHTML = sections.filter((s) => mainIds.includes(s.id)).map((section) => {
     const on = activeSection === section.id ? " on" : "";
     // Sales dropdown mirrors Xero: seven items only. Other sales pages stay registered
@@ -231,29 +235,408 @@ function iosInvSortRows(rows, sort, today) {
   }).map((x) => x[0]);
 }
 
+function invoiceSectionTabs(active) {
+  return '<nav class="ios-invoice-tabs" aria-label="Invoice pages">' + [
+    ["invoices", "Invoice"], ["repeating_invoices", "Repeating invoice"], ["credit_notes_sales", "Credit note"],
+  ].map(([tabId, label]) => '<button type="button" class="ios-invoice-tab' + (active === tabId ? ' active' : '') + '" data-jump="' + tabId + '"' + (active === tabId ? ' aria-current="page"' : '') + '>' + label + '</button>').join('') + '</nav>';
+}
+function invoiceCommonActions() {
+  return '<div class="ios-actions ios-inv-actions"><button type="button" class="btn" data-jump="statements">Send statements</button><button type="button" class="btn" data-jump="invoice_reminders">Invoice reminders</button><button type="button" class="btn" data-jump="online_payments">Online payments</button></div>';
+}
+
+function invoiceListingToolbar(active, importAction, exportAction, newAction, extraMenuActions = "") {
+  return '<div class="invoice-tabs-actions-row">' + invoiceSectionTabs(active) +
+    '<div class="ios-actions ios-inv-title-actions"><div class="ios-popover ios-inv-new">' +
+    '<button type="button" class="btn" data-invoice-more aria-haspopup="menu" aria-expanded="false" aria-label="More actions">⋮</button>' +
+    '<div class="ios-popover-menu" data-invoice-more-menu hidden>' + importAction + exportAction + extraMenuActions + '</div></div>' +
+    '<button type="button" class="btn primary" ' + newAction + '>+ New</button></div></div>';
+}
+
+function wireInvoiceListingToolbar() {
+  const moreButton = document.querySelector('[data-invoice-more]');
+  moreButton?.addEventListener('click', event => {
+    event.stopPropagation();
+    const menu = document.querySelector('[data-invoice-more-menu]');
+    if (!menu) return;
+    menu.hidden = !menu.hidden;
+    moreButton.setAttribute('aria-expanded', String(!menu.hidden));
+  });
+  document.querySelector('[data-invoice-more-menu]')?.addEventListener('click', () => {
+    const menu = document.querySelector('[data-invoice-more-menu]');
+    if (menu) menu.hidden = true;
+    moreButton?.setAttribute('aria-expanded', 'false');
+  });
+  if (!window.__invoiceMoreOutsideClick) {
+    window.__invoiceMoreOutsideClick = true;
+    document.addEventListener('click', event => {
+      const menu = document.querySelector('[data-invoice-more-menu]');
+      const trigger = document.querySelector('[data-invoice-more]');
+      if (!menu || menu.hidden || event.target.closest('[data-invoice-more-menu], [data-invoice-more]')) return;
+      menu.hidden = true;
+      trigger?.setAttribute('aria-expanded', 'false');
+    });
+  }
+}
+
+function invoiceFilterMarkup(id, searchId, status, statusOptions, query, placeholder) {
+  return '<div class="ios-inv-filters"><label class="ios-inv-select"><span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Status</span><select id="' + id + '" aria-label="Filter by status">' + statusOptions.map(o => '<option value="' + esc(o.id) + '"' + (o.id === status ? ' selected' : '') + '>' + esc(o.label) + ' (' + o.count + ')</option>').join('') + '</select><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></label><label class="ios-inv-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" id="' + searchId + '" aria-label="Search" placeholder="' + esc(placeholder) + '" autocomplete="off" value="' + esc(query) + '"></label></div>';
+}
+
+async function openRecordFiles(kind, record) {
+  const client = clientId();
+  const request = async (method, values) => {
+    const params = { client, kind, record, ...values };
+    const response = await fetch('/books/record-files' + (method === 'GET' ? '?' + new URLSearchParams(params) : ''), method === 'GET' ? {} : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(params) });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Unable to update supporting files');
+    return data;
+  };
+  try {
+    const data = await request('GET');
+    const attachedIds = new Set(data.attached.map(f => f.id));
+    const options = data.available.filter(f => !attachedIds.has(f.id));
+    openCrudDialog('Supporting files', '<p class="dialog-sub">Files must first be uploaded to this client in Files.</p>' +
+      (data.attached.length ? '<ul>' + data.attached.map(f => '<li><button type="button" class="btn" data-file-open="' + esc(f.id) + '" data-file-name="' + esc(f.name) + '" data-file-mime="' + esc(f.mime) + '">' + esc(f.name) + '</button> <button type="button" class="btn" data-unlink-record-file="' + esc(f.id) + '">Remove link</button></li>').join('') + '</ul>' : '<p>No supporting files linked.</p>') +
+      (options.length ? '<label>Link a file <select id="recordFileSelect">' + options.map(f => '<option value="' + esc(f.id) + '">' + esc(f.name) + '</option>').join('') + '</select></label><button type="button" class="btn primary" id="recordFileLink">Link file</button>' : ''), false);
+    const body = document.getElementById('booksDialogBody');
+    body.querySelectorAll('[data-file-open]').forEach(button => button.addEventListener('click', () => openFilePreview(button)));
+    body.querySelector('#recordFileLink')?.addEventListener('click', async () => {
+      try { await request('POST', { file_id: body.querySelector('#recordFileSelect').value }); await openRecordFiles(kind, record); }
+      catch (e) { showNotice(e.message, false); }
+    });
+    body.querySelectorAll('[data-unlink-record-file]').forEach(button => button.addEventListener('click', async () => {
+      try { await request('DELETE', { file_id: button.dataset.unlinkRecordFile }); await openRecordFiles(kind, record); }
+      catch (e) { showNotice(e.message, false); }
+    }));
+  } catch (e) { showNotice(e.message, false); }
+}
+document.addEventListener('click', event => {
+  const button = event.target.closest('[data-record-files]');
+  if (button) openRecordFiles(button.dataset.recordFiles, button.dataset.recordId);
+});
+async function openOverpaymentAllocations(kind, number, id, effectiveDate = todayHK()) {
+  try {
+    const client=clientId();
+    const [overpayments, documents]=await Promise.all([api('list_overpayments',{client,kind}),api(kind==='invoice'?'list_invoices':'list_bills',{client})]);
+    const over=overpayments.find(o=>o.id===Number(id));
+    if (!over) throw new Error('Available overpayment not found.');
+    const candidates=documents.filter(d=>d.status==='issued' && Number(d.outstanding)>0 && (kind==='invoice'?d.customer:d.supplier)===over.contact);
+    const options=candidates.map(d=>'<option value="'+esc(d.number)+'">'+esc(d.number)+' · '+moneyText(d.currency,d.outstanding)+' outstanding</option>').join('');
+    const history=over.allocations.length ? '<ul>'+over.allocations.map(a=>'<li>'+esc(a.document)+' · '+moneyText(over.currency,a.amount)+' · allocated '+esc(a.allocation_date)+(a.removal_date?' · removed '+esc(a.removal_date):' <button type="button" class="btn small" data-remove-overpayment="'+esc(a.id)+'">Remove</button>')+'</li>').join('')+'</ul>' : '<p>No allocations yet.</p>';
+    const form=over.available>0 && candidates.length ? '<form id="overpaymentAllocationForm" class="form-grid">'+field(kind==='invoice'?'Invoice':'Bill','<select name="document">'+options+'</select>')+field('Amount',textInput('amount',over.available,'type="number" min="0.01" step="0.01" required'))+'<button type="submit" class="btn primary">Allocate overpayment</button></form>' : '<p>No eligible outstanding documents or no available overpayment.</p>';
+    openCrudDialog('Overpayment · '+number,'<p>Available: '+moneyText(over.currency,over.available)+'</p>'+field('Effective date',dateInput('effective_date',effectiveDate))+'<p class="dialog-sub">The date applies to allocations and removals.</p>'+history+form,false);
+    const body=document.getElementById('booksDialogBody');
+    const execute=async(button,tool,values)=>{button.disabled=true; const date=body.querySelector('[name=effective_date]').value;try {await apiWrite(tool,{client,...values,date});await render();await openOverpaymentAllocations(kind,number,id,date);} catch(e){button.disabled=false;showNotice(e.message,false);}};
+    body.querySelector('#overpaymentAllocationForm')?.addEventListener('submit',event=>{event.preventDefault();const fd=new FormData(event.currentTarget);execute(event.currentTarget.querySelector('[type=submit]'),'allocate_overpayment',{id,document:fd.get('document'),amount:Number(fd.get('amount'))});});
+    body.querySelectorAll('[data-remove-overpayment]').forEach(button=>button.addEventListener('click',()=>execute(button,'remove_overpayment_allocation',{id:Number(button.dataset.removeOverpayment)})));
+  } catch(e) {showNotice(e.message,false);}
+}
+async function openRecordHistory(kind, number) {
+  try {
+    const doc = await api(kind === 'invoice' ? 'get_invoice' : 'get_bill', { client: clientId(), number });
+    const items = [];
+    if (doc.journal_entry) items.push('Issued: journal #' + doc.journal_entry);
+    for (const p of doc.payments || []) items.push('Payment ' + p.date + ': ' + (p.amount ?? 0) + ' ' + (doc.currency || '') + ' · journal #' + p.journal_entry + (p.reversed ? ' · reversed ' + (p.reversal_date || '') + (p.reversal_entry ? ' by journal #' + p.reversal_entry : '') : ''));
+    for (const a of doc.credit_allocations || []) items.push('Credit ' + a.number + ': ' + a.amount + ' ' + (doc.currency || '') + ' allocated ' + a.allocation_date + (a.removal_date ? ' · removed ' + a.removal_date : ''));
+    for (const a of doc.overpayment_allocations || []) items.push('Overpayment from ' + a.number + ': ' + a.amount + ' ' + (doc.currency || '') + ' allocated ' + a.allocation_date + (a.removal_date ? ' · removed ' + a.removal_date : ''));
+    for (const a of doc.advance_allocations || []) items.push('Advance #' + a.advance_id + ': ' + a.amount + ' ' + (doc.currency || '') + ' allocated ' + a.allocation_date + (a.removal_date ? ' · removed ' + a.removal_date : ''));
+    if (doc.void_date) items.push('Voided ' + doc.void_date + (doc.void_journal_entry ? ' · reversal journal #' + doc.void_journal_entry : ''));
+    const response = await fetch('/books/document-history?' + new URLSearchParams({client:clientId(),kind,number}));
+    if (!response.ok) throw new Error('Unable to load document history');
+    const changes = await response.json();
+    const history = changes.length ? '<h3>Recorded changes</h3><p class="dialog-sub">History begins when this feature was enabled. Times are UTC.</p><ul>' + changes.map(change => '<li>' + esc(change.created_at) + ' · ' + esc(change.actor_name || 'Unknown user') + ' · ' + esc(change.action.replaceAll('_', ' ')) + '<details><summary>View recorded values</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">' + esc(JSON.stringify({before:change.before_json ? JSON.parse(change.before_json) : null,after:JSON.parse(change.after_json)}, null, 2)) + '</pre></details></li>').join('') + '</ul>' : '<p>No recorded changes yet. Earlier activity may not have an attributed history.</p>';
+    const reversible = doc.status === 'issued' ? (doc.payments || []).filter(p => !p.reversed) : [];
+    const actions = reversible.length ? '<h3>Payments</h3>' + reversible.map(p => '<p>' + esc(p.date) + ' · ' + moneyText(doc.currency, p.amount) + (p.overpayment_id ? ' <button type="button" class="btn small" data-manage-overpayment="' + esc(p.overpayment_id) + '">Manage overpayment</button>' : '') + ' <button type="button" class="btn small" data-reverse-payment="' + esc(p.journal_entry) + '">Reverse payment</button></p>').join('') : '';
+    openCrudDialog('History · ' + number, '<p>Status: ' + esc(doc.status) + '</p>' + (items.length ? '<ul>' + items.map(item => '<li>' + esc(item) + '</li>').join('') + '</ul>' : '<p>No posted activity yet.</p>') + actions + history, false);
+    document.getElementById('booksDialogBody').querySelectorAll('[data-manage-overpayment]').forEach(button=>button.addEventListener('click',()=>openOverpaymentAllocations(kind,number,Number(button.dataset.manageOverpayment))));
+    document.getElementById('booksDialogBody').querySelectorAll('[data-reverse-payment]').forEach(button => button.addEventListener('click', () => {
+      const journalEntry = Number(button.dataset.reversePayment);
+      openCrudDialog('Reverse payment · ' + number, '<p>Unmatch any linked bank statement before reversing this payment.</p><form id="reversePaymentForm" class="form-grid">' + field('Reversal date', dateInput('date', todayHK())) + field('Reason', textInput('reason', '', '')) + '<div class="form-actions"><button type="button" class="btn" data-crud-cancel="1">Cancel</button><button type="submit" class="btn primary">Reverse payment</button></div></form>');
+      document.getElementById('reversePaymentForm').onsubmit = async event => {
+        event.preventDefault(); const fd = new FormData(event.currentTarget); const submit = event.currentTarget.querySelector('[type=submit]'); submit.disabled = true;
+        try { await apiWrite(kind === 'invoice' ? 'reverse_invoice_payment' : 'reverse_bill_payment', {client:clientId(), number, journal_entry:journalEntry, date:fd.get('date'), reason:fd.get('reason')}); await render(); await openRecordHistory(kind, number); showNotice('Payment reversed.', true); }
+        catch (error) { submit.disabled = false; showNotice(error.message, false); }
+      };
+    }));
+  } catch (e) { showNotice(e.message, false); }
+}
+document.addEventListener('click', event => {
+  const button = event.target.closest('[data-record-history]');
+  if (button) openRecordHistory(button.dataset.recordHistory, button.dataset.recordId);
+});
+
+let invoicePreviewVersion = 0;
+let invoiceEditorVersion = 0;
+async function openInvoiceEditor(number, editorKind = "invoice") {
+  const isCreditNote = editorKind === "credit_note";
+  const isRepeating = editorKind === "repeating_invoice";
+  const isQuote = editorKind === "quote";
+  const documentTitle = isCreditNote ? "Credit note" : isRepeating ? "Repeating invoice" : isQuote ? "Quote" : "Invoice";
+  const client = clientId();
+  const version = ++invoiceEditorVersion;
+  const [settings, invoice, taxSettings] = await Promise.all([api('get_org_settings',{client}), number && isQuote ? api('list_quotes',{client}).then(items => { const q = items.find(item => item.number === number); if (!q) throw new Error('Quote not found'); return {...q, customer:q.contact}; }) : number && !isCreditNote && !isRepeating ? api('get_invoice',{client,number}) : Promise.resolve(null), api('get_tax_settings',{client}).catch(() => ({}))]);
+  if (version !== invoiceEditorVersion) return;
+  if (invoice && invoice.status !== 'draft') { showNotice('Only draft invoices can be edited.', false); return; }
+  const taxRates = (!isCreditNote && (isQuote || taxSettings.tax_basis && taxSettings.tax_basis !== 'none' || invoice?.lines?.some(line => line.tax_rate_id || Number(line.tax_amount) > 0)) ? await api('list_tax_rates',{client}).catch(() => []) : []);
+  if (version !== invoiceEditorVersion) return;
+  const rates = (taxRates || []).filter(r => !r.kind || r.kind === 'both' || r.kind === 'sales' || r.kind === 'none');
+  const rateOptions = (selected) => '<option value="0" data-rate="0">No tax</option>' + rates.map(r => '<option value="' + esc(r.id) + '" data-rate="' + esc(r.rate || 0) + '"' + (Number(selected) === Number(r.id) ? ' selected' : '') + (r.active === false && Number(selected) !== Number(r.id) ? ' disabled' : '') + '>' + esc(r.name) + (r.active === false ? ' (inactive)' : '') + ' (' + esc(r.rate || 0) + '%)</option>').join('');
+  const saved = parseInvoiceTemplates(settings.invoice_templates);
+  let template = saved.templates.find(t => t.id === saved.defaultId) || saved.templates[0] || {};
+  let panel = document.getElementById('invoiceEditorPanel');
+  if (!panel) {
+    document.body.insertAdjacentHTML('beforeend','<div id="invoiceEditorOverlay" class="invoice-preview-overlay"></div><aside id="invoiceEditorPanel" class="invoice-preview-panel invoice-edit-panel" role="dialog" aria-label="Invoice editor" aria-hidden="true"><div class="invoice-preview-toolbar"></div><div class="invoice-preview-document"></div></aside>');
+    panel = document.getElementById('invoiceEditorPanel');
+  }
+  panel.setAttribute('aria-label', documentTitle + ' editor');
+  const toolbar = panel.querySelector('.invoice-preview-toolbar');
+  const closeEditor = () => { invoiceEditorVersion++; panel.classList.remove('open'); panel.setAttribute('aria-hidden','true'); document.getElementById('invoiceEditorOverlay').classList.remove('open'); document.body.classList.remove('invoice-editor-open'); };
+  toolbar.innerHTML = (saved.templates.length ? '<label class="invoice-template-picker"><span>Template</span><select id="invoiceTemplatePicker" aria-label="Apply invoice template">' + saved.templates.map(t => '<option value="' + esc(t.id) + '"' + (t.id === template.id ? ' selected' : '') + '>' + esc(t.name) + '</option>').join('') + '</select></label>' : '<span></span>') + '<button type="button" class="invoice-preview-close" aria-label="Close invoice editor">×</button>';
+  toolbar.querySelector('.invoice-preview-close').onclick = closeEditor;
+  document.getElementById('invoiceEditorOverlay').onclick = closeEditor;
+  const root = panel.querySelector('.invoice-preview-document');
+  const row = (line = {}) => {
+    const qty = Number(line.quantity) || 1, price = Number(line.unit_amount ?? line.amount ?? 0);
+    const net = Number(line.amount ?? (qty * price));
+    const taxCells = isCreditNote ? '' : '<td><select name="tax_rate" aria-label="Tax rate">' + rateOptions(line.tax_rate_id) + '</select></td><td><input name="tax_amount" type="number" min="0" step="0.01" aria-label="Tax amount" value="' + esc(line.tax_amount || 0) + '" readonly></td>';
+    return '<tr><td><input name="description" required aria-label="Description" value="' + esc(line.description || '') + '"></td><td><input name="account" required aria-label="Account code" value="' + esc(String(line.account || line.account_code || '').split(' ')[0] || '4100') + '"></td><td><input name="quantity" type="number" min="0.001" step="0.001" required aria-label="Quantity" value="' + esc(qty) + '"></td><td><input name="unit_amount" type="number" min="0" step="0.01" required aria-label="Unit price" value="' + esc(price) + '"></td><td><input name="amount" type="number" min="0.01" step="0.01" required aria-label="Amount before tax" value="' + esc(net) + '" readonly></td>' + taxCells + '<td><button type="button" class="btn small" data-invoice-remove aria-label="Remove line">×</button></td></tr>';
+  };
+  root.classList.toggle('invoice-compact', template.layout === 'compact');
+  const scheduleFields = isRepeating ? '<div class="ios-form-grid invoice-schedule-fields"><label class="ios-field"><span>Schedule name</span><input name="schedule_name" maxlength="120" placeholder="Monthly service invoice"></label><label class="ios-field"><span>Repeat every</span><input name="every_n" type="number" min="1" step="1" value="1" required></label><label class="ios-field"><span>Frequency</span><select name="repeat_unit"><option value="month">Month(s)</option><option value="week">Week(s)</option><option value="day">Day(s)</option><option value="year">Year(s)</option></select></label><label class="ios-field"><span>Next invoice date</span><input name="next_date" type="date" required value="' + esc(todayHK()) + '"></label><label class="ios-field"><span>End date</span><input name="end_date" type="date"></label><label class="ios-field"><span>Generated invoice mode</span><select name="repeat_mode"><option value="draft">Draft</option><option value="approve">Ready to approve</option></select></label></div>' : '';
+  const dueField = isQuote ? '<label class="ios-field"><span>Expiry date</span><input type="date" name="expiry_date" value="' + esc(invoice?.expiry_date || '') + '"></label>' : !isCreditNote && !isRepeating ? '<label class="ios-field" data-invoice-due-field><span>Due date</span><input type="date" name="due_date" value="' + esc(invoice?.due_date || '') + '"></label>' : '';
+  const numberField = isRepeating ? '' : '<label class="ios-field"><span>' + (isCreditNote ? 'Credit note number' : isQuote ? 'Quote number' : 'Invoice number') + '</span><input value="' + esc(number || 'Assigned when saved') + '" readonly></label>';
+  const taxModeField = isCreditNote ? '' : '<label class="ios-field"><span>Tax mode</span><select name="tax_mode"><option value="exclusive">Tax exclusive</option><option value="inclusive">Tax inclusive</option><option value="none">No tax</option></select></label>';
+  const lineHeaders = '<th>Description</th><th>Account</th><th>Qty</th><th>Unit price</th><th>Amount</th>' + (isCreditNote ? '' : '<th>Tax rate</th><th>Tax</th>') + '<th></th>';
+  root.innerHTML = '<div class="invoice-editor-paper"><div class="invoice-editor-heading"><h2 data-invoice-title>' + esc(editorKind === 'invoice' ? (template.title || 'Invoice') : documentTitle) + '</h2><div class="invoice-editor-sender" style="text-align:right"><img data-invoice-logo alt="" style="max-width:130px;max-height:65px;object-fit:contain;display:' + (template.showLogo && siteSettings.logo ? 'inline-block' : 'none') + '" src="' + esc(siteSettings.logo || '') + '"><br><strong data-invoice-sender>' + esc(template.sender || settings.legal_name || siteSettings.name) + '</strong></div></div>' +
+    '<form id="invoicePanelForm" class="form-grid">' + scheduleFields + '<div class="ios-form-grid"><label class="ios-field"><span>' + (isCreditNote ? 'Contact' : 'Bill to') + '</span><input name="customer" required value="' + esc(invoice?.customer || '') + '"></label><label class="ios-field"><span>Issue date</span><input type="date" name="date" required value="' + esc(invoice?.date || todayHK()) + '"></label>' + dueField + numberField + taxModeField + '</div>' +
+    '<div style="overflow-x:auto"><table class="invoice-preview-table" data-invoice-lines-table style="border-top-color:' + esc(/^#[0-9a-f]{6}$/i.test(template.color || '') ? template.color : '#1677cf') + '"><thead><tr>' + lineHeaders + '</tr></thead><tbody id="invoicePanelLines">' + ((invoice?.lines?.length ? invoice.lines : [{}]).map(row).join('')) + '</tbody></table></div><div class="invoice-add-row"><button type="button" class="invoice-add-icon" data-invoice-add aria-label="Add line" title="Add line">+</button></div><div class="invoice-preview-totals"><div><span>Subtotal</span><span id="invoicePanelSubtotal"></span></div>' + (isCreditNote ? '' : '<div><span>Tax</span><span id="invoicePanelTax"></span></div>') + '<div class="due"><span>Total</span><span id="invoicePanelTotal"></span></div></div><label class="ios-field"><span>Memo</span><textarea name="memo" rows="2">' + esc(invoice?.memo || '') + '</textarea></label><p data-invoice-footer style="white-space:pre-wrap">' + esc(template.footer || '') + '</p><div class="form-actions"><button class="btn primary" type="submit">' + (isRepeating ? 'Save repeating invoice' : 'Save draft') + '</button></div></form></div>';
+  const form = root.querySelector('form');
+  const applyTemplate = (next) => {
+    template = next || {};
+    root.classList.toggle('invoice-compact', template.layout === 'compact');
+    root.querySelector('[data-invoice-title]').textContent = editorKind === 'invoice' ? (template.title || 'Invoice') : documentTitle;
+    root.querySelector('[data-invoice-sender]').textContent = template.sender || settings.legal_name || siteSettings.name || '';
+    const logo = root.querySelector('[data-invoice-logo]');
+    logo.src = siteSettings.logo || ''; logo.style.display = template.showLogo && siteSettings.logo ? 'inline-block' : 'none';
+    root.querySelector('[data-invoice-lines-table]').style.borderTopColor = /^#[0-9a-f]{6}$/i.test(template.color || '') ? template.color : '#1677cf';
+    const dueFieldEl = root.querySelector('[data-invoice-due-field]');
+    if (dueFieldEl) dueFieldEl.hidden = template.showDue === false;
+    const footer = root.querySelector('[data-invoice-footer]'); footer.textContent = template.footer || ''; footer.hidden = !template.footer;
+  };
+  toolbar.querySelector('#invoiceTemplatePicker')?.addEventListener('change', event => {
+    const next = saved.templates.find(t => t.id === event.target.value);
+    if (next) applyTemplate(next);
+  });
+  applyTemplate(template);
+  let mode = isCreditNote ? 'none' : (invoice?.tax_mode || (taxSettings.tax_basis === 'none' ? 'none' : (taxSettings.sales_amounts_are || 'exclusive')));
+  const taxModeSelect = form.querySelector('[name="tax_mode"]');
+  if (taxModeSelect) taxModeSelect.value = mode;
+  const currency = invoice?.currency || iosSalesCurrency(client);
+  const recalc = () => {
+    let subtotal = 0, tax = 0;
+    form.querySelectorAll('#invoicePanelLines tr').forEach(tr => {
+      const qty = Number(tr.querySelector('[name="quantity"]').value) || 0;
+      const price = Number(tr.querySelector('[name="unit_amount"]').value) || 0;
+      const amountEl = tr.querySelector('[name="amount"]');
+      const amount = Math.round(qty * price * 100) / 100;
+      if (document.activeElement !== amountEl) amountEl.value = amount ? String(amount) : '';
+      const rate = Number(tr.querySelector('[name="tax_rate"]')?.selectedOptions[0]?.dataset.rate || 0);
+      const lineTax = isCreditNote || mode === 'none' ? 0 : (mode === 'inclusive' ? Math.round(amount * rate / (100 + rate) * 100) / 100 : Math.round(amount * rate) / 100);
+      const taxAmountInput = tr.querySelector('[name="tax_amount"]');
+      if (taxAmountInput) taxAmountInput.value = String(lineTax);
+      subtotal += (Number(amountEl.value) || 0) - (isQuote && mode === 'inclusive' ? lineTax : 0); tax += lineTax;
+    });
+    root.querySelector('#invoicePanelSubtotal').textContent = currency + ' ' + fmt(subtotal);
+    const taxSummary = root.querySelector('#invoicePanelTax');
+    if (taxSummary) taxSummary.textContent = currency + ' ' + fmt(tax);
+    root.querySelector('#invoicePanelTotal').textContent = currency + ' ' + fmt(subtotal + tax);
+  };
+  recalc();
+  form.addEventListener('input', recalc); form.addEventListener('change', event => { if (event.target.name === 'tax_mode') { mode = event.target.value; recalc(); } else recalc(); });
+  form.addEventListener('click', event => { if (event.target.closest('[data-invoice-add]')) { root.querySelector('#invoicePanelLines').insertAdjacentHTML('beforeend', row()); recalc(); } const remove = event.target.closest('[data-invoice-remove]'); if (remove && form.querySelectorAll('#invoicePanelLines tr').length > 1) { remove.closest('tr').remove(); recalc(); } });
+  form.onsubmit = async event => {
+    event.preventDefault(); if (!form.reportValidity()) return;
+    const values = new FormData(form);
+    const lines = [...form.querySelectorAll('#invoicePanelLines tr')].map(tr => ({description:tr.querySelector('[name="description"]').value.trim(), account:tr.querySelector('[name="account"]').value.trim(), quantity:Number(tr.querySelector('[name="quantity"]').value), unit_amount:Number(tr.querySelector('[name="unit_amount"]').value), amount:Number(tr.querySelector('[name="amount"]').value), ...(isCreditNote ? {} : {tax_rate_id:Number(tr.querySelector('[name="tax_rate"]').value) || undefined, tax_amount:Number(tr.querySelector('[name="tax_amount"]').value) || 0})}));
+    const payload = {client, customer:String(values.get('customer')).trim(), date:String(values.get('date')), due_date:String(values.get('due_date') || ''), memo:String(values.get('memo') || ''), tax_mode:String(values.get('tax_mode') || 'none'), lines};
+    const saveButton = form.querySelector('[type="submit"]'); saveButton.disabled = true;
+    try {
+      if (isQuote) {
+        await apiWrite('draft_quote', {client, contact:payload.customer, date:payload.date, expiry_date:String(values.get('expiry_date') || '') || undefined, memo:payload.memo, tax_mode:payload.tax_mode, edit_number:number || undefined, lines});
+        closeEditor(); showNotice('Draft quote saved.', true); selectTab('quotes');
+      } else if (isCreditNote) {
+        await apiWrite('draft_credit_note', {client, kind:'sales', contact:payload.customer, date:payload.date, memo:payload.memo, lines:lines.map(({description, account, amount}) => ({description, account, amount}))});
+        closeEditor(); showNotice('Draft credit note saved.', true); selectTab('credit_notes_sales');
+      } else if (isRepeating) {
+        const name = String(values.get('schedule_name') || (payload.customer + ' · Repeating invoice')).trim();
+        await apiWrite('add_repeating', {client, kind:'invoice', name, every_n:Number(values.get('every_n') || 1), unit:String(values.get('repeat_unit') || 'month'), next_date:String(values.get('next_date')), end_date:String(values.get('end_date') || '') || undefined, payload:{contact:payload.customer, mode:String(values.get('repeat_mode') || 'draft'), lines}});
+        closeEditor(); showNotice('Repeating invoice saved.', true); selectTab('repeating_invoices');
+      } else {
+        await apiWrite(number ? 'update_draft_invoice' : 'draft_invoice', {...payload, ...(number ? {number} : {})});
+        closeEditor(); showNotice('Draft invoice saved.', true); await render();
+      }
+    }
+    catch (error) { showNotice(error.message, false); } finally { saveButton.disabled = false; }
+  };
+  document.body.classList.add('invoice-editor-open');
+  panel.classList.add('open'); panel.setAttribute('aria-hidden','false'); document.getElementById('invoiceEditorOverlay').classList.add('open');
+}
+document.addEventListener('click', event => {
+  const createInvoice = event.target.closest('[data-jump="new_invoice"], [data-crud="new-invoice"]');
+  const createCreditNote = event.target.closest('[data-jump="new_credit_note"]');
+  const createRepeating = event.target.closest('[data-jump="new_repeating_invoice"]');
+  const createQuote = event.target.closest('[data-jump="new_quote"], [data-crud="new-quote"]');
+  const editQuote = event.target.closest('[data-edit-quote]');
+  const edit = event.target.closest('[data-crud="edit-invoice"]');
+  if (!createInvoice && !createCreditNote && !createRepeating && !createQuote && !edit && !editQuote) return;
+  event.preventDefault(); event.stopImmediatePropagation();
+  closeInvoiceMenu();
+  const editorKind = createCreditNote ? 'credit_note' : createRepeating ? 'repeating_invoice' : createQuote || editQuote ? 'quote' : 'invoice';
+  openInvoiceEditor(editQuote?.dataset.editQuote || edit?.dataset.no, editorKind).catch(error => showNotice(error.message, false));
+}, true);
+let invoiceMenuTrigger = null;
+function closeInvoiceMenu() {
+  document.getElementById('invoiceRowMenu')?.remove();
+  invoiceMenuTrigger?.setAttribute('aria-expanded', 'false');
+  invoiceMenuTrigger = null;
+}
+document.addEventListener('click', (event) => {
+  const quoteTrigger = event.target.closest('[data-quote-menu]');
+  if (quoteTrigger) {
+    const wasOpen = invoiceMenuTrigger === quoteTrigger; closeInvoiceMenu(); if (wasOpen) return;
+    const menu = document.createElement('div'); menu.id = 'invoiceRowMenu'; menu.className = 'invoice-row-menu'; menu.setAttribute('role','menu');
+    const number = quoteTrigger.dataset.quoteMenu, status = quoteTrigger.dataset.status;
+    [['Edit', 'edit', status === 'draft'], ['Mark sent', 'sent', status === 'draft'], ['Accept', 'accepted', status === 'draft' || status === 'sent'], ['Decline', 'declined', status === 'draft' || status === 'sent']].forEach(([label, action, enabled]) => {
+      const button = document.createElement('button'); button.type = 'button'; button.textContent = label; button.disabled = !enabled; button.setAttribute('role','menuitem');
+      if (action === 'edit') button.dataset.editQuote = number; else { button.dataset.quoteStatus = number; button.dataset.status = action; }
+      menu.appendChild(button);
+    });
+    document.body.appendChild(menu); const rect = quoteTrigger.getBoundingClientRect();
+    menu.style.left = Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, rect.right - menu.offsetWidth)) + 'px';
+    menu.style.top = (rect.bottom + menu.offsetHeight + 8 <= innerHeight ? rect.bottom + 4 : Math.max(8, rect.top - menu.offsetHeight - 4)) + 'px';
+    invoiceMenuTrigger = quoteTrigger; quoteTrigger.setAttribute('aria-expanded','true');
+    menu.addEventListener('click', ev => { if (ev.target.closest('button:not(:disabled)')) setTimeout(closeInvoiceMenu, 0); });
+    return;
+  }
+  const trigger = event.target.closest('[data-invoice-menu]');
+  if (!trigger) { if (!event.target.closest('#invoiceRowMenu')) closeInvoiceMenu(); return; }
+  const wasOpen = invoiceMenuTrigger === trigger;
+  closeInvoiceMenu();
+  if (wasOpen) return;
+  const { invoiceMenu:number, status, who, amt } = trigger.dataset;
+  const menu = document.createElement('div'); menu.id = 'invoiceRowMenu'; menu.className = 'invoice-row-menu'; menu.setAttribute('role','menu');
+  const items = [
+    ['Edit','edit-invoice',status === 'draft'],
+    [Number(amt) > 0 ? 'Pay' : 'Record overpayment','pay-invoice',status === 'issued'],
+    ['Approve','issue-invoice',status === 'draft'],
+    ['Void','void-invoice',status === 'draft' || status === 'issued']
+  ];
+  items.forEach(([label, action, enabled]) => {
+    const button = document.createElement('button'); button.type = 'button'; button.textContent = label; button.disabled = !enabled;
+    button.setAttribute('role','menuitem'); button.dataset.crud = action; button.dataset.no = number; button.dataset.who = who; button.dataset.amt = amt;
+    if (label === 'Void') button.className = 'danger';
+    menu.appendChild(button);
+  });
+  // Classic document actions are delegated from .content; keep the menu inside
+  // that element so Edit, Pay, Approve and Void reach their handlers.
+  (document.querySelector('.content') || document.body).appendChild(menu);
+  const rect = trigger.getBoundingClientRect();
+  menu.style.left = Math.max(8, Math.min(window.innerWidth - menu.offsetWidth - 8, rect.right - menu.offsetWidth)) + 'px';
+  menu.style.top = (rect.bottom + menu.offsetHeight + 8 <= window.innerHeight ? rect.bottom + 4 : Math.max(8, rect.top - menu.offsetHeight - 4)) + 'px';
+  invoiceMenuTrigger = trigger; trigger.setAttribute('aria-expanded','true');
+  menu.addEventListener('click', (ev) => { if (ev.target.closest('button:not(:disabled)')) setTimeout(closeInvoiceMenu, 0); });
+});
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeInvoiceMenu(); });
+window.addEventListener('scroll', closeInvoiceMenu, true);
+window.addEventListener('resize', closeInvoiceMenu);
+function closeInvoicePreview() {
+  invoicePreviewVersion++;
+  document.getElementById('invoicePreviewPanel')?.classList.remove('open');
+  document.getElementById('invoicePreviewOverlay')?.classList.remove('open');
+  document.getElementById('invoicePreviewPanel')?.setAttribute('aria-hidden', 'true');
+}
+async function openInvoicePreview(number) {
+  let panel = document.getElementById('invoicePreviewPanel');
+  if (!panel) {
+    document.body.insertAdjacentHTML('beforeend', '<div id="invoicePreviewOverlay" class="invoice-preview-overlay"></div><aside id="invoicePreviewPanel" class="invoice-preview-panel" role="dialog" aria-label="Invoice preview" aria-hidden="true"><div class="invoice-preview-toolbar"><button type="button" class="invoice-preview-close" aria-label="Close invoice preview">×</button></div><div class="invoice-preview-document"></div></aside>');
+    panel = document.getElementById('invoicePreviewPanel');
+    document.getElementById('invoicePreviewOverlay').addEventListener('click', closeInvoicePreview);
+    panel.querySelector('.invoice-preview-close').addEventListener('click', closeInvoicePreview);
+  }
+  const version = ++invoicePreviewVersion;
+  const documentView = panel.querySelector('.invoice-preview-document');
+  panel.setAttribute('aria-label', 'Invoice preview');
+  documentView.textContent = 'Loading invoice…';
+  panel.classList.add('open'); panel.setAttribute('aria-hidden', 'false');
+  document.getElementById('invoicePreviewOverlay').classList.add('open');
+  try {
+    const client = clientId();
+    const [invoice, org] = await Promise.all([api('get_invoice', {client, number}), api('get_org_settings', {client}).catch(() => ({}))]);
+    if (version !== invoicePreviewVersion) return;
+    const currency = invoice.currency || iosSalesCurrency(client);
+    const templateData = parseInvoiceTemplates(org.invoice_templates);
+    const template = templateData.templates.find(item => item.id === templateData.defaultId) || {};
+    const amount = (value) => moneyText(currency, Number(value || 0));
+    const details = [['Amount due', invoice.status === 'draft' ? amount(invoice.total) : amount(invoice.outstanding)], ['Issue date', invoice.date || '—'], ...(template.showDue === false ? [] : [['Due date', invoice.due_date || '—']]), ['Invoice number', invoice.number], ...(template.showReference === false ? [] : [['Reference', invoice.reference || '—']])];
+    documentView.classList.toggle('invoice-compact', template.layout === 'compact');
+    documentView.innerHTML = '<div style="display:flex;justify-content:space-between;gap:24px;flex-wrap:wrap"><h2>' + esc(template.title || 'Invoice') + '</h2><div style="text-align:right">' + (template.showLogo && siteSettings.logo ? '<img alt="" style="max-width:130px;max-height:65px;object-fit:contain" src="' + esc(siteSettings.logo) + '"><br>' : '') + '<strong>' + esc(template.sender || org.legal_name || siteSettings.name || '') + '</strong></div></div>' +
+      '<div><strong>Bill to</strong><p>' + esc(invoice.customer || '—') + '</p></div>' +
+      '<div class="invoice-preview-meta">' + details.map(([label,value]) => '<div><span>' + esc(label) + '</span><strong>' + esc(value) + '</strong></div>').join('') + '</div>' +
+      '<table class="invoice-preview-table" style="border-top-color:' + esc(/^#[0-9a-f]{6}$/i.test(template.color || '') ? template.color : '#1677cf') + '"><thead><tr><th>Description</th><th>Amount</th></tr></thead><tbody>' + (invoice.lines || []).map(line => '<tr><td>' + esc(line.description || line.account || '—') + '</td><td>' + amount(line.amount) + '</td></tr>').join('') + '</tbody></table>' +
+      '<div class="invoice-preview-totals"><div><span>Subtotal</span><strong>' + amount(invoice.subtotal) + '</strong></div><div><span>Tax</span><strong>' + amount(invoice.tax_total) + '</strong></div><div><span>Total</span><strong>' + amount(invoice.total) + '</strong></div><div class="due"><span>Amount due</span><span>' + (invoice.status === 'draft' ? amount(invoice.total) : amount(invoice.outstanding)) + '</span></div></div>' + (invoice.memo ? '<p>' + esc(invoice.memo) + '</p>' : '') + (template.footer ? '<p style="white-space:pre-wrap;margin-top:30px">' + esc(template.footer) + '</p>' : '');
+  } catch (error) { if (version === invoicePreviewVersion) documentView.textContent = 'Could not load invoice: ' + error.message; }
+}
+document.addEventListener('click', (event) => { const button = event.target.closest('[data-invoice-preview]'); if (button) openInvoicePreview(button.dataset.invoicePreview); });
+async function openQuotePreview(number) {
+  let panel = document.getElementById('invoicePreviewPanel');
+  if (!panel) {
+    document.body.insertAdjacentHTML('beforeend', '<div id="invoicePreviewOverlay" class="invoice-preview-overlay"></div><aside id="invoicePreviewPanel" class="invoice-preview-panel" role="dialog" aria-hidden="true"><div class="invoice-preview-toolbar"><button type="button" class="invoice-preview-close" aria-label="Close preview">×</button></div><div class="invoice-preview-document"></div></aside>');
+    panel = document.getElementById('invoicePreviewPanel');
+    document.getElementById('invoicePreviewOverlay').addEventListener('click', closeInvoicePreview);
+    panel.querySelector('.invoice-preview-close').addEventListener('click', closeInvoicePreview);
+  }
+  const version = ++invoicePreviewVersion;
+  const view = panel.querySelector('.invoice-preview-document');
+  panel.setAttribute('aria-label', 'Quote preview');
+  view.textContent = 'Loading quote…';
+  panel.classList.add('open'); panel.setAttribute('aria-hidden', 'false');
+  document.getElementById('invoicePreviewOverlay').classList.add('open');
+  try {
+    const client = clientId();
+    const [quotes, org] = await Promise.all([api('list_quotes', {client}), api('get_org_settings', {client}).catch(() => ({}))]);
+    if (version !== invoicePreviewVersion) return;
+    const quote = quotes.find(item => item.number === number);
+    if (!quote) throw new Error('Quote not found');
+    const templates = parseInvoiceTemplates(org.invoice_templates);
+    const template = templates.templates.find(item => item.id === templates.defaultId) || {};
+    const amount = value => moneyText(quote.currency || iosSalesCurrency(client), Number(value || 0));
+    view.classList.toggle('invoice-compact', template.layout === 'compact');
+    view.innerHTML = '<div style="display:flex;justify-content:space-between;gap:24px;flex-wrap:wrap"><h2>Quote</h2><div style="text-align:right">' + (template.showLogo && siteSettings.logo ? '<img alt="" style="max-width:130px;max-height:65px;object-fit:contain" src="' + esc(siteSettings.logo) + '"><br>' : '') + '<strong>' + esc(template.sender || org.legal_name || siteSettings.name || '') + '</strong></div></div>' +
+      '<div><strong>Contact</strong><p>' + esc(quote.contact || '—') + '</p></div><div class="invoice-preview-meta">' + [['Quote number', quote.number], ['Issue date', quote.date || '—'], ['Expiry date', quote.expiry_date || '—'], ['Status', quote.status]].map(([label,value]) => '<div><span>' + esc(label) + '</span><strong>' + esc(value) + '</strong></div>').join('') + '</div>' +
+      '<table class="invoice-preview-table" style="border-top-color:' + esc(/^#[0-9a-f]{6}$/i.test(template.color || '') ? template.color : '#1677cf') + '"><thead><tr><th>Description</th><th>Quantity</th><th>Unit price</th><th>Amount</th></tr></thead><tbody>' + (quote.lines || []).map(line => '<tr><td>' + esc(line.description || '—') + '</td><td>' + esc(line.quantity) + '</td><td>' + amount(line.unit_amount) + '</td><td>' + amount(line.amount) + '</td></tr>').join('') + '</tbody></table><div class="invoice-preview-totals"><div><span>Subtotal</span><span>' + amount(quote.subtotal) + '</span></div><div><span>Tax</span><span>' + amount(quote.tax_total) + '</span></div><div class="due"><span>Total</span><span>' + amount(quote.total) + '</span></div></div>' + (quote.memo ? '<p>' + esc(quote.memo) + '</p>' : '') + (template.footer ? '<p style="white-space:pre-wrap;margin-top:30px">' + esc(template.footer) + '</p>' : '');
+  } catch (error) { if (version === invoicePreviewVersion) view.textContent = 'Could not load quote: ' + error.message; }
+}
+document.addEventListener('click', event => { const button = event.target.closest('[data-quote-preview]'); if (button) openQuotePreview(button.dataset.quotePreview); });
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeInvoicePreview(); });
+
 async function renderInvoicesSales(client) {
   const invoices = await api("list_invoices", { client }).catch(() => []);
   const currency = iosSalesCurrency(client);
   const status = __jbInvStatus || "all";
   const query = String(__jbInvSearch || "").trim();
   const today = todayHK();
-  const repeatingCount = (await api("list_repeating", { client, kind: "invoice" }).catch(() => [])).length;
   const draft = invoices.filter((d) => d.status === "draft");
   const awaitPay = awaitingPayment(invoices);
   const paid = invoices.filter((d) => d.status === "issued" && Number(d.outstanding || 0) <= 0);
-  const repeating = status === "repeating" ? await api("list_repeating", { client, kind: "invoice" }).catch(() => []) : [];
   let rows = invoices;
   if (status === "draft") rows = draft;
   else if (status === "awaiting_approval") rows = [];
   else if (status === "awaiting_payment") rows = awaitPay;
   else if (status === "paid") rows = paid;
-  else if (status === "repeating") rows = repeating;
   else if (status === "overdue") rows = overdueOf(invoices);
   const statusTotal = rows.length;
   if (query) {
-    rows = status === "repeating"
-      ? rows.filter((r) => iosInvMatchesSearch([r.name, r.every_n, r.unit, r.next_date], query))
-      : rows.filter((d) => iosInvMatchesSearch([d.number, d.customer, iosInvStatusLabel(d, today), d.status, d.date, d.due_date, d.reference], query));
+    rows = rows.filter((d) => iosInvMatchesSearch([d.number, d.customer, iosInvStatusLabel(d, today), d.status, d.date, d.due_date, d.reference], query));
   }
   // Action row inside the Invoices page, above the filter row. Import and Export
   // moved to the title row, before the New button.
@@ -267,7 +650,6 @@ async function renderInvoicesSales(client) {
     { id: "awaiting_approval", label: "Awaiting approval", count: 0 },
     { id: "awaiting_payment", label: "Awaiting payment", count: awaitPay.length },
     { id: "paid", label: "Paid", count: paid.length },
-    { id: "repeating", label: "Repeating", count: repeatingCount },
   ];
   if (status === "overdue") statusOptions.push({ id: "overdue", label: "Overdue", count: overdueOf(invoices).length });
   const filters =
@@ -284,69 +666,27 @@ async function renderInvoicesSales(client) {
   let body;
   if (query && !rows.length && statusTotal) {
     body = '<div class="ios-card">' + iosEmpty("No invoices match your search", "Try a different number, contact or status, or clear the search.") + "</div>";
-  } else if (status === "repeating") {
-    const repActions = '<button type="button" class="btn primary" data-jump="new_repeating_invoice">New repeating invoice</button>' +
-      ' <button type="button" class="btn" data-jump="repeating_invoices">Open repeating invoices</button>';
-    body = repeating.length
-      ? '<div class="ios-table-wrap"><table><thead><tr><th>Name</th><th>Every</th><th>Next</th></tr></thead><tbody>' +
-        rows.map((r) => "<tr><td>" + esc(r.name) + "</td><td>" + esc(r.every_n + " " + r.unit) + "</td><td>" + esc(r.next_date) + "</td></tr>").join("") +
-        '</tbody></table></div><p class="ios-actions" style="margin-top:12px">' + repActions + "</p>"
-      : '<div class="ios-card">' + iosEmpty("No repeating invoices yet", "Schedule invoices that go out on a cycle.", repActions) + "</div>";
   } else if (!rows.length) {
     body = '<div class="ios-card">' + iosEmpty(
       "There are no items to display",
       status === "all" ? "Create a new invoice to get paid for your work." : "Nothing in this status right now.",
-      '<button type="button" class="btn primary" data-jump="new_invoice">New invoice</button>'
+      '<button type="button" class="btn primary" data-jump="new_invoice">+ New</button>'
     ) + "</div>";
   } else {
     body = '<div class="ios-table-wrap ios-inv-table"><table><thead><tr>' + iosInvSortHead() + '<th></th></tr></thead><tbody>' +
       rows.map((d) => {
         const overdue = d.status === "issued" && Number(d.outstanding) > 0 && d.due_date && d.due_date < today;
         const st = overdue ? "Overdue" : (d.status === "issued" && Number(d.outstanding) <= 0 ? "Paid" : d.status);
-        let acts = '<div class="row-actions">';
-        if (d.status === "draft") {
-          acts += '<button type="button" class="btn small" data-crud="edit-invoice" data-no="' + esc(d.number) + '" data-who="' + esc(d.customer || "") + '">Edit</button>';
-          acts += '<button type="button" class="btn small primary" data-crud="issue-invoice" data-no="' + esc(d.number) + '">Approve</button>';
-          acts += '<button type="button" class="btn small danger" data-crud="void-invoice" data-no="' + esc(d.number) + '">Void</button>';
-        } else if (d.status === "issued") {
-          if (Number(d.outstanding) > 0) acts += '<button type="button" class="btn small primary" data-crud="pay-invoice" data-no="' + esc(d.number) + '" data-amt="' + esc(d.outstanding) + '">Pay</button>';
-          acts += '<button type="button" class="btn small danger" data-crud="void-invoice" data-no="' + esc(d.number) + '">Void</button>';
-        }
-        acts += "</div>";
-        return "<tr><td><strong>" + esc(d.number) + "</strong></td><td>" + esc(d.customer || "—") + "</td><td>" + esc(d.date || "—") + "</td><td>" + esc(d.due_date || "—") + '</td><td><span class="ios-badge' + (overdue ? " overdue" : d.status === "draft" ? " draft" : "") + '">' + esc(st) + "</span></td>" +
+        const acts = '<button type="button" class="btn small" data-record-files="invoice" data-record-id="' + esc(d.number) + '">Files</button><button type="button" class="btn small" data-record-history="invoice" data-record-id="' + esc(d.number) + '">History</button><button type="button" class="invoice-action-icon invoice-menu-toggle" data-invoice-menu="' + esc(d.number) + '" data-status="' + esc(d.status) + '" data-who="' + esc(d.customer || '') + '" data-amt="' + esc(d.outstanding || 0) + '" aria-label="Actions for ' + esc(d.number) + '" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg></button>';
+        return '<tr><td><button type="button" class="invoice-preview-link" data-invoice-preview="' + esc(d.number) + '">' + esc(d.number) + '</button></td><td>' + esc(d.customer || "—") + "</td><td>" + esc(d.date || "—") + "</td><td>" + esc(d.due_date || "—") + '</td><td><span class="ios-badge' + (overdue ? " overdue" : d.status === "draft" ? " draft" : "") + '">' + esc(st) + "</span></td>" +
           '<td class="num">' + moneyText(d.currency || currency, d.total) + '</td><td class="num">' + (d.status === "issued" ? moneyText(d.currency || currency, d.outstanding) : "—") + "</td><td>" + acts + "</td></tr>";
       }).join("") + "</tbody></table></div>";
   }
   document.getElementById("main").innerHTML = '<div class="ios-sales">' +
     iosCrumb([{ label: "Sales overview", jump: "sales_overview" }, { label: "Invoices" }]) +
-    iosTitle("Invoices", null, '<div class="ios-actions ios-inv-title-actions"><button type="button" class="btn" data-jump="import_invoices">Import</button><button type="button" class="btn" data-ios-export="invoices">Export</button><div class="ios-popover ios-inv-new"><button type="button" class="btn primary" id="invNewBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="invNewMenu"><span>New</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>' +
-    '<div class="ios-popover-menu" id="invNewMenu" role="menu" aria-labelledby="invNewBtn" hidden>' +
-    '<button type="button" role="menuitem" data-jump="new_invoice">Invoice</button>' +
-    '<button type="button" role="menuitem" data-jump="new_repeating_invoice">Repeating invoice</button>' +
-    '<button type="button" role="menuitem" data-jump="new_credit_note">Credit note</button></div></div></div>') +
-    '<div class="ios-actions ios-inv-actions">' + actions + "</div>" +
+    iosTitle("Invoices", null, '') +
+    invoiceListingToolbar("invoices", '<button type="button" data-jump="import_invoices">Import</button>', '<button type="button" data-ios-export="invoices">Export</button>', 'data-jump="new_invoice"', '<button type="button" data-advances="invoice">Customer advances</button><button type="button" data-jump="statements">Send statements</button><button type="button" data-jump="invoice_reminders">Invoice reminders</button><button type="button" data-jump="online_payments">Online payments</button>') +
     filters + body + "</div>";
-  const invNewBtn = document.getElementById("invNewBtn");
-  const invNewMenu = document.getElementById("invNewMenu");
-  const setInvNewOpen = (open, focusFirst) => {
-    if (!invNewMenu || !invNewBtn) return;
-    invNewMenu.hidden = !open;
-    invNewBtn.setAttribute("aria-expanded", String(open));
-    if (open && focusFirst) invNewMenu.querySelector('[role="menuitem"]')?.focus();
-  };
-  invNewBtn?.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    setInvNewOpen(invNewMenu.hidden);
-  });
-  invNewBtn?.addEventListener("keydown", (ev) => {
-    if (ev.key === "ArrowDown") { ev.preventDefault(); setInvNewOpen(true, true); }
-  });
-  invNewMenu?.addEventListener("keydown", (ev) => {
-    const items = [...invNewMenu.querySelectorAll('[role="menuitem"]')];
-    const i = items.indexOf(document.activeElement);
-    if (ev.key === "ArrowDown") { ev.preventDefault(); items[(i + 1) % items.length]?.focus(); }
-    else if (ev.key === "ArrowUp") { ev.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
-  });
   document.querySelectorAll("#main [data-inv-sort]").forEach((b) => {
     b.addEventListener("click", () => {
       const key = b.getAttribute("data-inv-sort");
@@ -359,6 +699,7 @@ async function renderInvoicesSales(client) {
     __jbInvStatus = ev.target.value || "all";
     render();
   });
+  wireInvoiceListingToolbar();
   const searchEl = document.getElementById("invSearch");
   if (searchEl) {
     let timer = null;
@@ -532,7 +873,7 @@ function wireIosDocForm(root, handlers) {
     showNotice("Showing Item, Description, Qty, Price, Discount, Account, Tax rate, Tax amount, Amount.", true);
   });
   root.querySelector("#iosFilesBtn")?.addEventListener("click", () => {
-    showNotice("File attachments on invoices are not available yet. Use Documents under Accounting.", false);
+    showNotice("File attachments on invoices are not available yet. Use Files in the navigation.", false);
   });
   recalc();
   if (handlers?.onPreview) root.querySelector("[data-ios-preview]")?.addEventListener("click", handlers.onPreview);
@@ -730,17 +1071,14 @@ async function renderQuotes(client) {
   if (!list.length) {
     body = '<div class="ios-card">' + iosEmpty("Start creating quotes", "Select New quote to outline estimated costs for your customers.", '<button type="button" class="btn primary" data-jump="new_quote">New quote</button>') + "</div>";
   } else {
-    body = '<div class="ios-search"><input id="quoteSearch" type="search" placeholder="Enter a contact, amount, reference or quote number"></div>' +
-      '<div class="ios-table-wrap"><table><thead><tr><th>Number</th><th>Contact</th><th>Date</th><th>Status</th><th class="num">Total</th><th></th></tr></thead><tbody>' +
-      list.map((q) => '<tr data-q-search="' + esc([q.number, q.contact, q.memo, q.total].join(" ").toLowerCase()) + '"><td><strong>' + esc(q.number) + '</strong></td><td>' + esc(q.contact || "") + '</td><td>' + esc(q.date || "") + '</td><td><span class="ios-badge' + (q.status === "draft" ? " draft" : "") + '">' + esc(q.status) + '</span></td><td class="num">' + moneyText(q.currency || currency, q.total) + '</td><td><div class="row-actions">' +
-      (q.status === "draft" ? '<button type="button" class="btn small" data-quote-status="' + esc(q.number) + '" data-status="sent">Mark sent</button>' : "") +
-      (q.status === "sent" || q.status === "draft" ? '<button type="button" class="btn small primary" data-quote-status="' + esc(q.number) + '" data-status="accepted">Accept</button>' : "") +
-      "</div></td></tr>").join("") + "</tbody></table></div>";
+    body = '<div class="ios-table-wrap ios-inv-table"><table><thead><tr><th>Number</th><th>Contact</th><th>Date</th><th>Status</th><th class="num">Total</th><th></th></tr></thead><tbody>' +
+      list.map(q => '<tr data-q-search="' + esc([q.number,q.contact,q.memo,q.total].join(' ').toLowerCase()) + '"><td><button type="button" class="invoice-preview-link" data-quote-preview="' + esc(q.number) + '">' + esc(q.number) + '</button></td><td>' + esc(q.contact || '') + '</td><td>' + esc(q.date || '') + '</td><td><span class="ios-badge' + (q.status === 'draft' ? ' draft' : '') + '">' + esc(q.status) + '</span></td><td class="num">' + moneyText(q.currency || currency,q.total) + '</td><td><button type="button" class="invoice-action-icon invoice-menu-toggle" data-quote-menu="' + esc(q.number) + '" data-status="' + esc(q.status) + '" aria-label="Actions for ' + esc(q.number) + '" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg></button></td></tr>').join('') + '</tbody></table></div>';
   }
   document.getElementById("main").innerHTML = '<div class="ios-sales">' +
-    iosCrumb([{ label: "Sales overview", jump: "sales_overview" }, { label: "Quotes" }]) +
-    iosTitle("Quotes", null, '<button type="button" class="btn primary" data-jump="new_quote">New quote</button>') +
-    seg + body + "</div>";
+    iosTitle("Quotes", null, '') +
+    '<div class="invoice-tabs-actions-row"><div class="quote-tab-row">' + seg + '</div><div class="ios-actions ios-inv-title-actions"><div class="ios-popover ios-inv-new"><button type="button" class="btn" data-invoice-more aria-haspopup="menu" aria-expanded="false" aria-label="More quote actions">⋮</button><div class="ios-popover-menu" data-invoice-more-menu hidden><button type="button" data-quote-import>Import</button><button type="button" data-quote-export>Export</button></div></div><button type="button" class="btn primary" data-jump="new_quote">+ New</button></div></div>' +
+    '<div class="sales-search-row"><label class="ios-inv-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="quoteSearch" type="search" aria-label="Search quotes" placeholder="Search contact, amount, reference or quote number" autocomplete="off"></label></div>' + body + '</div>';
+  wireInvoiceListingToolbar();
   document.querySelectorAll("[data-quote-seg]").forEach((btn) => {
     btn.addEventListener("click", () => { __jbQuoteStatus = btn.getAttribute("data-quote-seg"); render(); });
   });
@@ -750,21 +1088,71 @@ async function renderQuotes(client) {
     document.querySelectorAll("[data-q-search]").forEach((row) => { row.hidden = q && !row.getAttribute("data-q-search").includes(q); });
   });
 }
+// One CSV row per quote; lines are JSON so quantities and tax rates survive export.
+function parseQuoteCsv(text) {
+  const rows = []; let row = [], field = '', quoted = false;
+  text = text.replace(/^\uFEFF/, '');
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) { if (c === '"' && text[i + 1] === '"') { field += '"'; i++; } else if (c === '"') quoted = false; else field += c; }
+    else if (c === '"' && field === '') quoted = true;
+    else if (c === ',') { row.push(field); field = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(field); if (row.some(Boolean)) rows.push(row); row = []; field = ''; }
+    else field += c;
+  }
+  if (quoted) throw new Error('Unclosed quoted field in CSV');
+  if (field || row.length) { row.push(field); rows.push(row); }
+  return rows;
+}
+document.addEventListener('click', async event => {
+  if (event.target.closest('[data-quote-export]')) {
+    try {
+      const quotes = await api('list_quotes', {client:clientId()});
+      const columns = ['number','contact','date','expiry_date','memo','tax_mode','lines'];
+      const quoteCell = value => '"' + String(value ?? '').replaceAll('"','""') + '"';
+      const csv = [columns.join(','), ...quotes.map(q => columns.map(key => quoteCell(key === 'lines' ? JSON.stringify(q.lines) : q[key])).join(','))].join('\r\n');
+      const url = URL.createObjectURL(new Blob(['\ufeff' + csv], {type:'text/csv;charset=utf-8'}));
+      const link = document.createElement('a'); link.href = url; link.download = 'quotes.csv'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) { showNotice(error.message, false); }
+  }
+  if (event.target.closest('[data-quote-import]')) {
+    const input = document.createElement('input'); input.type = 'file'; input.accept = '.csv,text/csv';
+    input.onchange = async () => {
+      if (!input.files[0]) return;
+      let imported = 0;
+      try {
+        const rows = parseQuoteCsv(await input.files[0].text());
+        const headers = rows.shift()?.map(value => value.trim().toLowerCase()) || [];
+        for (const required of ['contact','date','lines']) if (!headers.includes(required)) throw new Error('CSV requires contact, date and lines columns');
+        for (const row of rows) {
+          const record = Object.fromEntries(headers.map((key,index) => [key,row[index] || '']));
+          let lines; try { lines = JSON.parse(record.lines); } catch { throw new Error('Invalid lines JSON on row ' + (imported + 2)); }
+          await apiWrite('draft_quote', {client:clientId(), number:record.number || undefined, contact:record.contact, date:record.date, expiry_date:record.expiry_date || undefined, memo:record.memo, tax_mode:record.tax_mode || 'none', lines});
+          imported++;
+        }
+        showNotice(imported + ' draft quote(s) imported.', true); await render();
+      } catch (error) { showNotice('Imported ' + imported + ' quote(s). ' + error.message, false); await render(); }
+    };
+    input.click();
+  }
+});
 
 async function renderProducts(client) {
   const rows = await api("list_products", { client }).catch(() => []);
-  const actions = '<button type="button" class="btn" data-ios-noop="import-products">Import</button><button type="button" class="btn" data-ios-noop="export-products">Export</button><button type="button" class="btn primary" data-crud="new-product">New item</button>';
   let body;
   if (!rows.length) {
     body = '<div class="ios-card">' + iosEmpty("Save time creating invoices", "Add products and services you buy and sell to your invoices, quotes and other documents.", '<button type="button" class="btn primary" data-crud="new-product">New item</button>') + "</div>";
   } else {
-    body = '<div class="ios-search"><input id="productSearch" type="search" placeholder="Search"></div><div class="ios-table-wrap"><table><thead><tr><th>Code</th><th>Name</th><th>Type</th><th class="num">Sales price</th><th class="num">Purchase price</th></tr></thead><tbody>' +
+    body = '<div class="ios-table-wrap ios-inv-table"><table><thead><tr><th>Code</th><th>Name</th><th>Type</th><th class="num">Sales price</th><th class="num">Purchase price</th></tr></thead><tbody>' +
       rows.map((p) => '<tr data-p-search="' + esc([p.code, p.name].join(" ").toLowerCase()) + '"><td>' + esc(p.code) + '</td><td>' + esc(p.name) + '</td><td>' + esc(p.kind || "") + '</td><td class="num">' + fmt(p.sales_price) + '</td><td class="num">' + fmt(p.purchase_price) + '</td></tr>').join("") +
       "</tbody></table></div>";
   }
   document.getElementById("main").innerHTML = '<div class="ios-sales">' +
     iosCrumb([{ label: "Sales overview", jump: "sales_overview" }, { label: "Products and services" }]) +
-    iosTitle("Products and services", null, actions) + body + "</div>";
+    iosTitle("Products and services", null, "") +
+    '<div class="invoice-tabs-actions-row"><span></span><div class="ios-actions ios-inv-title-actions"><div class="ios-popover ios-inv-new"><button type="button" class="btn" data-invoice-more aria-haspopup="menu" aria-expanded="false" aria-label="More product actions">⋮</button><div class="ios-popover-menu" data-invoice-more-menu hidden><button type="button" data-ios-noop="import-products">Import</button><button type="button" data-ios-noop="export-products">Export</button></div></div><button type="button" class="btn primary" data-crud="new-product">+ New</button></div></div>' +
+    '<div class="sales-search-row"><label class="ios-inv-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="productSearch" type="search" aria-label="Search products and services" placeholder="Search products and services" autocomplete="off"></label></div>' + body + "</div>";
+  wireInvoiceListingToolbar();
   document.getElementById("productSearch")?.addEventListener("input", (ev) => {
     const q = ev.target.value.trim().toLowerCase();
     document.querySelectorAll("[data-p-search]").forEach((row) => { row.hidden = q && !row.getAttribute("data-p-search").includes(q); });
@@ -774,22 +1162,33 @@ async function renderProducts(client) {
 async function renderCreditNotes(client, kind) {
   const rows = await api("list_credit_notes", { client, kind }).catch(() => []);
   const currency = iosSalesCurrency(client);
-  const title = kind === "sales" ? "Credit notes" : "Purchase credit notes";
+  const title = kind === "sales" ? "Invoices" : "Bills";
   const actions = kind === "sales"
-    ? '<button type="button" class="btn primary" data-jump="new_credit_note">New credit note</button>'
-    : '<button type="button" class="btn primary" data-crud="new-credit-note" data-kind="purchase">New credit note</button>';
+    ? '<button type="button" class="btn" data-ios-noop="import-credit-notes">Import</button><button type="button" class="btn" data-ios-export="credit_notes">Export</button><button type="button" class="btn primary" data-jump="new_credit_note">+ New</button>'
+    : '<button type="button" class="btn primary" data-crud="new-credit-note" data-kind="purchase">+ New</button>';
+  const status = kind === "sales" ? __jbCreditStatus : "all";
+  const query = kind === "sales" ? __jbCreditSearch.trim() : "";
+  const filtered = rows.filter(q => (!status || status === "all" || q.status === status) && (!query || iosInvMatchesSearch([q.number, q.contact, q.status, q.date, q.memo], query)));
   let body;
-  if (!rows.length) {
-    body = '<div class="ios-card">' + iosEmpty("No credit notes yet", "Create a credit note when you need to refund or adjust a sale.", actions) + "</div>";
+  if (!filtered.length) {
+    body = '<div class="ios-card">' + iosEmpty(query ? "No credit notes match your search" : "No credit notes yet", query ? "Try another number, contact or status." : (kind === "sales" ? "Create a credit note when you need to refund or adjust a sale." : "Create a credit note when you need to adjust a supplier bill."), kind === "sales" ? '<button type="button" class="btn primary" data-jump="new_credit_note">+ New</button>' : actions) + "</div>";
   } else {
-    body = '<div class="ios-table-wrap"><table><thead><tr><th>Number</th><th>Contact</th><th>Date</th><th>Status</th><th class="num">Total</th><th></th></tr></thead><tbody>' +
-      rows.map((q) => "<tr><td><strong>" + esc(q.number) + "</strong></td><td>" + esc(q.contact || "") + "</td><td>" + esc(q.date || "") + '</td><td><span class="ios-badge' + (q.status === "draft" ? " draft" : "") + '">' + esc(q.status) + '</span></td><td class="num">' + moneyText(q.currency || currency, q.total) + "</td><td>" +
+    body = '<div class="ios-table-wrap ios-inv-table"><table><thead><tr><th>Number</th><th>Contact</th><th>Date</th><th>Status</th><th>Total</th><th>Available</th><th></th></tr></thead><tbody>' +
+      filtered.map((q) => "<tr><td><strong>" + esc(q.number) + "</strong></td><td>" + esc(q.contact || "—") + "</td><td>" + esc(q.date || "—") + '</td><td><span class="ios-badge' + (q.status === "draft" ? " draft" : "") + '">' + esc(q.status) + '</span></td><td class="num">' + moneyText(q.currency || currency, q.total) + '</td><td class="num">' + (q.status === 'issued' ? moneyText(q.currency || currency,q.available) : '—') + '</td><td>' +
         (q.status === "draft" ? '<button type="button" class="btn small primary" data-issue-cn="' + esc(q.number) + '" data-kind="' + kind + '">Issue</button>' : "") +
+        (q.status === 'issued' ? '<button type="button" class="btn small" data-allocate-cn="' + esc(q.number) + '" data-kind="' + kind + '">Allocations</button>' : '') +
+        (q.status !== "void" ? '<button type="button" class="btn small" data-void-cn="' + esc(q.number) + '" data-kind="' + kind + '" data-status="' + esc(q.status) + '">Void</button>' : '<span>Voided ' + esc(q.void_date || '') + (q.void_journal_entry ? ' · reversal #' + esc(q.void_journal_entry) : '') + (q.void_reason ? ' · ' + esc(q.void_reason) : '') + '</span>') +
         "</td></tr>").join("") + "</tbody></table></div>";
   }
   document.getElementById("main").innerHTML = '<div class="ios-sales">' +
-    iosCrumb([{ label: kind === "sales" ? "Sales overview" : "Purchases overview", jump: kind === "sales" ? "sales_overview" : "purchases_overview" }, { label: title }]) +
-    iosTitle(title, null, actions) + body + "</div>";
+    iosCrumb([{ label: kind === "sales" ? "Sales overview" : "Purchases overview", jump: kind === "sales" ? "sales_overview" : "purchases_overview" }, { label: kind === "sales" ? "Invoices" : title }]) +
+    iosTitle(title, null, "") + (kind === "sales" ? invoiceListingToolbar("credit_notes_sales", '<button type="button" data-ios-noop="import-credit-notes">Import</button>', '<button type="button" data-ios-export="credit_notes">Export</button>', 'data-jump="new_credit_note"') + invoiceFilterMarkup("creditStatusFilter", "creditSearch", status, [{id:"all",label:"All",count:rows.length},{id:"draft",label:"Draft",count:rows.filter(r=>r.status==="draft").length},{id:"issued",label:"Issued",count:rows.filter(r=>r.status==="issued").length},{id:"void",label:"Void",count:rows.filter(r=>r.status==="void").length}], query, "Search number, contact or status") : '<div class="invoice-tabs-actions-row">' + purchaseDocumentTabs("credit_notes_purchase") + '<div class="ios-actions ios-inv-title-actions"><button type="button" class="btn primary" data-crud="new-credit-note" data-kind="purchase">+ New</button></div></div>') + body + "</div>";
+  if (kind === "sales") {
+    wireInvoiceListingToolbar();
+    document.getElementById("creditStatusFilter")?.addEventListener("change", ev => { __jbCreditStatus = ev.target.value || "all"; render(); });
+    const search = document.getElementById("creditSearch");
+    search?.addEventListener("input", () => { __jbCreditSearch = search.value; clearTimeout(search._timer); search._timer = setTimeout(() => render(), 180); });
+  }
 }
 
 async function renderContactsPage(client, type) {
@@ -809,14 +1208,19 @@ async function renderContactsPage(client, type) {
   if (!rows.length) {
     body = '<div class="ios-card">' + iosEmpty(type === "customer" ? "No customers yet" : "No contacts yet", "Add a contact to use on invoices, bills and quotes.", actions) + "</div>";
   } else {
-    body = '<div class="ios-search"><input id="contactSearch" type="search" placeholder="Search for a contact"></div><div class="ios-table-wrap"><table><thead><tr><th>Name</th><th>Type</th><th></th></tr></thead><tbody>' +
-      rows.map((r) => '<tr data-c-search="' + esc(String(r.name || "").toLowerCase()) + '"><td><strong>' + esc(r.name) + '</strong></td><td>' + esc(r.type) + '</td><td>' +
+    body = '<div class="ios-table-wrap ios-inv-table"><table><thead><tr><th>Name</th><th></th></tr></thead><tbody>' +
+      rows.map((r) => '<tr data-c-search="' + esc(String(r.name || "").toLowerCase()) + '"><td><strong>' + esc(r.name) + '</strong></td><td>' +
         (type === "archived"
           ? '<button type="button" class="btn small" data-archive-contact="' + r.id + '" data-archived="0">Restore</button>'
           : '<button type="button" class="btn small" data-archive-contact="' + r.id + '" data-archived="1">Archive</button>') +
         "</td></tr>").join("") + "</tbody></table></div>";
   }
-  document.getElementById("main").innerHTML = '<div class="ios-sales">' + crumb + iosTitle(title, null, actions) + body + "</div>";
+  const customerToolbar = type === "customer"
+    ? '<div class="invoice-tabs-actions-row"><span></span><div class="ios-actions ios-inv-title-actions"><div class="ios-popover ios-inv-new"><button type="button" class="btn" data-invoice-more aria-haspopup="menu" aria-expanded="false" aria-label="More customer actions">⋮</button><div class="ios-popover-menu" data-invoice-more-menu hidden><button type="button" data-ios-noop="import-customers">Import</button><button type="button" data-ios-noop="export-customers">Export</button></div></div><button type="button" class="btn primary" data-crud="add-contact" data-type="customer">+ New</button></div></div>' +
+      '<div class="sales-search-row"><label class="ios-inv-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="contactSearch" type="search" aria-label="Search customers" placeholder="Search customers" autocomplete="off"></label></div>'
+    : (rows.length ? '<div class="ios-search"><input id="contactSearch" type="search" placeholder="Search for a contact"></div>' : "");
+  document.getElementById("main").innerHTML = '<div class="ios-sales">' + crumb + iosTitle(title, null, type === "customer" ? "" : actions) + customerToolbar + body + "</div>";
+  if (type === "customer") wireInvoiceListingToolbar();
   document.getElementById("contactSearch")?.addEventListener("input", (ev) => {
     const q = ev.target.value.trim().toLowerCase();
     document.querySelectorAll("[data-c-search]").forEach((row) => { row.hidden = q && !row.getAttribute("data-c-search").includes(q); });
@@ -879,28 +1283,129 @@ async function renderInvoiceReminders(client) {
     "</div></div>";
 }
 
+function parseInvoiceTemplates(raw) {
+  try { const data = JSON.parse(raw || '{}'); return { templates:Array.isArray(data.templates) ? data.templates : [], defaultId:data.defaultId || '' }; }
+  catch { return {templates:[], defaultId:''}; }
+}
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-jump="invoice_settings"]');
+  if (!button) return;
+  event.preventDefault(); event.stopImmediatePropagation();
+  openInvoiceSettings(clientId()).catch(error => showNotice(error.message, false));
+}, true);
+async function openInvoiceSettings(client) {
+  const settings = await api('get_org_settings', {client});
+  let data = parseInvoiceTemplates(settings.invoice_templates);
+  let editing = null;
+  let showEditor = false;
+  let panel = document.getElementById('invoiceSettingsPanel');
+  if (!panel) {
+    document.body.insertAdjacentHTML('beforeend', '<div id="invoiceSettingsOverlay" class="invoice-preview-overlay"></div><aside id="invoiceSettingsPanel" class="invoice-preview-panel" role="dialog" aria-label="Invoice settings" aria-hidden="true"><div class="invoice-preview-toolbar"><button type="button" class="invoice-preview-close" aria-label="Close invoice settings">×</button></div><div class="invoice-preview-document"></div></aside>');
+    panel = document.getElementById('invoiceSettingsPanel');
+    const close = () => { panel.classList.remove('open'); panel.setAttribute('aria-hidden','true'); document.getElementById('invoiceSettingsOverlay').classList.remove('open'); };
+    panel.querySelector('.invoice-preview-close').onclick = close; document.getElementById('invoiceSettingsOverlay').onclick = close;
+  }
+  const body = panel.querySelector('.invoice-preview-document');
+  const save = async () => apiWrite('update_org_settings', {client, invoice_templates:JSON.stringify(data)});
+  const draw = () => {
+    const item = data.templates.find(t => t.id === editing) || {};
+    body.innerHTML = '<h2>Invoice settings</h2><p class="ios-note">Manage reusable invoice preview templates for this client.</p><div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h3>Templates</h3><button type="button" class="btn" data-template-new>New template</button></div>' +
+      (data.templates.length ? '<div style="overflow-x:auto"><table class="invoice-preview-table"><thead><tr><th>Template</th><th>Status</th><th>Actions</th></tr></thead><tbody>' + data.templates.map(t => '<tr><td><button type="button" class="invoice-preview-link" data-template-edit="' + esc(t.id) + '">' + esc(t.name) + '</button></td><td>' + (t.id === data.defaultId ? 'Default' : '—') + '</td><td><button type="button" class="btn small" data-template-default="' + esc(t.id) + '">Use</button> <button type="button" class="btn small" data-template-delete="' + esc(t.id) + '">Delete</button></td></tr>').join('') + '</tbody></table></div>' : '<p class="ios-note">No saved templates yet. Select New template to create one.</p>') +
+      (showEditor ? '<h3 style="margin-top:28px">' + (editing ? 'Template details' : 'New template') + '</h3><div id="invoiceTemplateLivePreview" style="padding:24px;border:1px solid #e1e5e9;border-radius:12px;background:white;color:#203047;margin-bottom:20px"></div><form id="invoiceTemplateForm" class="form-grid">' +
+      '<label>Template name<input name="name" required maxlength="80" value="' + esc(item.name || '') + '"></label>' +
+      '<label>Invoice heading<input name="title" maxlength="100" value="' + esc(item.title || 'Invoice') + '"></label>' +
+      '<label>Business name<input name="sender" maxlength="160" value="' + esc(item.sender || '') + '" placeholder="Use organisation name"></label>' +
+      '<label>Accent colour<input type="color" name="color" value="' + esc(item.color || '#1677cf') + '"></label>' +
+      '<label>Layout<select name="layout"><option value="standard" ' + (item.layout !== 'compact' ? 'selected' : '') + '>Standard</option><option value="compact" ' + (item.layout === 'compact' ? 'selected' : '') + '>Compact</option></select></label>' +
+      '<label><input type="checkbox" name="showDue" ' + (item.showDue !== false ? 'checked' : '') + '> Show due date</label>' +
+      '<label><input type="checkbox" name="showReference" ' + (item.showReference !== false ? 'checked' : '') + '> Show reference</label>' +
+      '<label>Footer or payment instructions<textarea name="footer" maxlength="2000" rows="4">' + esc(item.footer || '') + '</textarea></label>' +
+      '<label><input type="checkbox" name="showLogo" ' + (item.showLogo ? 'checked' : '') + '> Show site logo</label>' +
+      (siteSettings.logo ? '<img src="' + esc(siteSettings.logo) + '" alt="Current site logo" style="max-width:140px;max-height:80px;object-fit:contain">' : '<p class="ios-note">No site logo uploaded.</p>') +
+      '<label>Upload a new site logo<input type="file" name="siteLogo" accept="image/png,image/jpeg,image/webp"><span class="ios-note">PNG, JPEG or WebP, up to 500 KB. This changes the logo across the site and requires admin access.</span></label>' +
+      '<div class="form-actions"><button type="submit" class="btn primary">Save template</button> <button type="button" class="btn" data-template-cancel>Cancel</button></div></form>' : '');
+    const templateForm = body.querySelector('#invoiceTemplateForm');
+    if (templateForm) {
+      const refreshPreview = () => {
+        const values = new FormData(templateForm); const color = values.get('color');
+        const preview = body.querySelector('#invoiceTemplateLivePreview'); preview.classList.toggle('invoice-compact', values.get('layout') === 'compact');
+        preview.innerHTML = '<div style="display:flex;justify-content:space-between;gap:15px"><h2 style="margin:0">' + esc(values.get('title') || 'Invoice') + '</h2><div style="text-align:right">' + (values.has('showLogo') && siteSettings.logo ? '<img src="' + esc(siteSettings.logo) + '" alt="" style="max-width:100px;max-height:48px;object-fit:contain"><br>' : '') + '<strong>' + esc(values.get('sender') || settings.legal_name || siteSettings.name) + '</strong></div></div><p><strong>Bill to</strong><br>Customer name</p><p>Invoice number · INV-0001' + (values.has('showDue') ? ' &nbsp; Due date · 31 Dec 2026' : '') + (values.has('showReference') ? ' &nbsp; Reference · —' : '') + '</p><table class="invoice-preview-table" style="border-top-color:' + esc(color) + '"><thead><tr><th>Description</th><th>Amount</th></tr></thead><tbody><tr><td>Example service</td><td>1,000.00</td></tr></tbody></table><p style="text-align:right"><strong>Total 1,000.00</strong></p><p style="white-space:pre-wrap">' + esc(values.get('footer') || '') + '</p>';
+      };
+      templateForm.addEventListener('input', refreshPreview); templateForm.addEventListener('change', refreshPreview); refreshPreview();
+    }
+    if (templateForm) templateForm.onsubmit = async (event) => {
+      event.preventDefault(); const form = new FormData(event.currentTarget);
+      const file = form.get('siteLogo');
+      if (file && file.size) {
+        if (!['image/png','image/jpeg','image/webp'].includes(file.type) || file.size > 500 * 1024) { showNotice('Choose a PNG, JPEG or WebP image under 500 KB.', false); return; }
+        try {
+          const logo = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error('Could not read the logo.')); reader.readAsDataURL(file); });
+          const currentResponse = await fetch('/auth/site-settings'); if (!currentResponse.ok) throw new Error('Could not load site settings.');
+          const current = await currentResponse.json();
+          const response = await fetch('/auth/site-settings', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({...current, logo})});
+          if (!response.ok) throw new Error('Could not update the site logo. Admin access is required.');
+          siteSettings = {...current, logo}; applySiteSettings();
+        } catch (error) { showNotice(error.message, false); return; }
+      }
+      const next = { id:editing || crypto.randomUUID(), name:String(form.get('name')).trim(), title:String(form.get('title')).trim(), sender:String(form.get('sender')).trim(), color:String(form.get('color')), footer:String(form.get('footer')).trim(), showLogo:form.has('showLogo'), layout:String(form.get('layout')), showDue:form.has('showDue'), showReference:form.has('showReference') };
+      if (!next.name) return;
+      const before = structuredClone(data); data.templates = data.templates.filter(t => t.id !== next.id).concat(next); if (!data.defaultId) data.defaultId = next.id;
+      try { await save(); editing = null; showEditor = false; draw(); showNotice('Template saved.', true); } catch (error) { data = before; showNotice(error.message, false); }
+    };
+  };
+  body.onclick = async (event) => {
+    const edit = event.target.closest('[data-template-edit]'); if (edit) { editing = edit.dataset.templateEdit; showEditor = true; draw(); return; }
+    if (event.target.closest('[data-template-new]')) { editing = null; showEditor = true; draw(); return; }
+    if (event.target.closest('[data-template-cancel]')) { editing = null; showEditor = false; draw(); return; }
+    const use = event.target.closest('[data-template-default]'), del = event.target.closest('[data-template-delete]');
+    if (!use && !del) return;
+    const before = structuredClone(data);
+    if (use) data.defaultId = use.dataset.templateDefault;
+    if (del) { const id = del.dataset.templateDelete; if (!confirm('Delete this invoice template?')) return; data.templates = data.templates.filter(t => t.id !== id); if (data.defaultId === id) data.defaultId = data.templates[0]?.id || ''; if (editing === id) editing = null; }
+    try { await save(); draw(); showNotice('Invoice templates updated.', true); } catch (error) { data = before; showNotice(error.message, false); }
+  };
+  draw(); panel.classList.add('open'); panel.setAttribute('aria-hidden','false'); document.getElementById('invoiceSettingsOverlay').classList.add('open');
+}
 async function renderSalesPreferences(client) {
+  const settings = await api('get_org_settings', { client });
   document.getElementById("main").innerHTML = '<div class="ios-sales">' +
     iosCrumb([{ label: "Settings", jump: "settings_hub" }, { label: "Sales settings" }]) +
     iosTitle("Sales settings", null, "") +
-    '<div class="ios-card">' +
-    '<button type="button" class="ios-list-btn" data-jump="invoice_settings" style="border-top:0"><span><strong>Invoice settings</strong><br><span class="ios-note">Number prefixes and defaults</span></span><span class="chev">›</span></button>' +
-    '<button type="button" class="ios-list-btn" data-jump="online_payments"><span><strong>Online payments</strong><br><span class="ios-note">Payment options status</span></span><span class="chev">›</span></button>' +
-    '<button type="button" class="ios-list-btn" data-jump="invoice_reminders"><span><strong>Invoice reminders</strong><br><span class="ios-note">Automatic reminder schedule</span></span><span class="chev">›</span></button>' +
-    "</div></div>";
+    '<div class="ios-card" style="padding:20px;margin-bottom:14px"><h2>Invoice settings</h2><p class="ios-note">Set the prefix and manage invoice templates.</p><p><button type="button" class="btn" id="openInvoiceSettings">Manage templates</button></p>' +
+    '<form id="salesSettingsForm" class="form-grid"><label class="ios-field"><span>Invoice prefix</span><input name="invoice_prefix" maxlength="30" required value="' + esc(settings.invoice_prefix || 'INV-') + '"></label><div><button class="btn primary" type="submit">Save settings</button></div></form></div>' +
+    '<div class="ios-card" style="padding:20px;margin-bottom:14px"><h2>Online payments</h2><p><span class="ios-badge draft">Not connected</span></p><p class="ios-note">Online payment providers are not connected yet. Record payments manually on issued invoices.</p></div>' +
+    '<div class="ios-card" style="padding:20px"><h2>Invoice reminders</h2><p><span class="ios-badge draft">Unavailable</span></p><p class="ios-note">Automatic email reminders are not available yet.</p></div></div>';
+  document.getElementById('openInvoiceSettings').addEventListener('click', () => openInvoiceSettings(client).catch(error => showNotice(error.message, false)));
+  document.getElementById('salesSettingsForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const prefix = String(new FormData(event.currentTarget).get('invoice_prefix') || '').trim();
+    if (!prefix) { showNotice('Enter an invoice prefix.', false); return; }
+    try { await apiWrite('update_org_settings', { client, invoice_prefix:prefix }); showNotice('Sales settings saved.', true); }
+    catch (error) { showNotice(error.message, false); }
+  });
 }
 
 async function renderRepeatingInvoicesSales(client) {
   const rows = await api("list_repeating", { client, kind: "invoice" }).catch(() => []);
-  const actions = '<button type="button" class="btn primary" data-jump="new_repeating_invoice">New repeating invoice</button>';
-  const body = rows.length
-    ? '<div class="ios-table-wrap"><table><thead><tr><th>Name</th><th>Every</th><th>Next</th></tr></thead><tbody>' +
-      rows.map((r) => "<tr><td>" + esc(r.name) + "</td><td>" + esc(r.every_n + " " + r.unit) + "</td><td>" + esc(r.next_date) + "</td></tr>").join("") +
-      "</tbody></table></div>"
-    : '<div class="ios-card">' + iosEmpty("No repeating invoices", "Schedule invoices that go out on a cycle.", actions) + "</div>";
+  const query = __jbRepeatingSearch.trim(), status = __jbRepeatingStatus, today = todayHK();
+  let filtered = rows.filter(r => (status === "all" || (status === "active" ? Number(r.active) !== 0 && (!r.end_date || r.end_date >= today) : Number(r.active) === 0 || (r.end_date && r.end_date < today))) && (!query || iosInvMatchesSearch([r.name, r.payload?.contact, r.every_n, r.unit, r.next_date, r.end_date], query)));
+  const body = filtered.length
+    ? '<div class="ios-table-wrap ios-inv-table"><table><thead><tr><th>Name</th><th>Contact</th><th>Every</th><th>Next invoice</th><th>End date</th><th>Status</th><th></th></tr></thead><tbody>' +
+      filtered.map((r) => '<tr><td><strong>' + esc(r.name) + '</strong></td><td>' + esc(r.payload?.contact || '—') + '</td><td>' + esc(r.every_n + ' ' + r.unit) + '</td><td>' + esc(r.next_date || '—') + '</td><td>' + esc(r.end_date || 'No end date') + '</td><td><span class="ios-badge">' + (Number(r.active) === 0 || (r.end_date && r.end_date < today) ? 'Ended' : 'Active') + '</span></td><td><button type="button" class="invoice-action-icon" data-delete-repeating="' + esc(r.id) + '" aria-label="Delete repeating invoice"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button></td></tr>').join('') +
+      '</tbody></table></div>'
+    : '<div class="ios-card">' + iosEmpty(query ? "No repeating invoices match" : "No repeating invoices", "Create a repeating schedule to prepare invoices on a regular cycle.", '<button type="button" class="btn primary" data-jump="new_repeating_invoice">+ New</button>') + "</div>";
   document.getElementById("main").innerHTML = '<div class="ios-sales">' +
     iosCrumb([{ label: "Sales overview", jump: "sales_overview" }, { label: "Repeating invoices" }]) +
-    iosTitle("Repeating invoices", null, actions) + body + "</div>";
+    iosTitle("Invoices", null, "") + invoiceListingToolbar("repeating_invoices", '<button type="button" data-ios-noop="import-repeating-invoices">Import</button>', '<button type="button" data-ios-export="repeating_invoices">Export</button>', 'data-jump="new_repeating_invoice"') + invoiceFilterMarkup("repeatingStatusFilter", "repeatingSearch", status, [{id:"all",label:"All",count:rows.length},{id:"active",label:"Active",count:rows.filter(r=>Number(r.active)!==0&&(!r.end_date||r.end_date>=today)).length},{id:"ended",label:"Ended",count:rows.filter(r=>Number(r.active)===0||(r.end_date&&r.end_date<today)).length}], query, "Search name, contact or schedule") + body + "</div>";
+  wireInvoiceListingToolbar();
+  document.getElementById("repeatingStatusFilter")?.addEventListener("change", ev => { __jbRepeatingStatus = ev.target.value || "all"; render(); });
+  const search = document.getElementById("repeatingSearch");
+  search?.addEventListener("input", () => { __jbRepeatingSearch = search.value; clearTimeout(search._timer); search._timer = setTimeout(() => render(), 180); });
+  document.querySelectorAll("[data-delete-repeating]").forEach(button => button.addEventListener("click", async () => {
+    if (!confirm("Delete this repeating invoice schedule?")) return;
+    try { await apiWrite("delete_repeating", {client, id:Number(button.dataset.deleteRepeating)}); showNotice("Repeating invoice deleted.", true); await render(); }
+    catch (error) { showNotice(error.message || String(error), false); }
+  }));
 }
 
 const _xeroHandleTabSales = typeof xeroHandleTab === "function" ? xeroHandleTab : null;
@@ -913,9 +1418,9 @@ xeroHandleTab = async function xeroHandleTab(client) {
   if (tab === "sales_overview") return renderSalesOverview(client);
   if (tab === "invoices") return renderInvoicesSales(client);
   if (tab === "new_invoice") return renderNewInvoicePage(client);
-  if (tab === "new_credit_note") return renderNewCreditNotePage(client);
+  if (tab === "new_credit_note") return openInvoiceEditor(null, "credit_note");
   if (tab === "new_quote") return renderNewQuotePage(client);
-  if (tab === "new_repeating_invoice") return renderNewRepeatingInvoicePage(client);
+  if (tab === "new_repeating_invoice") return openInvoiceEditor(null, "repeating_invoice");
   if (tab === "quotes") return renderQuotes(client);
   if (tab === "products") return renderProducts(client);
   if (tab === "credit_notes_sales") return renderCreditNotes(client, "sales");
@@ -934,22 +1439,7 @@ xeroHandleTab = async function xeroHandleTab(client) {
   return false;
 };
 
-document.addEventListener("keydown", (ev) => {
-  if (ev.key !== "Escape") return;
-  const nm = document.getElementById("invNewMenu");
-  if (nm && !nm.hidden) {
-    nm.hidden = true;
-    const nb = document.getElementById("invNewBtn");
-    nb?.setAttribute("aria-expanded", "false");
-    nb?.focus();
-  }
-});
 document.addEventListener("click", (ev) => {
-  const invNew = ev.target.closest("#invNewMenu");
-  if (!invNew && !ev.target.closest("#invNewBtn")) {
-    const nm = document.getElementById("invNewMenu");
-    if (nm && !nm.hidden) { nm.hidden = true; document.getElementById("invNewBtn")?.setAttribute("aria-expanded", "false"); }
-  }
   const create = ev.target.closest("#salesCreateMenu");
   if (!create && !ev.target.closest("#salesCreateBtn")) {
     const m = document.getElementById("salesCreateMenu");
@@ -971,11 +1461,15 @@ document.addEventListener("click", (ev) => {
       "email-statements": "Email sending is not connected. No statement was emailed.",
       "import-products": "Product import is not available yet.",
       "export-products": "Product export is not available yet.",
+      "import-customers": "Customer import is not available yet.",
+      "export-customers": "Customer export is not available yet.",
+      "import-credit-notes": "Credit note import is not available yet.",
+      "import-repeating-invoices": "Repeating invoice import is not available yet.",
     };
     showNotice(messages[kind] || "This action is not available yet.", false);
     return;
   }
-  const exp = ev.target.closest('[data-ios-export="invoices"]');
+  const exp = ev.target.closest('[data-ios-export]');
   if (exp) {
     ev.preventDefault();
     showNotice("Export downloads are not available yet.", false);

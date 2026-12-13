@@ -11,20 +11,23 @@ const fail = (msg) => { throw new AccountingError(msg); };
 const dayNumber = (d) => Math.round(Date.parse(d + "T00:00:00Z") / 86400000);
 const daysApart = (a, b) => Math.abs(dayNumber(a) - dayNumber(b));
 
-/** Split one pasted row: tab, semicolon, pipe, or comma (commas inside quotes or in "1,234.50" are kept). */
+/** Split one pasted row: tab, semicolon, pipe, or CSV; quote amounts containing commas in CSV. */
 function splitRow(line) {
-  if (/\t/.test(line)) return line.split("\t");
-  if (/\|/.test(line)) return line.split("|");
-  const sep = /;/.test(line) && !/,/.test(line.replace(/\d,\d{3}(?!\d)/g, "")) ? ";" : ",";
+  const separators = new Set();
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === '"') { if (quoted && line[i + 1] === '"') i++; else quoted = !quoted; }
+    else if (!quoted && /[\t|;,]/.test(line[i])) separators.add(line[i]);
+  }
+  const sep = ['\t', '|', ';', ','].find(c => separators.has(c)) || ',';
   const out = []; let cur = ""; let q = false;
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
-    if (ch === '"') { q = !q; continue; }
-    // A comma between digits in a thousands group (1,234.50) is part of the amount.
-    const thousands = ch === sep && sep === "," && /\d/.test(line[i - 1] || "") && /^\d{3}(?!\d)/.test(line.slice(i + 1));
-    if (ch === sep && !q && !thousands) { out.push(cur); cur = ""; continue; }
+    if (ch === '"') { if (q && line[i + 1] === '"') { cur += '"'; i++; } else q = !q; continue; }
+    if (ch === sep && !q) { out.push(cur); cur = ""; continue; }
     cur += ch;
   }
+  if (q) fail('Unclosed quoted field in statement row');
   out.push(cur);
   return out;
 }
@@ -65,6 +68,8 @@ export function parsePastedStatement(text) {
     if (cols.date === undefined) cols = null; else rows.shift();
   }
   return rows.map((r, idx) => {
+    if (cols && r.length !== first.length) fail(`Row ${idx + 1} has ${r.length} columns; the header has ${first.length}. Quote fields containing commas.`);
+    if (!cols && (r.length < 3 || r.length > 5)) fail(`Row ${idx + 1} needs 3 to 5 columns. Quote fields containing commas.`);
     const at = (k, fallback) => (cols && cols[k] !== undefined ? r[cols[k]] : cols ? undefined : r[fallback]);
     const date = normaliseDate(at("date", 0));
     const description = at("description", 1) || "";
@@ -165,14 +170,14 @@ export class BankRec {
     return this.db.prepare(`SELECT l.id AS journal_line_id, e.entry_no, l.line_no, e.date, COALESCE(NULLIF(l.description,''), e.memo) AS description, e.reference,
         l.debit, l.credit, m.statement_line_id
       FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
-      LEFT JOIN bank_matches m ON m.journal_line_id = l.id
-      WHERE ${where.join(" AND ")} ORDER BY e.date, e.entry_no, l.line_no`).all(...args);
+      LEFT JOIN bank_matches m ON m.journal_line_id = l.id${asOf ? " AND EXISTS (SELECT 1 FROM bank_statement_lines matched_s WHERE matched_s.id=m.statement_line_id AND matched_s.date<=?)" : ""}
+      WHERE ${where.join(" AND ")} ORDER BY e.date, e.entry_no, l.line_no`).all(...(asOf ? [asOf, ...args] : args));
   }
   #stmtLines(clientId, bankId, asOf) {
     const where = ["s.client_id=?", "s.bank_account_id=?"], args = [clientId, bankId];
     if (asOf) { where.push("s.date<=?"); args.push(asOf); }
-    return this.db.prepare(`SELECT s.*, m.journal_line_id, m.method FROM bank_statement_lines s LEFT JOIN bank_matches m ON m.statement_line_id = s.id
-      WHERE ${where.join(" AND ")} ORDER BY s.date, s.id`).all(...args);
+    return this.db.prepare(`SELECT s.*, m.journal_line_id, m.method FROM bank_statement_lines s LEFT JOIN bank_matches m ON m.statement_line_id = s.id${asOf ? " AND EXISTS (SELECT 1 FROM journal_lines matched_l JOIN journal_entries matched_e ON matched_e.id=matched_l.entry_id WHERE matched_l.id=m.journal_line_id AND matched_e.date<=?)" : ""}
+      WHERE ${where.join(" AND ")} ORDER BY s.date, s.id`).all(...(asOf ? [asOf, ...args] : args));
   }
   #fmtBook(b) {
     const allocated = b.journal_line_id ? this.allocatedToJournalLine(b.journal_line_id) : 0;
@@ -297,11 +302,20 @@ export class BankRec {
     const stmts = this.#stmtLines(c.id, bank.id, asOf);
     const bookBal = books.reduce((s, b) => s + b.debit - b.credit, 0);
     const stmtTotal = stmts.reduce((s, x) => s + x.money_in - x.money_out, 0);
-    const unmatchedBook = books.filter((b) => !b.statement_line_id);
-    const unmatchedStmt = stmts.filter((s) => !s.journal_line_id);
-    const ubNet = unmatchedBook.reduce((s, b) => s + b.debit - b.credit, 0);
-    const usNet = unmatchedStmt.reduce((s, x) => s + x.money_in - x.money_out, 0);
-    const matchedCount = stmts.filter((s) => s.journal_line_id).length;
+    const allocations = this.db.prepare(`SELECT a.statement_line_id, a.journal_line_id, a.amount
+      FROM bank_match_allocations a JOIN bank_statement_lines s ON s.id=a.statement_line_id
+      JOIN journal_lines l ON l.id=a.journal_line_id JOIN journal_entries e ON e.id=l.entry_id
+      WHERE s.client_id=? AND s.bank_account_id=? AND s.date<=? AND e.date<=? AND e.status='posted'`).all(c.id, bank.id, asOf, asOf);
+    const byBook = new Map(), byStatement = new Map();
+    for (const a of allocations) {
+      byBook.set(a.journal_line_id, (byBook.get(a.journal_line_id) || 0) + a.amount);
+      byStatement.set(a.statement_line_id, (byStatement.get(a.statement_line_id) || 0) + a.amount);
+    }
+    const unmatchedBook = books.map(b => ({ ...b, remaining_cents: Math.max(0, this.#bookAmount(b) - (byBook.get(b.journal_line_id) || 0)) })).filter(b => b.remaining_cents);
+    const unmatchedStmt = stmts.map(s => ({ ...s, remaining_cents: Math.max(0, this.#stmtAmount(s) - (byStatement.get(s.id) || 0)) })).filter(s => s.remaining_cents);
+    const ubNet = unmatchedBook.reduce((s, b) => s + (b.debit ? b.remaining_cents : -b.remaining_cents), 0);
+    const usNet = unmatchedStmt.reduce((s, x) => s + (x.money_in ? x.remaining_cents : -x.remaining_cents), 0);
+    const matchedCount = stmts.filter(s => (byStatement.get(s.id) || 0) >= this.#stmtAmount(s)).length;
     // Statement balance adjusted for items in the books not yet on the statement, compared with book balance adjusted for
     // statement items not yet in the books. Equal exactly when: book - statement = unmatched book - unmatched statement.
     const difference = bookBal - stmtTotal;
@@ -313,9 +327,9 @@ export class BankRec {
       balance_per_bank_statement: fromCents(stmtTotal),
       difference_books_minus_statement: fromCents(difference),
       matched_items: matchedCount,
-      unmatched_book_items: unmatchedBook.map((b) => this.#fmtBook(b)),
+      unmatched_book_items: unmatchedBook.map((b) => ({ ...this.#fmtBook(b), allocated: fromCents(this.#bookAmount(b) - b.remaining_cents), remaining: fromCents(b.remaining_cents) })),
       unmatched_book_items_net: fromCents(ubNet),
-      unmatched_statement_items: unmatchedStmt.map((s) => this.#fmtStmt(s)),
+      unmatched_statement_items: unmatchedStmt.map((s) => ({ ...this.#fmtStmt(s), allocated: fromCents(this.#stmtAmount(s) - s.remaining_cents), remaining: fromCents(s.remaining_cents) })),
       unmatched_statement_items_net: fromCents(usNet),
       reconciles: unmatchedBook.length === 0 && unmatchedStmt.length === 0 && difference === 0,
       note: "Balance per bank statement is the total of the statement lines recorded in JournalBot up to this date. "
@@ -349,6 +363,7 @@ export class BankRec {
       const Trade = this.ledger._trade || null;
       // document payments first (create bank journal lines)
       for (const dp of document_payments) {
+        if ((s.money_in > 0 && dp.kind !== 'invoice') || (s.money_out > 0 && dp.kind !== 'bill')) fail('Document payment direction does not match the statement line');
         const trade = this.#trade();
         const pay = trade.recordPayment(c.id, dp.kind, dp.number, {
           date: s.date,
@@ -357,7 +372,7 @@ export class BankRec {
           reference: s.reference || s.description || "",
         });
         // Find the bank line on the payment entry
-        const entry = this.ledger.getEntry(c.id, pay.payment_entry || pay.entry_no || pay.journal_entry);
+        const entry = this.ledger.getEntry(c.id, pay.payment_journal_entry?.entry_no);
         const entryNo = entry.entry_no;
         const book = this.#findBook(c.id, bank.id, { journal_entry: entryNo });
         const amt = toCents(dp.amount);
@@ -403,6 +418,7 @@ export class BankRec {
         added += amt;
       }
       const total = already + added;
+      if (total > target) fail("Allocations exceed the statement line amount");
       if (!allow_partial && total !== target) {
         fail("Allocations total " + fromCents(total).toFixed(2) + " but statement line is " + fromCents(target).toFixed(2));
       }

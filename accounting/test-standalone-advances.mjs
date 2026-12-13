@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import {openDb} from './db.js';
+import {Ledger} from './ledger.js';
+import {callTool} from './tools.js';
+const ledger=new Ledger(openDb(':memory:')),client='Advance sample';
+const call=(name,args={})=>callTool(ledger,name,{client,...args});
+call('create_client',{name:client,currency:'HKD'});
+for(const [kind,party,account,report] of [['invoice','Buyer','4000','receivables_ageing'],['bill','Supplier','5100','payables_ageing']]) {
+ const advance=call('record_advance',{kind,contact:party,date:'2026-01-10',amount:500,bank_account:'1010'});
+ assert.equal(call('list_advances',{kind})[0].available,500);
+ const row=kind==='invoice'?'2026-01-10,Receipt,500,0':'2026-01-10,Payment,0,500';
+ call('add_bank_statement_lines',{bank_account:'1010',pasted:'Date,Description,Money in,Money out\n'+row});
+ call('match_bank_statement_line',{bank_account:'1010',statement_line:kind==='invoice'?1:2,journal_entry:advance.journal_entry});
+ assert.throws(()=>call('reverse_advance',{id:advance.id,date:'2026-01-11'}),/Unmatch/);
+ call('unmatch_bank_statement_line',{bank_account:'1010',statement_line:kind==='invoice'?1:2});
+ let age=call(report,{as_of:'2026-01-31'});assert.equal(age.totals.total,-500);assert.equal(age.agrees_with_ledger,true);
+ assert.equal(age[kind==='invoice'?'customers':'suppliers'][0].documents[0].type,'advance');
+ const number=kind+'-A',key=kind==='invoice'?'customer':'supplier';
+ call('draft_'+kind,{number,[key]:party,date:'2026-02-01',lines:[{account,amount:800}]});call('issue_'+kind,{number});
+ call('draft_'+kind,{number:number+'-other',[key]:'Other '+party,date:'2026-02-01',lines:[{account,amount:1}]});call('issue_'+kind,{number:number+'-other'});
+ assert.throws(()=>call('allocate_advance',{id:advance.id,document:number+'-other',date:'2026-02-02',amount:1}),/same contact/);
+ assert.throws(()=>call('allocate_advance',{id:advance.id,document:number,date:'2026-02-02',amount:501}),/available/);
+ const allocation=call('allocate_advance',{id:advance.id,document:number,date:'2026-02-02',amount:300});
+ assert.equal(call('get_'+kind,{number}).outstanding,500);
+ assert.equal(call(report,{as_of:'2026-02-01'}).totals.total,301);
+ age=call(report,{as_of:'2026-02-02'});assert.equal(age.totals.total,301);assert.equal(age.agrees_with_ledger,true);
+ assert.throws(()=>call('reverse_advance',{id:advance.id,date:'2026-02-03'}),/Remove/);
+ call('update_org_settings',{lock_date:'2026-02-02'});
+ assert.throws(()=>call('remove_advance_allocation',{id:allocation.id,date:'2026-02-02'}),/locked/);
+ call('remove_advance_allocation',{id:allocation.id,date:'2026-02-03'});
+ call('reverse_advance',{id:advance.id,date:'2026-02-04'});
+ assert.equal(call(report,{as_of:'2026-02-02'}).totals.total,301);
+ age=call(report,{as_of:'2026-02-04'});assert.equal(age.totals.total,801);assert.equal(age.agrees_with_ledger,true);
+ call('update_org_settings',{lock_date:null});
+}
+assert.equal(call('trial_balance',{as_of:'2026-02-04'}).balanced,true);
+assert.equal(call('profit_and_loss',{from:'2026-01-01',to:'2026-01-31'}).net_profit,0);
+console.log('Standalone advances and historical allocations passed.');

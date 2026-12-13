@@ -4,7 +4,6 @@
     ["bank_accounts", "Bank accounts"],
     ["bank_rules", "Bank rules"],
     ["bank", "Bank reconciliation"],
-    ["files", "Documents"],
     ["coa", "Chart of accounts"],
     ["fixed_assets", "Fixed assets"],
     ["journal", "Manual journals"],
@@ -379,7 +378,7 @@
         if (!partial) acts += '<button type="button" class="btn small" data-acct-act="create" data-id="' + acctEsc(id) + '">Create</button>' +
           '<button type="button" class="btn small" data-acct-act="transfer" data-id="' + acctEsc(id) + '">Transfer</button>';
       }
-      acts += '<button type="button" class="btn small" data-acct-act="discuss" data-id="' + acctEsc(id) + '">Discuss</button></div>';
+      acts += '<button type="button" class="btn small" data-acct-act="discuss" data-id="' + acctEsc(id) + '">Discuss</button><button type="button" class="btn small" data-record-files="bank_line" data-record-id="' + acctEsc(id) + '">Files</button></div>';
       return '<tr data-stmt="' + acctEsc(id) + '"><td style="white-space:nowrap">' + acctEsc(acctDate(s.date)) + "</td>" +
         "<td>" + acctEsc(s.description || s.payee || "") +
         (detail.length ? '<span class="acct-desc">' + acctEsc(detail.join(" · ")) + "</span>" : "") +
@@ -389,7 +388,7 @@
         '<td class="acct-acts">' + acts + "</td></tr>";
     }).join("");
     let body;
-    if (!all.length) body = acctEmpty("No statement lines yet", "Add them from the bank statement.", '<button type="button" class="btn primary" data-crud="paste-bank">Add statement lines</button>');
+    if (!all.length) body = acctEmpty("No statement lines yet", "Add them from the bank statement.", '<button type="button" class="btn primary" data-crud="add-bank-lines">Add statement lines</button>');
     else if (!list.length) body = acctEmpty("No statement lines match your search", "Try a different description, amount or status, or clear the search.");
     else body = acctTable(acctSortHead("bank", [["date", "Date"], ["desc", "Description"], ["status", "Status"], ["in", "Money in", true], ["out", "Money out", true], ["", ""]]), rows);
 
@@ -399,7 +398,7 @@
       acctActionRow('<button type="button" class="btn" data-acct-act="auto-match">Auto-match</button><button type="button" class="btn" data-acct-act="apply-rules">Apply rules</button><button type="button" class="btn" data-jump="bank_rules">Bank rules</button>') +
       acctFilters("bank", bankSel, "Search description, amount or status", list.length, all.length) +
       (lines.error ? '<p class="bad">' + acctEsc(lines.error) + "</p>" : "") + body,
-      '<button type="button" class="btn primary" data-crud="paste-bank">Add statement lines</button>',
+      '<button type="button" class="btn primary" data-crud="add-bank-lines">Add statement lines</button>',
       lock
     );
     document.getElementById("acctBankSel")?.addEventListener("change", (ev) => {
@@ -666,18 +665,24 @@
     if (!statusTotal) body = acctEmpty("There are no items to display", filter === "all" ? "Add an asset to start the register." : "Nothing in this status right now.", '<button type="button" class="btn primary" data-crud="new-fixed-asset">Add asset</button>');
     else if (!list.length) body = acctEmpty("No assets match your search", "Try a different number or name, or clear the search.");
     else body = acctTable(acctSortHead("fixed_assets", [["number", "Number"], ["name", "Name"], ["status", "Status"], ["date", "Purchase date"], ["cost", "Cost", true], ["dep", "Accum. depreciation", true], ["book", "Book value", true], ["", ""]]), rows);
-    const sel = acctSelect("acctAssetFilter", "Filter assets by status", ["draft", "registered", "disposed", "all"].map((f) => ({
-      id: f, label: f[0].toUpperCase() + f.slice(1), count: f === "all" ? all.length : all.filter((a) => a.status === f).length,
-    })), filter);
+    const assetTabs = '<nav class="ios-invoice-tabs" aria-label="Fixed asset status">' + ["draft", "registered", "disposed", "all"].map((f) => {
+      const label = f[0].toUpperCase() + f.slice(1);
+      const count = f === "all" ? all.length : all.filter((a) => a.status === f).length;
+      return '<button type="button" class="ios-invoice-tab' + (filter === f ? ' active' : '') + '" data-acct-asset-tab="' + f + '"' + (filter === f ? ' aria-current="true"' : '') + '>' + label + ' (' + count + ')</button>';
+    }).join('') + '</nav>';
     document.getElementById("main").innerHTML = acctShell(
       "Fixed assets",
       "Add assets as drafts, register them, run depreciation after a preview, or dispose of them.",
-      acctActionRow('<button type="button" class="btn" data-acct-act="dep">Depreciation…</button>') +
-      acctFilters("fixed_assets", sel, "Search number or name", list.length, statusTotal) + body,
-      '<button type="button" class="btn primary" data-crud="new-fixed-asset">Add asset</button>',
+      '<div class="invoice-tabs-actions-row">' + assetTabs + '<div class="ios-actions ios-inv-title-actions"><button type="button" class="btn" data-acct-act="dep">Depreciation…</button><button type="button" class="btn primary" data-crud="new-fixed-asset">+ New</button></div></div>' +
+      acctFilters("fixed_assets", "", "Search number or name", list.length, statusTotal) + body,
+      "",
       lock
     );
     wireAcctCommon();
+    document.querySelectorAll("#main [data-acct-asset-tab]").forEach((button) => button.addEventListener("click", () => {
+      __acctAssetFilter = button.getAttribute("data-acct-asset-tab") || "registered";
+      renderAcctFixedAssets(client);
+    }));
   }
   async function acctOpenDepreciation(client) {
     const body = acctOpenDialog("Depreciation",
@@ -776,14 +781,21 @@
       h += '<button type="button" class="' + cls + '" data-crud="edit-journal" data-no="' + acctEsc(e.entry_no) + '">Edit</button>';
       h += '<button type="button" class="' + cls + ' primary" data-crud="post-journal" data-no="' + acctEsc(e.entry_no) + '">Post</button>';
       h += '<button type="button" class="' + cls + ' danger" data-crud="discard-journal" data-no="' + acctEsc(e.entry_no) + '">Discard draft</button>';
-    } else if (st === "posted" && !e.reversed_by) {
+    } else if (st === "posted" && !e.reversed_by && !e.manual_reversal_blocked) {
       h += '<button type="button" class="' + cls + '" data-crud="reverse-journal" data-no="' + acctEsc(e.entry_no) + '">Reverse</button>';
+    } else if (st === "posted" && !e.reversed_by && e.manual_reversal_blocked) {
+      h += '<span class="muted" title="' + acctEsc(e.manual_reversal_blocked) + '">Source workflow</span>';
     }
     return h;
   }
   function acctJournalStatus(e) {
     const st = String(e.status || "");
     return st === "void" ? "Discarded" : acctWords(st);
+  }
+  function acctJournalSectionTabs(active) {
+    return '<nav class="ios-invoice-tabs" aria-label="Journal pages">' + [
+      ["journal", "Manual journals"], ["repeating_journals", "Repeating journals"],
+    ].map(([id, label]) => '<button type="button" class="ios-invoice-tab' + (active === id ? ' active' : '') + '" data-jump="' + id + '"' + (active === id ? ' aria-current="page"' : '') + '>' + label + '</button>').join('') + '</nav>';
   }
   let __acctJournalFilter = "all";
   async function renderAcctJournals(client) {
@@ -825,9 +837,9 @@
     document.getElementById("main").innerHTML = acctShell(
       "Manual journals",
       "Save drafts, then post them. Posted journals are never deleted; correct them with Reverse. Auto-reversals are created on their reversal date, not before.",
-      acctActionRow('<button type="button" class="btn" data-jump="repeating_journals">Repeating journals</button>') +
+      '<div class="invoice-tabs-actions-row">' + acctJournalSectionTabs("journal") + '<div class="ios-actions ios-inv-title-actions"><button type="button" class="btn primary" data-crud="new-journal">+ New</button></div></div>' +
       acctFilters("journal", sel, "Search number, narration or status", list.length, statusTotal) + body,
-      '<button type="button" class="btn primary" data-crud="new-journal">New journal</button>',
+      "",
       lock
     );
     wireAcctCommon();
@@ -879,9 +891,9 @@
     document.getElementById("main").innerHTML = acctShell(
       "Repeating journals",
       "Schedules that create journal drafts when they are due.",
-      acctActionRow('<button type="button" class="btn" data-acct-act="generate-repeating">Generate due</button><button type="button" class="btn" data-jump="journal">Manual journals</button>') +
+      '<div class="invoice-tabs-actions-row">' + acctJournalSectionTabs("repeating_journals") + '<div class="ios-actions ios-inv-title-actions"><button type="button" class="btn" data-acct-act="generate-repeating">Generate due</button><button type="button" class="btn primary" data-crud="new-repeating" data-kind="journal">+ New</button></div></div>' +
       acctFilters("repeating_journals", "", "Search name", list.length, all.length) + body,
-      '<button type="button" class="btn primary" data-crud="new-repeating" data-kind="journal">Add schedule</button>',
+      "",
       lock
     );
     wireAcctCommon();
@@ -909,7 +921,6 @@
       btn.addEventListener("click", () => { sessionStorage.setItem("jb_acct_bank", btn.getAttribute("data-bank")); }, true);
     });
     const filterSel = (id, set) => document.getElementById(id)?.addEventListener("change", (ev) => { set(ev.target.value); rerender(); });
-    filterSel("acctAssetFilter", (v) => { __acctAssetFilter = v || "registered"; });
     filterSel("acctJournalFilter", (v) => { __acctJournalFilter = v || "all"; });
     filterSel("acctCoaFilter", (v) => { __acctCoaFilter = v || "all"; });
     document.querySelectorAll("#main [data-acct-sort]").forEach((b) => {

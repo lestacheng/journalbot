@@ -40,9 +40,20 @@ export class FixedAssets {
     return this.db.prepare('SELECT * FROM asset_types WHERE id=?').get(Number(lastInsertRowid));
   }
 
-  list(clientRef, { status } = {}) {
+  list(clientRef, { status, as_of } = {}) {
     const c = this.#client(clientRef);
     let rows = this.db.prepare('SELECT * FROM fixed_assets WHERE client_id=? ORDER BY name').all(c.id);
+    if (as_of) {
+      const asOf = checkDate(as_of);
+      const depreciation = this.db.prepare(`SELECT COALESCE(SUM(l.amount_cents),0) AS total
+        FROM depreciation_run_lines l JOIN depreciation_runs r ON r.id=l.run_id
+        WHERE l.asset_id=? AND r.rolled_back=0 AND r.period_end<=?`);
+      rows = rows.filter(r => !r.purchase_date || r.purchase_date <= asOf).map(r => ({
+        ...r,
+        status: r.status === 'disposed' && r.disposal_date > asOf ? 'registered' : r.status,
+        accum_dep_cents: depreciation.get(r.id, asOf).total,
+      }));
+    }
     if (status) rows = rows.filter((r) => r.status === status);
     return rows.map((r) => this.#fmt(r, c));
   }
@@ -102,16 +113,6 @@ export class FixedAssets {
     return this.#fmt(this.db.prepare('SELECT * FROM fixed_assets WHERE id=?').get(row.id), c);
   }
 
-  /** Monthly straight-line amount in cents (residual supported). */
-  #monthlyDep(asset) {
-    const cost = asset.cost_cents || Math.round((asset.purchase_price || 0) * 100);
-    const residual = Math.round(Number(asset.residual_value || 0) * 100);
-    const lifeMonths = asset.useful_life_years ? Math.round(Number(asset.useful_life_years) * 12) : 60;
-    if (lifeMonths <= 0) return 0;
-    const depreciable = Math.max(0, cost - residual);
-    return Math.floor(depreciable / lifeMonths);
-  }
-
   previewDepreciation(clientRef, { period_end } = {}) {
     const c = this.#client(clientRef);
     const end = checkDate(period_end);
@@ -121,15 +122,20 @@ export class FixedAssets {
     for (const a of assets) {
       const start = a.dep_start_date || a.purchase_date;
       if (!start || start > end) continue;
+      const later = this.db.prepare(`SELECT 1 FROM depreciation_run_lines l
+        JOIN depreciation_runs r ON r.id=l.run_id
+        WHERE l.asset_id=? AND r.rolled_back=0 AND r.period_end>? LIMIT 1`).get(a.id, end);
+      if (later) fail('A later depreciation run exists for ' + a.asset_number + '. Roll it back before running an earlier period.');
       const cost = a.cost_cents || Math.round((a.purchase_price || 0) * 100);
       const residual = Math.round(Number(a.residual_value || 0) * 100);
       const accum = a.accum_dep_cents || 0;
-      const remaining = Math.max(0, cost - residual - accum);
-      if (remaining <= 0) continue;
-      let amount = this.#monthlyDep(a);
-      if (a.method === 'full_at_purchase' && accum === 0) amount = remaining;
-      if (a.method === 'none') amount = 0;
-      amount = Math.min(amount, remaining);
+      const depreciable = Math.max(0, cost - residual);
+      const lifeMonths = Math.round(Number(a.useful_life_years || 5) * 12);
+      const months = (Number(end.slice(0, 4)) - Number(start.slice(0, 4))) * 12 + Number(end.slice(5, 7)) - Number(start.slice(5, 7)) + 1;
+      let target = lifeMonths > 0 ? Math.floor(depreciable * Math.min(months, lifeMonths) / lifeMonths) : 0;
+      if (a.method === 'full_at_purchase') target = depreciable;
+      if (a.method === 'none') target = 0;
+      const amount = Math.max(0, target - accum);
       if (amount <= 0) continue;
       lines.push({ asset_id: a.id, asset_number: a.asset_number, name: a.name, amount_cents: amount, amount: fromCents(amount) });
       total += amount;

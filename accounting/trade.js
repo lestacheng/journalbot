@@ -95,15 +95,50 @@ export class Trade {
     return out;
   }
   #contactBalances(clientId, contactId, asOf) {
-    const docs = this.db.prepare("SELECT d.*, (SELECT COALESCE(SUM(amount),0) FROM document_lines WHERE document_id=d.id) AS total, (SELECT COALESCE(SUM(amount),0) FROM document_payments WHERE document_id=d.id) AS paid FROM documents d WHERE d.client_id=? AND d.contact_id=? AND d.status='issued'").all(clientId, contactId);
+    const docs = this.db.prepare("SELECT d.* FROM documents d WHERE d.client_id=? AND d.contact_id=? AND d.date<=? AND d.status IN ('issued','void')").all(clientId, contactId, asOf);
     let they_owe = 0, you_owe = 0, overdue = 0;
     for (const d of docs) {
-      const outstanding = Math.max(0, Number(d.total || 0) - Number(d.paid || 0));
+      if (d.status === 'void' && (!d.void_date || d.void_date <= asOf)) continue;
+      const outstanding = Math.max(0, this.#outstanding({ ...d, status: 'issued' }, asOf).outstanding);
       if (!outstanding) continue;
       if (d.kind === "invoice") { they_owe += outstanding; if (d.due_date && asOf && d.due_date < asOf) overdue += outstanding; }
       else if (d.kind === "bill") you_owe += outstanding;
     }
+    const credits = this.#unallocatedCredits(clientId, asOf, contactId);
+    for (const credit of credits) {
+      if (credit.kind === 'sales') they_owe -= credit.remaining;
+      else you_owe -= credit.remaining;
+    }
+    for (const advance of this.#unallocatedAdvances(clientId,asOf,contactId)) { if (advance.kind === 'invoice') they_owe -= advance.remaining; else you_owe -= advance.remaining; }
+    for (const over of this.#unallocatedOverpayments(clientId, asOf, contactId)) { if (over.kind === 'invoice') they_owe -= over.remaining; else you_owe -= over.remaining; }
     return { they_owe: fromCents(they_owe), you_owe: fromCents(you_owe), overdue: fromCents(overdue) };
+  }
+  #unallocatedCredits(clientId, asOf, contactId = null, kind = null) {
+    return this.db.prepare(`SELECT cn.id,cn.kind,cn.number,cn.date,cn.contact_id,ct.name AS contact_name,
+      COALESCE((SELECT SUM(amount) FROM credit_note_lines WHERE credit_note_id=cn.id),0) -
+      COALESCE((SELECT SUM(amount) FROM credit_allocations WHERE credit_note_id=cn.id AND allocation_date<=? AND (removal_date IS NULL OR removal_date>?)),0) AS remaining
+      FROM credit_notes cn JOIN contacts ct ON ct.id=cn.contact_id
+      WHERE cn.client_id=? AND cn.date<=? AND cn.journal_entry_id IS NOT NULL
+        AND (cn.status='issued' OR (cn.status='void' AND cn.void_date>?))
+        AND (? IS NULL OR cn.contact_id=?) AND (? IS NULL OR cn.kind=?)`).all(asOf,asOf,clientId,asOf,asOf,contactId,contactId,kind,kind).filter(c => c.remaining > 0);
+  }
+  #unallocatedOverpayments(clientId, asOf, contactId = null, kind = null) {
+    return this.db.prepare(`SELECT o.id, d.kind, d.contact_id, ct.name AS contact_name, d.number,
+      p.date, p.journal_entry_id, o.amount - COALESCE((SELECT SUM(a.amount) FROM overpayment_allocations a
+      WHERE a.overpayment_id=o.id AND a.allocation_date<=? AND (a.removal_date IS NULL OR a.removal_date>?)),0) AS remaining
+      FROM payment_overpayments o JOIN document_payments p ON p.id=o.payment_id
+      JOIN documents d ON d.id=p.document_id JOIN contacts ct ON ct.id=d.contact_id
+      WHERE d.client_id=? AND p.date<=? AND (? IS NULL OR d.contact_id=?) AND (? IS NULL OR d.kind=?)
+      AND NOT EXISTS(SELECT 1 FROM journal_entries r WHERE r.reverses_id=p.journal_entry_id AND r.status='posted' AND r.date<=?)`)
+      .all(asOf,asOf,clientId,asOf,contactId,contactId,kind,kind,asOf).filter(o=>o.remaining>0);
+  }
+  #unallocatedAdvances(clientId, asOf, contactId = null, kind = null) {
+    return this.db.prepare(`SELECT a.*, ct.name AS contact_name, e.entry_no,
+      a.amount-COALESCE((SELECT SUM(x.amount) FROM advance_allocations x WHERE x.advance_id=a.id AND x.allocation_date<=? AND (x.removal_date IS NULL OR x.removal_date>?)),0) AS remaining
+      FROM standalone_advances a JOIN contacts ct ON ct.id=a.contact_id JOIN journal_entries e ON e.id=a.journal_entry_id
+      WHERE a.client_id=? AND a.date<=? AND (? IS NULL OR a.contact_id=?) AND (? IS NULL OR a.kind=?)
+      AND NOT EXISTS(SELECT 1 FROM journal_entries r WHERE r.reverses_id=a.journal_entry_id AND r.status='posted' AND r.date<=?)`)
+      .all(asOf,asOf,clientId,asOf,contactId,contactId,kind,kind,asOf).filter(a=>a.remaining>0);
   }
   #contactActivityFlags(clientId, contactId) {
     let hasSales = !!this.db.prepare("SELECT 1 FROM documents WHERE client_id=? AND contact_id=? AND kind='invoice' LIMIT 1").get(clientId, contactId);
@@ -202,11 +237,12 @@ export class Trade {
     let people = [], groups = [];
     try { people = this.db.prepare("SELECT id, first_name, last_name, email, include_in_emails, is_primary FROM contact_people WHERE contact_id=? ORDER BY is_primary DESC, id").all(row.id); } catch (_) {}
     try { groups = this.db.prepare("SELECT g.id, g.name FROM contact_groups g JOIN contact_group_members m ON m.group_id=g.id WHERE m.contact_id=? ORDER BY g.name").all(row.id); } catch (_) {}
-    const invoices = this.db.prepare("SELECT d.number, d.date, d.due_date, d.status, d.kind, (SELECT COALESCE(SUM(amount),0) FROM document_lines WHERE document_id=d.id) AS total_cents, (SELECT COALESCE(SUM(amount),0) FROM document_payments WHERE document_id=d.id) AS paid_cents FROM documents d WHERE d.client_id=? AND d.contact_id=? ORDER BY d.date DESC, d.id DESC LIMIT 100").all(c.id, row.id).map((d) => ({
-      kind: d.kind, number: d.number, date: d.date, due_date: d.due_date, status: d.status,
-      total: fromCents(d.total_cents), paid: fromCents(d.paid_cents),
-      outstanding: d.status === "issued" ? fromCents(Math.max(0, d.total_cents - d.paid_cents)) : 0,
-    }));
+    const invoices = this.db.prepare("SELECT d.* FROM documents d WHERE d.client_id=? AND d.contact_id=? ORDER BY d.date DESC, d.id DESC LIMIT 100").all(c.id, row.id).map((d) => {
+      const {total,paid,credited = 0,outstanding} = this.#outstanding(d);
+      return {kind:d.kind, number:d.number, date:d.date, due_date:d.due_date, status:d.status,
+        total:fromCents(total), paid:fromCents(paid), credited:fromCents(credited),
+        outstanding:d.status === 'issued' ? fromCents(Math.max(0,outstanding)) : 0};
+    });
     let quotes = [], pos = [], credit_notes = [];
     try { quotes = this.db.prepare("SELECT number, date, status, memo FROM quotes WHERE client_id=? AND contact_id=? ORDER BY date DESC, id DESC LIMIT 50").all(c.id, row.id); } catch (_) {}
     try { pos = this.db.prepare("SELECT number, date, status, memo FROM purchase_orders WHERE client_id=? AND contact_id=? ORDER BY date DESC, id DESC LIMIT 50").all(c.id, row.id); } catch (_) {}
@@ -221,7 +257,7 @@ export class Trade {
     const into = this.db.prepare("SELECT * FROM contacts WHERE client_id=? AND id=?").get(c.id, intoId);
     if (!from || !into) fail("Contact not found");
     return this.ledger.transaction(() => {
-      for (const [table, col] of [["documents","contact_id"],["quotes","contact_id"],["purchase_orders","contact_id"],["credit_notes","contact_id"],["projects","contact_id"],["bank_rules","contact_id"],["contact_people","contact_id"]]) {
+      for (const [table, col] of [["documents","contact_id"],["standalone_advances","contact_id"],["quotes","contact_id"],["purchase_orders","contact_id"],["credit_notes","contact_id"],["projects","contact_id"],["bank_rules","contact_id"],["contact_people","contact_id"]]) {
         try { this.db.prepare("UPDATE " + table + " SET " + col + "=? WHERE " + col + "=?").run(intoId, fromId); } catch (_) {}
       }
       try {
@@ -253,6 +289,7 @@ export class Trade {
     const contact = this.db.prepare('SELECT * FROM contacts WHERE client_id=? AND id=?').get(c.id, Number(id));
     if (!contact || !['customer', 'supplier'].includes(type) || ![type, 'both'].includes(contact.type)) fail('Contact not found');
     const kind = type === 'customer' ? 'invoice' : 'bill';
+    if (this.db.prepare('SELECT id FROM standalone_advances WHERE contact_id=? AND kind=? LIMIT 1').get(contact.id, kind)) fail('This contact has an advance and cannot be removed');
     if (this.db.prepare('SELECT id FROM documents WHERE contact_id=? AND kind=? LIMIT 1').get(contact.id, kind)) fail('This contact is used by an invoice or bill and cannot be removed');
     if (contact.type === 'both') this.db.prepare('UPDATE contacts SET type=? WHERE id=?').run(type === 'customer' ? 'supplier' : 'customer', contact.id);
     else this.db.prepare('DELETE FROM contacts WHERE id=?').run(contact.id);
@@ -292,16 +329,25 @@ export class Trade {
   #entryId(clientId, entryNo) {
     return this.db.prepare("SELECT id FROM journal_entries WHERE client_id=? AND entry_no=?").get(clientId, entryNo).id;
   }
-  #reversed(entryId) {
-    return !!this.db.prepare("SELECT 1 FROM journal_entries WHERE reverses_id=? AND status='posted'").get(entryId);
+  #reversed(entryId, asOf) {
+    return asOf
+      ? !!this.db.prepare("SELECT 1 FROM journal_entries WHERE reverses_id=? AND status='posted' AND date<=?").get(entryId, asOf)
+      : !!this.db.prepare("SELECT 1 FROM journal_entries WHERE reverses_id=? AND status='posted'").get(entryId);
   }
   #docLines(docId) {
-    return this.db.prepare(`SELECT dl.line_no, dl.description, a.code, a.name AS account, dl.amount FROM document_lines dl
+    const cols = this.db.prepare("PRAGMA table_info(document_lines)").all().map((c) => c.name);
+    const quantity = cols.includes("quantity") ? "dl.quantity" : "1 AS quantity";
+    const unitAmount = cols.includes("unit_amount") ? "dl.unit_amount" : "(dl.amount / 100.0) AS unit_amount";
+    const taxRate = cols.includes("tax_rate_id") ? "dl.tax_rate_id" : "NULL AS tax_rate_id";
+    const taxAmount = cols.includes("tax_amount") ? "dl.tax_amount" : "0 AS tax_amount";
+    return this.db.prepare(`SELECT dl.line_no, dl.description, a.code, a.name AS account, dl.amount, ${quantity}, ${unitAmount}, ${taxRate}, ${taxAmount} FROM document_lines dl
       JOIN accounts a ON a.id = dl.account_id WHERE dl.document_id=? ORDER BY dl.line_no`).all(docId);
   }
   #payments(docId) {
-    return this.db.prepare(`SELECT p.id, p.date, p.amount, p.reference, a.code, a.name AS bank, e.entry_no, e.id AS entry_id
-      FROM document_payments p JOIN accounts a ON a.id = p.bank_account_id JOIN journal_entries e ON e.id = p.journal_entry_id
+    return this.db.prepare(`SELECT p.id, p.date, p.amount, p.reference, a.code, a.name AS bank, e.entry_no, e.id AS entry_id, COALESCE(o.amount,0) AS excess, o.id AS overpayment_id,
+      (SELECT rev.entry_no FROM journal_entries rev WHERE rev.reverses_id=e.id AND rev.status='posted' ORDER BY rev.id LIMIT 1) AS reversal_entry,
+      (SELECT rev.date FROM journal_entries rev WHERE rev.reverses_id=e.id AND rev.status='posted' ORDER BY rev.id LIMIT 1) AS reversal_date
+      FROM document_payments p JOIN accounts a ON a.id = p.bank_account_id JOIN journal_entries e ON e.id = p.journal_entry_id LEFT JOIN payment_overpayments o ON o.payment_id=p.id
       WHERE p.document_id=? ORDER BY p.date, p.id`).all(docId).map((p) => ({ ...p, reversed: this.#reversed(p.entry_id) }));
   }
   #total(docId) {
@@ -316,36 +362,46 @@ export class Trade {
   #outstanding(doc, asOf) {
     const total = this.#total(doc.id);
     if (doc.status === "draft") return { total, paid: 0, outstanding: 0 };
-    const paid = this.#payments(doc.id).filter((p) => !p.reversed && (!asOf || p.date <= asOf)).reduce((s, p) => s + p.amount, 0);
-    return { total, paid, outstanding: total - paid };
+    const paid = this.#payments(doc.id).filter((p) => (!asOf || p.date <= asOf) && !(asOf ? this.#reversed(p.entry_id, asOf) : p.reversed)).reduce((s, p) => s + p.amount - p.excess, 0);
+    const overpaidAllocations = this.db.prepare('SELECT COALESCE(SUM(amount),0) AS amount FROM overpayment_allocations WHERE document_id=? AND (? IS NULL OR allocation_date<=?) AND (removal_date IS NULL OR (? IS NOT NULL AND removal_date>?))').get(doc.id,asOf || null,asOf || null,asOf || null,asOf || null).amount;
+    const advanceAllocated = this.db.prepare('SELECT COALESCE(SUM(amount),0) AS amount FROM advance_allocations WHERE document_id=? AND (? IS NULL OR allocation_date<=?) AND (removal_date IS NULL OR (? IS NOT NULL AND removal_date>?))').get(doc.id,asOf || null,asOf || null,asOf || null,asOf || null).amount;
+    const credited = this.db.prepare('SELECT COALESCE(SUM(amount),0) AS amount FROM credit_allocations WHERE document_id=? AND (? IS NULL OR allocation_date<=?) AND (removal_date IS NULL OR (? IS NOT NULL AND removal_date>?))').get(doc.id,asOf || null,asOf || null,asOf || null,asOf || null).amount;
+    return { total, paid, credited: credited + overpaidAllocations + advanceAllocated, outstanding: total - paid - credited - overpaidAllocations - advanceAllocated };
   }
   #format(doc, client) {
     const k = KINDS[doc.kind];
     const lines = this.#docLines(doc.id);
     const payments = this.#payments(doc.id);
-    const { total, paid, outstanding } = this.#outstanding(doc);
+    const { total, paid, credited = 0, outstanding } = this.#outstanding(doc);
     let payment_status;
-    if (doc.status === "issued") payment_status = outstanding === 0 ? "paid" : paid > 0 ? "partly paid" : "unpaid";
+    if (doc.status === "issued") payment_status = outstanding === 0 ? "paid" : paid + credited > 0 ? "partly paid" : "unpaid";
     const control = doc.control_account_id ? this.db.prepare("SELECT code, name FROM accounts WHERE id=?").get(doc.control_account_id) : null;
     return {
       kind: doc.kind, number: doc.number, [k.party.toLowerCase()]: doc.contact_name,
       date: doc.date, due_date: doc.due_date || undefined, memo: doc.memo || undefined, status: doc.status, payment_status,
-      lines: lines.map((l) => ({ description: l.description || undefined, account: `${l.code} ${l.account}`, amount: fromCents(l.amount), tax_rate_id: l.tax_rate_id || undefined, tax_amount: fromCents(l.tax_amount || 0) })),
+      lines: lines.map((l) => ({ description: l.description || undefined, account: `${l.code} ${l.account}`, quantity: Number(l.quantity) || 1, unit_amount: Number(l.unit_amount) || fromCents(l.amount), amount: fromCents(l.amount), tax_rate_id: l.tax_rate_id || undefined, tax_amount: fromCents(l.tax_amount || 0) })),
       tax_mode: doc.tax_mode || "none",
       subtotal: fromCents(lines.reduce((sum, l) => sum + (Number(l.amount) || 0), 0)),
       tax_total: fromCents(lines.reduce((sum, l) => sum + (Number(l.tax_amount) || 0), 0)),
-      total: fromCents(total), paid: fromCents(paid), outstanding: doc.status === "draft" ? undefined : fromCents(doc.status === "void" ? 0 : outstanding), currency: client.currency,
+      total: fromCents(total), paid: fromCents(paid), credited: fromCents(credited), outstanding: doc.status === "draft" ? undefined : fromCents(doc.status === "void" ? 0 : outstanding), currency: client.currency,
       control_account: control ? `${control.code} ${control.name}` : undefined,
       journal_entry: this.#entryNo(doc.journal_entry_id), void_journal_entry: this.#entryNo(doc.void_entry_id), void_date: doc.void_date || undefined,
+      credit_allocations: this.db.prepare('SELECT cn.number, a.amount, a.allocation_date, a.removal_date FROM credit_allocations a JOIN credit_notes cn ON cn.id=a.credit_note_id WHERE a.document_id=? ORDER BY a.id').all(doc.id).map(a=>({...a,amount:fromCents(a.amount)})),
+      overpayment_allocations: this.db.prepare('SELECT source.number, a.amount, a.allocation_date, a.removal_date FROM overpayment_allocations a JOIN payment_overpayments o ON o.id=a.overpayment_id JOIN document_payments p ON p.id=o.payment_id JOIN documents source ON source.id=p.document_id WHERE a.document_id=? ORDER BY a.id').all(doc.id).map(a=>({...a,amount:fromCents(a.amount)})),
+      advance_allocations: this.db.prepare('SELECT a.advance_id, a.amount, a.allocation_date, a.removal_date FROM advance_allocations a WHERE a.document_id=? ORDER BY a.id').all(doc.id).map(a=>({...a,amount:fromCents(a.amount)})),
       payments: payments.map((p) => ({ date: p.date, amount: fromCents(p.amount), bank_account: `${p.code} ${p.bank}`, reference: p.reference || undefined,
-        journal_entry: p.entry_no, reversed: p.reversed ? true : undefined })),
+        journal_entry: p.entry_no, overpayment_id: p.overpayment_id || undefined, overpayment_amount: p.excess ? fromCents(p.excess) : undefined, reversed: p.reversed ? true : undefined, reversal_entry: p.reversal_entry || undefined, reversal_date: p.reversal_date || undefined })),
     };
   }
   #nextNumber(clientId, kind) {
-    const prefix = KINDS[kind].prefix;
+    let prefix = KINDS[kind].prefix;
+    if (kind === 'invoice') {
+      try { prefix = String(this.db.prepare('SELECT invoice_prefix FROM org_settings WHERE client_id=?').get(clientId)?.invoice_prefix || prefix).trim() || prefix; } catch {}
+    }
+    const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     let max = 0;
     for (const r of this.db.prepare("SELECT number FROM documents WHERE client_id=? AND kind=?").all(clientId, kind)) {
-      const m = new RegExp(`^${prefix}(\\d+)$`, "i").exec(r.number);
+      const m = new RegExp(`^${escapedPrefix}(\\d+)$`, "i").exec(r.number);
       if (m) max = Math.max(max, Number(m[1]));
     }
     return `${prefix}${String(max + 1).padStart(4, "0")}`;
@@ -369,24 +425,32 @@ export class Trade {
     const k = KINDS[kind];
     if (!Array.isArray(lines) || lines.length < 1) fail(`${an(k.label)} ${k.label.toLowerCase()} needs at least one line (description, ${k.lineType} account, amount)`);
     this.db.prepare("DELETE FROM document_lines WHERE document_id=?").run(docId);
-    let hasTaxCols = false; try { const cols = this.db.prepare("PRAGMA table_info(document_lines)").all().map(c => c.name); hasTaxCols = cols.includes("tax_amount"); } catch (e) {}
-    const ins = hasTaxCols
-      ? this.db.prepare("INSERT INTO document_lines (document_id, line_no, description, account_id, amount, tax_rate_id, tax_amount) VALUES (?,?,?,?,?,?,?)")
-      : this.db.prepare("INSERT INTO document_lines (document_id, line_no, description, account_id, amount) VALUES (?,?,?,?,?)");
+    let cols = []; try { cols = this.db.prepare("PRAGMA table_info(document_lines)").all().map(c => c.name); } catch (e) {}
+    const hasTaxCols = cols.includes("tax_amount"), hasQuantity = cols.includes("quantity"), hasUnitAmount = cols.includes("unit_amount");
+    const insertCols = ["document_id", "line_no", "description", "account_id", "amount"];
+    if (hasQuantity) insertCols.push("quantity");
+    if (hasUnitAmount) insertCols.push("unit_amount");
+    if (hasTaxCols) insertCols.push("tax_rate_id", "tax_amount");
+    const ins = this.db.prepare(`INSERT INTO document_lines (${insertCols.join(",")}) VALUES (${insertCols.map(() => "?").join(",")})`);
     lines.forEach((l, i) => {
       const a = this.#account(clientId, l.account, k.lineType);
       if (!a.active) fail(`Account ${a.code} ${a.name} is inactive`);
       if (a.type !== k.lineType) fail(`Line ${i + 1}: ${a.code} ${a.name} is ${an(a.type)} ${a.type} account. ${k.label} lines should use ${an(k.lineType)} ${k.lineType} account.`);
       const amt = positiveCents(l.amount, `amount on line ${i + 1}`);
+      const qty = Number(l.quantity ?? 1);
+      const unitAmount = Number(l.unit_amount ?? l.price ?? (fromCents(amt) / (qty || 1)));
+      if (!Number.isFinite(qty) || qty <= 0) fail(`Quantity on line ${i + 1} must be greater than zero`);
+      if (!Number.isFinite(unitAmount) || unitAmount < 0) fail(`Unit price on line ${i + 1} must be zero or greater`);
       let taxCents = 0; let taxRateId = null;
-      let taxBasis = "none";
-      try { const os = this.db.prepare("SELECT tax_basis FROM org_settings WHERE client_id=?").get(clientId); taxBasis = (os && os.tax_basis) || "none"; } catch (e) {}
-      if (hasTaxCols && taxBasis !== "none") {
+      if (hasTaxCols) {
         taxRateId = l.tax_rate_id ? Number(l.tax_rate_id) : null;
         if (l.tax_amount != null && l.tax_amount !== "") taxCents = Math.max(0, Math.round(Number(l.tax_amount) * 100));
       }
-      if (hasTaxCols) ins.run(docId, i + 1, String(l.description || ""), a.id, amt, taxRateId, taxCents);
-      else ins.run(docId, i + 1, String(l.description || ""), a.id, amt);
+      const values = [docId, i + 1, String(l.description || ""), a.id, amt];
+      if (hasQuantity) values.push(qty);
+      if (hasUnitAmount) values.push(Math.round(unitAmount * 100) / 100);
+      if (hasTaxCols) values.push(taxRateId, taxCents);
+      ins.run(...values);
     });
   }
 
@@ -503,7 +567,7 @@ export class Trade {
   }
 
   /** Record money received for an invoice / paid for a bill. Posts the journal entry; part payments allowed. */
-  recordPayment(clientRef, kind, number, { date, amount, bank_account, reference = "" }) {
+  recordPayment(clientRef, kind, number, { date, amount, bank_account, reference = "", allow_overpayment = false }) {
     const k = KINDS[kind];
     const c = this.ledger.getClient(clientRef);
     const d = this.#docRow(c.id, kind, number);
@@ -512,9 +576,13 @@ export class Trade {
     checkDate(date);
     this.ledger.checkLockDate(c.id, date, { action: "record payment" });
     if (date < d.date) fail("The payment date " + date + " is before the " + k.label.toLowerCase() + " date " + d.date);
+    const latestCreditChange = this.db.prepare('SELECT MAX(dt) AS date FROM (SELECT COALESCE(removal_date,allocation_date) AS dt FROM credit_allocations WHERE document_id=? UNION ALL SELECT COALESCE(removal_date,allocation_date) FROM overpayment_allocations WHERE document_id=? UNION ALL SELECT COALESCE(removal_date,allocation_date) FROM advance_allocations WHERE document_id=?)').get(d.id,d.id,d.id).date;
+    if (latestCreditChange && date < latestCreditChange) fail('The payment date cannot be before a credit allocation or removal already recorded for this document.');
     const cents = positiveCents(amount, "payment amount");
     const { outstanding } = this.#outstanding(d);
-    if (cents > outstanding) fail(`The payment ${money(cents, c.currency)} is more than the outstanding ${money(outstanding, c.currency)} on ${k.label.toLowerCase()} ${d.number}`);
+    if (outstanding < 0) fail('The document balance is inconsistent; correct its allocations first.');
+    const excess = Math.max(0, cents - outstanding);
+    if (excess && allow_overpayment !== true) fail(`The payment ${money(cents, c.currency)} is more than the outstanding ${money(outstanding, c.currency)} on ${k.label.toLowerCase()} ${d.number}. Confirm the excess as an unallocated overpayment.`);
     const bank = this.#bankAccount(c.id, bank_account);
     const control = this.db.prepare("SELECT code FROM accounts WHERE id=?").get(d.control_account_id).code;
     const memo = `${kind === "invoice" ? "Payment received" : "Payment made"}: ${k.label} ${d.number} - ${d.contact_name}`;
@@ -524,9 +592,35 @@ export class Trade {
     return this.ledger.transaction(() => {
       const draft = this.ledger.createDraft(c.id, { date, memo, reference: String(reference || d.number), lines: jl });
       const posted = this.ledger.postEntry(c.id, draft.entry_no);
-      this.db.prepare("INSERT INTO document_payments (document_id, date, amount, bank_account_id, reference, journal_entry_id) VALUES (?,?,?,?,?,?)")
+      const payment = this.db.prepare("INSERT INTO document_payments (document_id, date, amount, bank_account_id, reference, journal_entry_id) VALUES (?,?,?,?,?,?)")
         .run(d.id, date, cents, bank.id, String(reference || ""), this.#entryId(c.id, posted.entry_no));
+      if (excess) this.db.prepare('INSERT INTO payment_overpayments(payment_id,amount) VALUES(?,?)').run(payment.lastInsertRowid,excess);
       return { ...this.#format(this.#docRow(c.id, kind, number), c), payment_journal_entry: posted };
+    });
+  }
+
+  /** Reverse one payment without voiding its source document. */
+  reversePayment(clientRef, kind, number, { journal_entry, date, reason = '' }) {
+    const c = this.ledger.getClient(clientRef);
+    const d = this.#docRow(c.id, kind, number);
+    if (d.status !== 'issued') fail('Only payments on an issued invoice or bill can be reversed.');
+    const payment = this.#payments(d.id).find(p => p.entry_no === Number(journal_entry));
+    if (!payment) fail('Payment not found on this invoice or bill.');
+    if (payment.reversed) fail('This payment has already been reversed.');
+    checkDate(date);
+    if (date < payment.date) fail('The reversal date cannot be before the payment date.');
+    this.ledger.checkLockDate(c.id, date, { action: 'reverse payment' });
+    if (payment.overpayment_id) {
+      const allocations = this.db.prepare('SELECT allocation_date,removal_date FROM overpayment_allocations WHERE overpayment_id=?').all(payment.overpayment_id);
+      if (allocations.some(a=>!a.removal_date)) fail('Remove the overpayment allocations before reversing this payment.');
+      if (allocations.some(a=>a.removal_date > date)) fail('The reversal date cannot be before an overpayment allocation removal.');
+    }
+    const matched = this.db.prepare('SELECT 1 FROM journal_lines l JOIN bank_match_allocations m ON m.journal_line_id=l.id WHERE l.entry_id=? LIMIT 1').get(payment.entry_id) ||
+      this.db.prepare('SELECT 1 FROM journal_lines l JOIN bank_matches m ON m.journal_line_id=l.id WHERE l.entry_id=? LIMIT 1').get(payment.entry_id);
+    if (matched) fail('Unmatch the bank statement before reversing this payment.');
+    return this.ledger.transaction(() => {
+      const reversal = this.ledger.reverseEntry(c.id, payment.entry_no, {date, memo:`Reverse payment on ${KINDS[kind].label.toLowerCase()} ${d.number}${reason ? ': ' + String(reason).trim() : ''}`});
+      return { ...this.#format(this.#docRow(c.id, kind, number), c), reversal_journal_entry: reversal };
     });
   }
 
@@ -536,6 +630,10 @@ export class Trade {
     const c = this.ledger.getClient(clientRef);
     const d = this.#docRow(c.id, kind, number);
     if (d.status === "void") fail(`${k.label} ${d.number} is already void`);
+    if (this.db.prepare('SELECT 1 FROM credit_allocations WHERE document_id=? AND (removal_date IS NULL OR removal_date>?) LIMIT 1').get(d.id,date || today())) fail('Remove all credit allocations on or before the void date before voiding this document.');
+    if (this.db.prepare('SELECT 1 FROM advance_allocations WHERE document_id=? AND (removal_date IS NULL OR removal_date>?) LIMIT 1').get(d.id,date || today())) fail('Remove all advance allocations before voiding this document.');
+    if (this.db.prepare('SELECT 1 FROM overpayment_allocations WHERE document_id=? AND (removal_date IS NULL OR removal_date>?) LIMIT 1').get(d.id,date || today())) fail('Remove all overpayment allocations before voiding this document.');
+    if (this.#payments(d.id).some(p=>p.overpayment_id && !p.reversed)) fail('Reverse the overpayment from payment history before voiding this document.');
     if (d.status === "draft") {
       this.db.prepare("UPDATE documents SET status='void' WHERE id=?").run(d.id);
       return { kind, number: d.number, status: "void", note: "It was a draft, so no journal entry was needed." };
@@ -582,6 +680,156 @@ export class Trade {
     });
   }
 
+  recordAdvance(clientRef,{kind,contact,date,amount,bank_account,reference=''}={}) {
+    const c=this.ledger.getClient(clientRef);
+    if (!['invoice','bill'].includes(kind)) fail('Choose a customer or supplier advance.');
+    checkDate(date); this.ledger.checkLockDate(c.id,date,{action:'record advance'});
+    const cents=positiveCents(amount,'advance amount');
+    return this.ledger.transaction(()=>{
+      const party=this.#contact(c,contact,kind,true), bank=this.#bankAccount(c.id,bank_account), control=KINDS[kind].control;
+      const lines=kind==='invoice'?[{account:bank.code,debit:fromCents(cents)},{account:control,credit:fromCents(cents)}]:[{account:control,debit:fromCents(cents)},{account:bank.code,credit:fromCents(cents)}];
+      const draft=this.ledger.createDraft(c.id,{date,memo:(kind==='invoice'?'Customer advance: ':'Supplier advance: ')+party.name,reference:String(reference || ''),source_type:'advance',lines});
+      const entry=this.ledger.postEntry(c.id,draft.entry_no);
+      const id=this.db.prepare('INSERT INTO standalone_advances(client_id,contact_id,kind,date,amount,journal_entry_id,reference) VALUES(?,?,?,?,?,?,?)').run(c.id,party.id,kind,date,cents,this.#entryId(c.id,entry.entry_no),String(reference || '')).lastInsertRowid;
+      return {id:Number(id),kind,contact:party.name,date,amount:fromCents(cents),journal_entry:entry.entry_no};
+    });
+  }
+  listAdvances(clientRef,{kind}={}) {
+    const c=this.ledger.getClient(clientRef);if(kind && !['invoice','bill'].includes(kind)) fail('Invalid advance kind.');
+    const rows=this.db.prepare(`SELECT a.*,ct.name AS contact,e.entry_no FROM standalone_advances a JOIN contacts ct ON ct.id=a.contact_id JOIN journal_entries e ON e.id=a.journal_entry_id WHERE a.client_id=? AND (? IS NULL OR a.kind=?) ORDER BY a.date,a.id`).all(c.id,kind||null,kind||null);
+    return rows.map(a=>{
+      const allocations=this.db.prepare('SELECT x.id,x.amount,x.allocation_date,x.removal_date,d.number AS document FROM advance_allocations x JOIN documents d ON d.id=x.document_id WHERE x.advance_id=? ORDER BY x.id').all(a.id);
+      const reversal=this.db.prepare("SELECT entry_no,date FROM journal_entries WHERE reverses_id=? AND status='posted' LIMIT 1").get(a.journal_entry_id);
+      return {id:a.id,kind:a.kind,contact:a.contact,date:a.date,amount:fromCents(a.amount),currency:c.currency,reference:a.reference,journal_entry:a.entry_no,reversed:!!reversal,reversal_date:reversal?.date,available:reversal?0:fromCents(a.amount-allocations.filter(x=>!x.removal_date).reduce((sum,x)=>sum+x.amount,0)),allocations:allocations.map(x=>({...x,amount:fromCents(x.amount)}))};
+    });
+  }
+  allocateAdvance(clientRef,{id,document,amount,date}={}) {
+    const c=this.ledger.getClient(clientRef),effective=checkDate(date||today());if(effective>today()) fail('The allocation date cannot be in the future.');this.ledger.checkLockDate(c.id,effective,{action:'allocate advance'});
+    return this.ledger.transaction(()=>{
+      const a=this.db.prepare('SELECT * FROM standalone_advances WHERE id=? AND client_id=?').get(Number(id),c.id);
+      if(!a||this.#reversed(a.journal_entry_id)) fail('Advance not found or already reversed.');
+      const d=this.#docRow(c.id,a.kind,document);if(d.status!=='issued'||d.contact_id!==a.contact_id) fail('Choose an issued document for the same contact.');
+      const control=this.db.prepare('SELECT code FROM accounts WHERE id=?').get(d.control_account_id)?.code;
+      if(control!==KINDS[a.kind].control) fail('The advance and document use different control accounts.');
+      if(effective<a.date||effective<d.date) fail('Allocation cannot predate the advance or document.');
+      const later=this.db.prepare(`SELECT MAX(dt) AS date FROM (SELECT date AS dt FROM document_payments WHERE document_id=? UNION ALL SELECT COALESCE(removal_date,allocation_date) FROM credit_allocations WHERE document_id=? UNION ALL SELECT COALESCE(removal_date,allocation_date) FROM overpayment_allocations WHERE document_id=? UNION ALL SELECT COALESCE(removal_date,allocation_date) FROM advance_allocations WHERE document_id=? OR advance_id=?)`).get(d.id,d.id,d.id,d.id,a.id).date;
+      if(later&&effective<later) fail('The allocation date cannot precede a later payment or allocation.');
+      const used=this.db.prepare('SELECT COALESCE(SUM(amount),0) AS n FROM advance_allocations WHERE advance_id=? AND removal_date IS NULL').get(a.id).n,cents=positiveCents(amount,'allocation amount');
+      if(cents>a.amount-used) fail('Allocation exceeds the available advance.');if(cents>this.#outstanding(d).outstanding) fail('Allocation exceeds the document outstanding balance.');
+      const result=this.db.prepare('INSERT INTO advance_allocations(client_id,advance_id,document_id,amount,allocation_date) VALUES(?,?,?,?,?)').run(c.id,a.id,d.id,cents,effective);return {id:Number(result.lastInsertRowid),date:effective,amount:fromCents(cents)};
+    });
+  }
+  removeAdvanceAllocation(clientRef,{id,date}={}) {
+    const c=this.ledger.getClient(clientRef),effective=checkDate(date||today());if(effective>today()) fail('The removal date cannot be in the future.');this.ledger.checkLockDate(c.id,effective,{action:'remove advance allocation'});
+    return this.ledger.transaction(()=>{
+      const a=this.db.prepare('SELECT * FROM advance_allocations WHERE id=? AND client_id=?').get(Number(id),c.id);if(!a||a.removal_date) fail('Active advance allocation not found.');if(effective<a.allocation_date) fail('Removal cannot predate allocation.');
+      const later=this.db.prepare(`SELECT MAX(dt) AS date FROM (SELECT date AS dt FROM document_payments WHERE document_id=? UNION ALL SELECT COALESCE(removal_date,allocation_date) FROM credit_allocations WHERE document_id=? UNION ALL SELECT COALESCE(removal_date,allocation_date) FROM overpayment_allocations WHERE document_id=? UNION ALL SELECT COALESCE(removal_date,allocation_date) FROM advance_allocations WHERE (document_id=? OR advance_id=?) AND id<>?)`).get(a.document_id,a.document_id,a.document_id,a.document_id,a.advance_id,a.id).date;
+      if(later&&effective<later) fail('The removal date cannot precede a later payment or allocation.');
+      this.db.prepare('UPDATE advance_allocations SET removal_date=? WHERE id=?').run(effective,a.id);return {id:a.id,removal_date:effective};
+    });
+  }
+  reverseAdvance(clientRef,{id,date,reason=''}={}) {
+    const c=this.ledger.getClient(clientRef),effective=checkDate(date||today());this.ledger.checkLockDate(c.id,effective,{action:'reverse advance'});
+    return this.ledger.transaction(()=>{
+      const a=this.db.prepare('SELECT * FROM standalone_advances WHERE id=? AND client_id=?').get(Number(id),c.id);if(!a||this.#reversed(a.journal_entry_id)) fail('Advance not found or already reversed.');if(effective<a.date) fail('Reversal cannot predate the advance.');
+      const allocations=this.db.prepare('SELECT allocation_date,removal_date FROM advance_allocations WHERE advance_id=?').all(a.id);if(allocations.some(x=>!x.removal_date)) fail('Remove advance allocations before reversing.');if(allocations.some(x=>x.removal_date>effective)) fail('Reversal cannot predate allocation removal.');
+      const matched=this.db.prepare('SELECT 1 FROM journal_lines l JOIN bank_match_allocations m ON m.journal_line_id=l.id WHERE l.entry_id=? LIMIT 1').get(a.journal_entry_id)||this.db.prepare('SELECT 1 FROM journal_lines l JOIN bank_matches m ON m.journal_line_id=l.id WHERE l.entry_id=? LIMIT 1').get(a.journal_entry_id);if(matched) fail('Unmatch the bank statement before reversing this advance.');
+      const entry=this.ledger.reverseEntry(c.id,this.#entryNo(a.journal_entry_id),{date:effective,memo:'Reverse advance #'+a.id+(reason?': '+String(reason).trim():'')});return {id:a.id,reversal_entry:entry.entry_no,date:effective};
+    });
+  }
+
+  listOverpayments(clientRef, {kind} = {}) {
+    const c=this.ledger.getClient(clientRef);
+    if (kind && !['invoice','bill'].includes(kind)) fail('Invalid document kind.');
+    const rows=this.db.prepare(`SELECT o.id,o.amount,p.date,d.kind,d.number,ct.name AS contact,p.journal_entry_id FROM payment_overpayments o JOIN document_payments p ON p.id=o.payment_id JOIN documents d ON d.id=p.document_id JOIN contacts ct ON ct.id=d.contact_id WHERE d.client_id=? AND (? IS NULL OR d.kind=?) ORDER BY p.date,o.id`).all(c.id,kind || null,kind || null);
+    return rows.filter(o=>!this.#reversed(o.journal_entry_id)).map(o=>{
+      const allocations=this.db.prepare(`SELECT a.id,a.amount,a.allocation_date,a.removal_date,d.number AS document FROM overpayment_allocations a JOIN documents d ON d.id=a.document_id WHERE a.overpayment_id=? ORDER BY a.id`).all(o.id);
+      const available=o.amount-allocations.filter(a=>!a.removal_date).reduce((sum,a)=>sum+a.amount,0);
+      return {id:o.id,kind:o.kind,contact:o.contact,number:o.number,date:o.date,currency:c.currency,amount:fromCents(o.amount),available:fromCents(available),allocations:allocations.map(a=>({...a,amount:fromCents(a.amount)}))};
+    });
+  }
+  allocateOverpayment(clientRef, {id, document, amount, date} = {}) {
+    const c=this.ledger.getClient(clientRef), effective=checkDate(date || today());
+    if (effective > today()) fail('The allocation date cannot be in the future.');
+    this.ledger.checkLockDate(c.id,effective,{action:'allocate overpayment'});
+    return this.ledger.transaction(()=>{
+      const source=this.db.prepare(`SELECT o.*,p.date,p.journal_entry_id,d.kind,d.contact_id,d.client_id,d.control_account_id FROM payment_overpayments o JOIN document_payments p ON p.id=o.payment_id JOIN documents d ON d.id=p.document_id WHERE o.id=? AND d.client_id=?`).get(Number(id),c.id);
+      if (!source || this.#reversed(source.journal_entry_id)) fail('Overpayment not found or its payment has been reversed.');
+      const d=this.#docRow(c.id,source.kind,document);
+      if (d.status!=='issued' || d.contact_id!==source.contact_id) fail('Choose an issued document for the same contact.');
+      if (d.control_account_id!==source.control_account_id) fail('The overpayment and document use different control accounts.');
+      if (effective < source.date || effective < d.date) fail('The allocation date cannot be before the payment or document date.');
+      const latest=this.db.prepare(`SELECT MAX(dt) AS date FROM (SELECT date AS dt FROM document_payments WHERE document_id=? UNION ALL SELECT allocation_date FROM credit_allocations WHERE document_id=? UNION ALL SELECT removal_date FROM credit_allocations WHERE document_id=? AND removal_date IS NOT NULL UNION ALL SELECT allocation_date FROM overpayment_allocations WHERE document_id=? OR overpayment_id=? UNION ALL SELECT removal_date FROM overpayment_allocations WHERE (document_id=? OR overpayment_id=?) AND removal_date IS NOT NULL)`).get(d.id,d.id,d.id,d.id,source.id,d.id,source.id).date;
+      const laterAdvance=this.db.prepare('SELECT MAX(COALESCE(removal_date,allocation_date)) AS date FROM advance_allocations WHERE document_id=?').get(d.id).date;
+      if ((latest && effective<latest) || (laterAdvance && effective<laterAdvance)) fail('The allocation date cannot be before a later payment or allocation.');
+      const used=this.db.prepare('SELECT COALESCE(SUM(amount),0) AS n FROM overpayment_allocations WHERE overpayment_id=? AND removal_date IS NULL').get(source.id).n;
+      const cents=positiveCents(amount,'allocation amount');
+      if (cents>source.amount-used) fail('The allocation exceeds the available overpayment.');
+      if (cents>this.#outstanding(d).outstanding) fail('The allocation exceeds the document outstanding balance.');
+      const result=this.db.prepare('INSERT INTO overpayment_allocations(client_id,overpayment_id,document_id,amount,allocation_date) VALUES(?,?,?,?,?)').run(c.id,source.id,d.id,cents,effective);
+      return {id:Number(result.lastInsertRowid),amount:fromCents(cents),date:effective};
+    });
+  }
+  removeOverpaymentAllocation(clientRef, {id, date} = {}) {
+    const c=this.ledger.getClient(clientRef), effective=checkDate(date || today());
+    if (effective > today()) fail('The removal date cannot be in the future.');
+    this.ledger.checkLockDate(c.id,effective,{action:'remove overpayment allocation'});
+    return this.ledger.transaction(()=>{
+      const a=this.db.prepare('SELECT * FROM overpayment_allocations WHERE id=? AND client_id=?').get(Number(id),c.id);
+      if (!a || a.removal_date) fail('Active overpayment allocation not found.');
+      if (effective<a.allocation_date) fail('The removal date cannot be before the allocation date.');
+      const later=this.db.prepare(`SELECT MAX(dt) AS date FROM (SELECT date AS dt FROM document_payments WHERE document_id=? UNION ALL SELECT allocation_date FROM overpayment_allocations WHERE document_id=? AND id<>? UNION ALL SELECT allocation_date FROM credit_allocations WHERE document_id=?)`).get(a.document_id,a.document_id,a.id,a.document_id).date;
+      const laterAdvance=this.db.prepare('SELECT MAX(COALESCE(removal_date,allocation_date)) AS date FROM advance_allocations WHERE document_id=?').get(a.document_id).date;
+      if ((later && effective<later) || (laterAdvance && effective<laterAdvance)) fail('The removal date cannot be before a later payment or allocation.');
+      this.db.prepare('UPDATE overpayment_allocations SET removal_date=? WHERE id=?').run(effective,a.id);
+      return {id:a.id,removal_date:effective};
+    });
+  }
+
+  allocateCredit(clientRef, { kind, number, document, amount, date } = {}) {
+    const c = this.ledger.getClient(clientRef);
+    if (!['sales','purchase'].includes(kind)) fail('Invalid credit note kind');
+    const effective = checkDate(date || today());
+    if (effective > today()) fail('The allocation date cannot be in the future.');
+    this.ledger.checkLockDate(c.id, effective, {action:'allocate credit'});
+    return this.ledger.transaction(() => {
+      const cn = this.db.prepare('SELECT * FROM credit_notes WHERE client_id=? AND kind=? AND lower(number)=lower(?)').get(c.id,kind,String(number || '').trim());
+      if (!cn || cn.status !== 'issued') fail('Choose an issued credit note.');
+      const d = this.#docRow(c.id,kind === 'sales' ? 'invoice' : 'bill',document);
+      if (d.status !== 'issued') fail('Choose an issued invoice or bill.');
+      if (d.contact_id !== cn.contact_id) fail('The credit note and document must belong to the same contact.');
+      const control = this.db.prepare('SELECT code FROM accounts WHERE id=?').get(d.control_account_id)?.code;
+      if (control !== (kind === 'sales' ? '1100' : '2000')) fail('The document and credit note use different control accounts.');
+      if (effective < cn.date || effective < d.date) fail('The allocation date cannot be before the credit note or document date.');
+      const laterDoc = this.db.prepare('SELECT MAX(date) AS date FROM (SELECT date FROM document_payments WHERE document_id=? UNION ALL SELECT allocation_date FROM credit_allocations WHERE document_id=? UNION ALL SELECT removal_date FROM credit_allocations WHERE document_id=? AND removal_date IS NOT NULL)').get(d.id,d.id,d.id).date;
+      const laterCredit = this.db.prepare('SELECT MAX(COALESCE(removal_date,allocation_date)) AS date FROM credit_allocations WHERE credit_note_id=?').get(cn.id).date;
+      const laterOver = this.db.prepare('SELECT MAX(COALESCE(removal_date,allocation_date)) AS date FROM overpayment_allocations WHERE document_id=?').get(d.id).date;
+      const laterAdvance=this.db.prepare('SELECT MAX(COALESCE(removal_date,allocation_date)) AS date FROM advance_allocations WHERE document_id=?').get(d.id).date;
+      if ((laterAdvance && effective < laterAdvance) || (laterOver && effective < laterOver) || (laterDoc && effective < laterDoc) || (laterCredit && effective < laterCredit)) fail('The allocation date cannot be before a payment or allocation already recorded for this document or credit note.');
+      const cents = positiveCents(amount,'allocation amount');
+      const total = this.db.prepare('SELECT COALESCE(SUM(amount),0) AS n FROM credit_note_lines WHERE credit_note_id=?').get(cn.id).n;
+      const used = this.db.prepare('SELECT COALESCE(SUM(amount),0) AS n FROM credit_allocations WHERE credit_note_id=? AND removal_date IS NULL').get(cn.id).n;
+      if (cents > total - used) fail('The allocation exceeds the credit note’s available balance.');
+      const remaining = this.#outstanding(d).outstanding;
+      if (cents > remaining) fail('The allocation exceeds the document’s outstanding balance.');
+      const id = Number(this.db.prepare('INSERT INTO credit_allocations(client_id,credit_note_id,document_id,amount,allocation_date) VALUES(?,?,?,?,?)').run(c.id,cn.id,d.id,cents,effective).lastInsertRowid);
+      return {id, amount:fromCents(cents), date:effective, document:d.number, credit_note:cn.number};
+    });
+  }
+  removeCreditAllocation(clientRef, { id, date } = {}) {
+    const c = this.ledger.getClient(clientRef);
+    const effective = checkDate(date || today());
+    if (effective > today()) fail('The removal date cannot be in the future.');
+    this.ledger.checkLockDate(c.id,effective,{action:'remove credit allocation'});
+    return this.ledger.transaction(() => {
+      const a = this.db.prepare('SELECT * FROM credit_allocations WHERE id=? AND client_id=?').get(Number(id),c.id);
+      if (!a || a.removal_date) fail('Active allocation not found.');
+      if (effective < a.allocation_date) fail('The removal date cannot be before the allocation date.');
+      this.db.prepare('UPDATE credit_allocations SET removal_date=? WHERE id=?').run(effective,a.id);
+      return {id:a.id, removal_date:effective};
+    });
+  }
+
   // ---------- ageing ----------
   ageing(clientRef, kind, { as_of } = {}) {
     const k = KINDS[kind];
@@ -607,6 +855,30 @@ export class Trade {
       g.documents.push({ number: d.number, date: d.date, due_date: d.due_date || undefined, days_overdue: days > 0 ? days : 0,
         total: fromCents(total), paid: fromCents(paid), outstanding: fromCents(outstanding), bucket: AGEING_BUCKETS.find(([b]) => b === bucket)[1] });
       g[bucket] += outstanding; totals[bucket] += outstanding; g.total += outstanding; grand += outstanding;
+    }
+    for (const cn of this.#unallocatedCredits(c.id,asOf,null,kind === 'invoice' ? 'sales' : 'purchase')) {
+      const days = dayNumber(asOf) - dayNumber(cn.date);
+      const bucket = days <= 0 ? 'not_yet_due' : days <= 30 ? 'days_1_30' : days <= 60 ? 'days_31_60' : days <= 90 ? 'days_61_90' : 'over_90';
+      if (!groups.has(cn.contact_id)) groups.set(cn.contact_id, { [k.party.toLowerCase()]:cn.contact_name, documents:[], ...zero(), total:0 });
+      const g = groups.get(cn.contact_id), outstanding = -cn.remaining;
+      g.documents.push({number:cn.number, type:'credit_note', date:cn.date, days_overdue:Math.max(0,days), total:fromCents(outstanding), paid:0, outstanding:fromCents(outstanding), bucket:AGEING_BUCKETS.find(([b]) => b === bucket)[1]});
+      g[bucket] += outstanding; totals[bucket] += outstanding; g.total += outstanding; grand += outstanding;
+    }
+    for (const over of this.#unallocatedOverpayments(c.id,asOf,null,kind)) {
+      const days = dayNumber(asOf) - dayNumber(over.date);
+      const bucket = days <= 0 ? 'not_yet_due' : days <= 30 ? 'days_1_30' : days <= 60 ? 'days_31_60' : days <= 90 ? 'days_61_90' : 'over_90';
+      if (!groups.has(over.contact_id)) groups.set(over.contact_id, { [k.party.toLowerCase()]:over.contact_name, documents:[], ...zero(), total:0 });
+      const g=groups.get(over.contact_id), amount=-over.remaining;
+      g.documents.push({number:'Overpayment on '+over.number, type:'overpayment', date:over.date, days_overdue:Math.max(0,days), total:fromCents(amount), paid:0, outstanding:fromCents(amount), bucket:AGEING_BUCKETS.find(([b])=>b===bucket)[1]});
+      g[bucket]+=amount; totals[bucket]+=amount; g.total+=amount; grand+=amount;
+    }
+    for (const advance of this.#unallocatedAdvances(c.id,asOf,null,kind)) {
+      const days=dayNumber(asOf)-dayNumber(advance.date);
+      const bucket=days<=0?'not_yet_due':days<=30?'days_1_30':days<=60?'days_31_60':days<=90?'days_61_90':'over_90';
+      if (!groups.has(advance.contact_id)) groups.set(advance.contact_id,{[k.party.toLowerCase()]:advance.contact_name,documents:[],...zero(),total:0});
+      const g=groups.get(advance.contact_id), amount=-advance.remaining;
+      g.documents.push({number:'Advance #'+advance.id,type:'advance',date:advance.date,days_overdue:Math.max(0,days),total:fromCents(amount),paid:0,outstanding:fromCents(amount),bucket:AGEING_BUCKETS.find(([b])=>b===bucket)[1]});
+      g[bucket]+=amount; totals[bucket]+=amount; g.total+=amount; grand+=amount;
     }
     const conv = (o) => Object.fromEntries(AGEING_BUCKETS.map(([b]) => [b, fromCents(o[b])]));
     // Compare with the control account balance in the ledger, so differences (e.g. manual journal entries to AR/AP) are visible.

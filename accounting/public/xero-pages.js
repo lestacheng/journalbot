@@ -34,16 +34,24 @@ async function renderBusinessOverview(client) {
     api('setup_guide_status', { client }).catch(() => ({ completed: 0, total: 0, steps: [] })),
   ]);
   const currency = pl.currency;
-  const invAwait = awaitingPayment(invoices);
-  const invOver = overdueOf(invoices);
-  const billAwait = awaitingPayment(bills);
-  const billOver = overdueOf(bills);
+  // Ageing provides historical outstanding amounts and unallocated credits as of the same date.
+  const ageingDocs = (report, group) => (report[group] || []).flatMap((item) => item.documents || []);
+  const invDocs = ageingDocs(ar, 'customers');
+  const billDocs = ageingDocs(ap, 'suppliers');
+  const outstandingDocs = (docs) => docs.filter((d) => d.type !== 'credit_note' && d.type !== 'overpayment' && d.type !== 'advance' && Number(d.outstanding) > 0);
+  const overdueDocs = (docs) => docs.filter((d) => d.due_date && d.due_date < asOf);
+  const credits = (docs) => docs.filter((d) => (d.type === 'credit_note' || d.type === 'overpayment' || d.type === 'advance')).reduce((sum, d) => sum - Number(d.outstanding || 0), 0);
+  const invAwait = outstandingDocs(invDocs);
+  const invOver = overdueDocs(invAwait);
+  const billAwait = outstandingDocs(billDocs);
+  const billOver = overdueDocs(billAwait);
+  const invCredit = credits(invDocs);
+  const billCredit = credits(billDocs);
+  const creditNote = (amount) => amount > 0 ? '<p class="empty">Net balance deducts ' + moneyText(currency, amount) + ' in unallocated credits, overpayments or advances. Overdue amounts do not deduct them until allocated.</p>' : '';
   const paidRecent = invoices.filter((d) => d.status === 'issued' && Number(d.paid) > 0).slice(0, 8);
   const visible = new Set((widgets || []).filter((w) => w.visible).map((w) => w.widget_id));
   if (!widgets?.length) ['bank','invoices_owed','bills_to_pay','tasks','recent_payments','cash_in_out','profit_loss','expenses_review'].forEach((id) => visible.add(id));
-  const setup = '<section class="setup-guide"><h2>Setup guide ' + guide.completed + ' of ' + guide.total + ' completed</h2><div class="setup-track">' +
-    (guide.steps || []).map((s) => '<button type="button" class="setup-card' + (s.done ? ' done' : '') + '" data-jump="' + (s.jump || 'dashboard') + '"><strong>' + esc(s.title) + '</strong><p>' + esc(s.detail) + '</p><div class="setup-bar"><span style="width:' + (s.done ? 100 : 0) + '%"></span></div></button>').join('') +
-    '</div></section>';
+  const setup = '';
   let bankHtml = '<p class="empty">No bank balances yet. Paste statement lines under Accounting → Bank reconciliation.</p><p class="page-actions"><button type="button" class="btn" data-jump="bank">Open bank reconciliation</button></p>';
   if (banks?.length) {
     bankHtml = banks.map((b) => '<div class="mini-row" style="display:flex;justify-content:space-between;gap:8px;margin:6px 0"><span>' + esc(b.code + ' ' + b.name) + '</span><strong>' + (b.recon ? moneyText(currency, b.recon.balance_per_books) : '—') + '</strong></div>').join('') +
@@ -56,8 +64,8 @@ async function renderBusinessOverview(client) {
   if (draftJ) tasks.push(draftJ + ' draft journal(s) to review');
   const widgetMap = {
     bank: '<article class="widget"><h3>Bank account</h3>' + bankHtml + '</article>',
-    invoices_owed: '<article class="widget"><h3>Invoices owed to you</h3><div class="widget-metrics"><div><strong>' + moneyText(currency, ar.totals.total) + '</strong><span>Awaiting payment · ' + invAwait.length + '</span></div><div class="overdue"><strong>' + moneyText(currency, invOver.reduce((s,d)=>s+Number(d.outstanding||0),0)) + '</strong><span>Overdue · ' + invOver.length + '</span></div></div>' + miniBars(invAwait.slice(0,8).map(d=>Number(d.outstanding||0))) + '<p class="page-actions"><button type="button" class="btn" data-jump="invoices">Send invoices</button></p></article>',
-    bills_to_pay: '<article class="widget"><h3>Bills to pay</h3><div class="widget-metrics"><div><strong>' + moneyText(currency, ap.totals.total) + '</strong><span>Awaiting payment · ' + billAwait.length + '</span></div><div class="overdue"><strong>' + moneyText(currency, billOver.reduce((s,d)=>s+Number(d.outstanding||0),0)) + '</strong><span>Overdue · ' + billOver.length + '</span></div></div>' + miniBars(billAwait.slice(0,8).map(d=>Number(d.outstanding||0))) + '<p class="page-actions"><button type="button" class="btn" data-jump="bills">Add bills</button></p></article>',
+    invoices_owed: '<article class="widget"><h3>Invoices owed to you</h3><p class="empty">As at ' + esc(asOf) + '</p><div class="widget-metrics"><div><strong>' + moneyText(currency, ar.totals.total) + '</strong><span>Net receivables · ' + invAwait.length + ' invoice(s)</span></div><div class="overdue"><strong>' + moneyText(currency, invOver.reduce((s,d)=>s+Number(d.outstanding||0),0)) + '</strong><span>Overdue invoices · ' + invOver.length + '</span></div></div>' + creditNote(invCredit) + miniBars(invAwait.slice(0,8).map(d=>Number(d.outstanding||0))) + '<p class="page-actions"><button type="button" class="btn" data-jump="invoices">Send invoices</button></p></article>',
+    bills_to_pay: '<article class="widget"><h3>Bills to pay</h3><p class="empty">As at ' + esc(asOf) + '</p><div class="widget-metrics"><div><strong>' + moneyText(currency, ap.totals.total) + '</strong><span>Net payables · ' + billAwait.length + ' bill(s)</span></div><div class="overdue"><strong>' + moneyText(currency, billOver.reduce((s,d)=>s+Number(d.outstanding||0),0)) + '</strong><span>Overdue bills · ' + billOver.length + '</span></div></div>' + creditNote(billCredit) + miniBars(billAwait.slice(0,8).map(d=>Number(d.outstanding||0))) + '<p class="page-actions"><button type="button" class="btn" data-jump="bills">Add bills</button></p></article>',
     tasks: '<article class="widget"><h3>Tasks</h3>' + (tasks.length ? '<ul>' + tasks.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '<p class="empty">You are up to date.</p>') + '</article>',
     recent_payments: '<article class="widget"><h3>Recent invoice payments</h3>' + (paidRecent.length ? '<div class="mini-list">' + paidRecent.map((d) => '<div class="mini-row" style="display:flex;justify-content:space-between;gap:8px;margin:6px 0"><span>' + esc(d.number) + ' · ' + esc(d.customer || '') + '</span><strong>' + moneyText(currency, d.paid) + '</strong></div>').join('') + '</div>' : '<p class="empty">No payments recorded yet.</p>') + '</article>',
     cash_in_out: '<article class="widget"><h3>Cash in and out</h3><div class="widget-metrics"><div><strong>' + moneyText(currency, cash.totals?.cash_in || 0) + '</strong><span>Cash in</span></div><div><strong>' + moneyText(currency, cash.totals?.cash_out || 0) + '</strong><span>Cash out</span></div><div><strong>' + moneyText(currency, cash.totals?.difference || 0) + '</strong><span>Difference</span></div></div>' + miniBars((cash.series || []).map((m) => m.cash_in - m.cash_out)) + '</article>',
@@ -328,7 +336,7 @@ async function renderGenericList(client, tab) {
       "<button type=\"button\" class=\"btn primary\" data-crud=\"new-tracking\">Add category</button>");
   }
   if (tab === "conversion_balances") {
-    main.innerHTML = "<div class=\"xero-home\"><h1>Conversion balances</h1><div class=\"widget\"><p>Enter opening balances as a posted manual journal on your go-live date.</p><button type=\"button\" class=\"btn primary\" data-crud=\"new-journal\">New manual journal</button></div></div>";
+    main.innerHTML = '<div class="xero-home"><h1>Conversion balances</h1><div class="widget"><p>Enter unpaid customer invoices and supplier bills individually with their original dates and outstanding amounts, so ageing reports show the correct contacts and due dates.</p><p>Post a balanced opening journal for the remaining trial balance. Include the entries already created by those invoices and bills when calculating the journal; posting their full control-account balances again would duplicate receivables or payables. Adjust the other opening accounts as needed so the complete ledger matches the previous system.</p><p>Compare the trial balance and both ageing reports with the previous system before posting new-period activity. Keep the prior-system reports as supporting records.</p><button type="button" class="btn primary" data-crud="new-journal">New manual journal</button></div></div>';
     return;
   }
   main.innerHTML = "<div class=\"xero-home\"><p class=\"empty\">This page is not available yet.</p></div>";

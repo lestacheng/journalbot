@@ -20,7 +20,8 @@ export const money = (c, currency = "HKD") =>
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export function checkDate(d) {
-  if (!DATE_RE.test(d || "") || Number.isNaN(Date.parse(d))) fail(`"${d}" is not a date in YYYY-MM-DD format`);
+  const timestamp = DATE_RE.test(d || "") ? Date.parse(d + 'T00:00:00Z') : NaN;
+  if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0, 10) !== d) fail(`"${d}" is not a date in YYYY-MM-DD format`);
   return d;
 }
 
@@ -264,10 +265,34 @@ export class Ledger {
       auto_reverse_date: e.auto_reverse_date || undefined,
       auto_reversed_by: e.auto_reversed_by_id ? this.db.prepare("SELECT entry_no FROM journal_entries WHERE id=?").get(e.auto_reversed_by_id)?.entry_no : undefined,
       source_type: e.source_type || undefined,
+      manual_reversal_blocked: this.#manualReversalBlock(e),
       lines: e.lines.map((l) => ({ account: `${l.code} ${l.account}`, description: l.description || undefined,
         debit: l.debit ? fromCents(l.debit) : undefined, credit: l.credit ? fromCents(l.credit) : undefined })),
       total_debit: fromCents(e.total_debit), total_credit: fromCents(e.total_credit), balanced: e.balanced, currency: c.currency,
     };
+  }
+  #manualReversalBlock(e) {
+    if (this.db.prepare('SELECT 1 FROM document_payments WHERE journal_entry_id=? LIMIT 1').get(e.id))
+      return 'Reverse this payment from the invoice or bill history, not from manual journals.';
+    if (this.db.prepare('SELECT 1 FROM documents WHERE journal_entry_id=? OR void_entry_id=? LIMIT 1').get(e.id,e.id))
+      return 'Correct this entry from its invoice or bill, not from manual journals.';
+    if (this.db.prepare('SELECT 1 FROM depreciation_runs WHERE journal_entry_id=? LIMIT 1').get(e.id))
+      return 'Use the fixed asset depreciation workflow to correct this entry.';
+    if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='credit_notes'").get() &&
+        this.db.prepare('SELECT 1 FROM credit_notes WHERE journal_entry_id=? LIMIT 1').get(e.id))
+      return 'Correct this entry from its credit note, not from manual journals.';
+    if (this.db.prepare('SELECT 1 FROM journal_lines l JOIN bank_match_allocations m ON m.journal_line_id=l.id WHERE l.entry_id=? LIMIT 1').get(e.id) ||
+        this.db.prepare('SELECT 1 FROM journal_lines l JOIN bank_matches m ON m.journal_line_id=l.id WHERE l.entry_id=? LIMIT 1').get(e.id))
+      return 'Unmatch the bank statement before reversing this entry.';
+    if (e.reverses_id || (e.source_type && e.source_type !== 'manual'))
+      return 'This is a system-generated entry; use its source workflow to correct it.';
+    return null;
+  }
+  reverseManualEntry(clientRef, entryNo, options = {}) {
+    const c = this.getClient(clientRef);
+    const reason = this.#manualReversalBlock(this.#entry(c.id, entryNo));
+    if (reason) fail(reason);
+    return this.reverseEntry(c.id, entryNo, options);
   }
   #writeLines(clientId, entryId, lines) {
     if (!Array.isArray(lines) || lines.length < 2) fail("A journal entry needs at least two lines (one debit and one credit)");
@@ -401,13 +426,17 @@ export class Ledger {
     if (from) { where.push("e.date >= ?"); args.push(checkDate(from)); }
     if (to) { where.push("e.date <= ?"); args.push(checkDate(to)); }
     const debitNormal = a.type === "asset" || a.type === "expense";
-    let running = 0;
+    const opening = from ? this.db.prepare(`SELECT COALESCE(SUM(l.debit),0) AS debit, COALESCE(SUM(l.credit),0) AS credit
+      FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id
+      WHERE l.account_id=? AND e.status='posted' AND e.date<?`).get(a.id, checkDate(from)) : { debit: 0, credit: 0 };
+    let running = debitNormal ? opening.debit - opening.credit : opening.credit - opening.debit;
+    const openingBalance = running;
     const rows = this.db.prepare(`SELECT e.entry_no, e.date, e.memo, l.description, l.debit, l.credit FROM journal_lines l
       JOIN journal_entries e ON e.id = l.entry_id WHERE ${where.join(" AND ")} ORDER BY e.date, e.entry_no, l.line_no`).all(...args)
       .map((r) => { running += debitNormal ? r.debit - r.credit : r.credit - r.debit;
         return { entry_no: r.entry_no, date: r.date, memo: r.description || r.memo, debit: r.debit ? fromCents(r.debit) : undefined,
           credit: r.credit ? fromCents(r.credit) : undefined, balance: fromCents(running) }; });
-    return { client: c.name, currency: c.currency, account: `${a.code} ${a.name}`, type: a.type, rows, closing_balance: fromCents(running) };
+    return { client: c.name, currency: c.currency, account: `${a.code} ${a.name}`, type: a.type, opening_balance: fromCents(openingBalance), rows, closing_balance: fromCents(running) };
   }
   profitAndLoss(clientRef, { from, to } = {}) {
     const c = this.getClient(clientRef);

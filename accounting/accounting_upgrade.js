@@ -80,6 +80,22 @@ export function ensureAccountingUpgrade(db, { dbFile } = {}) {
 
   // Ensure legacy xero tables exist before ALTER (openDb runs this before ensureXeroSchema)
   db.exec(`
+    CREATE TABLE IF NOT EXISTS org_settings (
+      client_id INTEGER PRIMARY KEY REFERENCES clients(id) ON DELETE CASCADE,
+      legal_name TEXT NOT NULL DEFAULT '',
+      trading_name TEXT NOT NULL DEFAULT '',
+      address TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL DEFAULT '',
+      financial_year_end TEXT NOT NULL DEFAULT '03-31',
+      lock_date TEXT,
+      base_currency TEXT NOT NULL DEFAULT 'HKD',
+      invoice_prefix TEXT NOT NULL DEFAULT 'INV-',
+      bill_prefix TEXT NOT NULL DEFAULT 'BILL-',
+      quote_prefix TEXT NOT NULL DEFAULT 'QU-',
+      po_prefix TEXT NOT NULL DEFAULT 'PO-',
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
     CREATE TABLE IF NOT EXISTS bank_rules (
       id INTEGER PRIMARY KEY,
       client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
