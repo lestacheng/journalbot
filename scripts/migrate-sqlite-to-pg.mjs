@@ -44,9 +44,10 @@ async function copyTable(sqlite, pgDb, table) {
     await pgDb.run(sql, ...cols.map((c) => row[c]));
   }
   if (pgCols.has("id")) {
-    try {
-      await pgDb.exec(`SELECT setval(pg_get_serial_sequence('${table}', 'id'), COALESCE((SELECT MAX(id) FROM "${table}"), 1))`);
-    } catch {}
+    const seq = (await pgDb.get("SELECT pg_get_serial_sequence(?, 'id') AS s", table))?.s;
+    if (seq) {
+      await pgDb.exec(`SELECT setval('${seq}', COALESCE((SELECT MAX(id) FROM "${table}"), 1))`);
+    }
   }
   return rows.length;
 }
