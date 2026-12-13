@@ -23,6 +23,37 @@ function syncChatPanel() {
   if ((full || side) && !$('chatFrame').getAttribute('src')) $('chatFrame').src = '/';
 }
 $('invoiceChatToggle').addEventListener('click', () => { invoiceChatOpen = !invoiceChatOpen; syncChatPanel(); });
+(function wireChatJsonHider() {
+  const frame = $('chatFrame');
+  if (!frame || frame.__jbJsonHiderWired) return;
+  frame.__jbJsonHiderWired = true;
+  const isAuditJson = (txt) => {
+    const s = String(txt || '').trim();
+    return s.startsWith('{') && s.includes('"category"') && (s.includes('"tax_figures"') || s.includes('"suggested_record"') || s.includes('"needs_review"'));
+  };
+  const sweep = (doc) => {
+    if (!doc) return;
+    doc.querySelectorAll('pre').forEach((pre) => {
+      if (pre.dataset.jbHiddenJson) return;
+      if (!isAuditJson(pre.textContent)) return;
+      pre.dataset.jbHiddenJson = '1';
+      const wrapper = pre.closest('[data-code-block], .code-block') || (pre.parentElement && pre.parentElement.childElementCount <= 2 && /rounded|border|bg-/i.test(pre.parentElement.className || '') ? pre.parentElement : pre);
+      wrapper.style.display = 'none';
+    });
+  };
+  const attach = () => {
+    try {
+      const doc = frame.contentDocument;
+      if (!doc || !doc.body || doc.__jbJsonObserver) return;
+      sweep(doc);
+      const obs = new MutationObserver(() => sweep(doc));
+      obs.observe(doc.body, { childList: true, subtree: true, characterData: true });
+      doc.__jbJsonObserver = obs;
+    } catch {}
+  };
+  frame.addEventListener('load', () => { attach(); setTimeout(attach, 400); setTimeout(attach, 1200); });
+  attach();
+})();
 const chatContent = document.querySelector('.content');
 function resizeChat(width) {
   const max = Math.max(200, Math.min(window.innerWidth * .85, window.innerWidth - 60));
