@@ -307,15 +307,10 @@
           <div class="ov-chat-hero">
             <div class="ov-chat-logo">JB</div>
             <h1>${esc(greeting)}</h1>
-            <p>${esc(L("JournalBot 會計與審計助理 · ", "JournalBot Accounting Assistant · "))}<strong>${esc(clientName)} (${esc(currency || "HKD")})</strong></p>
           </div>
           <form class="ov-composer" id="ovChatComposerForm">
-            <textarea id="ovChatInput" rows="2" placeholder="${esc(L(`向 JournalBot 查詢 ${clientName} 的賬目、單據或審計事宜…`, `Ask JournalBot about ${clientName}'s books, documents, or audit…`))}"></textarea>
-            <div class="ov-composer-foot">
-              <span class="ov-composer-meta">
-                <span class="ios-badge">JournalBot</span>
-                <span>${esc(L("Enter 發送 · Shift+Enter 換行", "Enter to send · Shift+Enter for new line"))}</span>
-              </span>
+            <textarea id="ovChatInput" rows="2" placeholder="${esc(L("輸入訊息開始對話…", "Message JournalBot…"))}"></textarea>
+            <div class="ov-composer-foot" style="justify-content:flex-end;border-top:0;padding-top:4px;margin-top:4px">
               <button type="submit" class="ov-send-btn" id="ovChatSendBtn" aria-label="${esc(L("發送", "Send"))}">${SEND_ICON}</button>
             </div>
           </form>
@@ -370,15 +365,14 @@
         }).then(readJson);
         const threadId = created.task?.threadId;
         if (!threadId) throw Error(L("無法建立新對話。", "Could not create a new conversation."));
-        const contextPrefix = `[Active client: ${clientName} (client_id=${client}, currency=${currency || "HKD"})]\n\n`;
         await fetch("/api/bots/" + encodeURIComponent(bot.id) + "/messages", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ text: contextPrefix + raw, threadId, sendId: "home-" + crypto.randomUUID() }),
+          body: JSON.stringify({ text: raw, threadId, sendId: "home-" + crypto.randomUUID() }),
         }).then(readJson);
         if (typeof selectTab === "function") selectTab("chat");
         const frame = document.getElementById("chatFrame");
-        if (frame) frame.src = "/";
+        if (frame) frame.src = "/?bot=" + encodeURIComponent(bot.id) + "&thread=" + encodeURIComponent(threadId);
       } catch (e) {
         if (typeof showNotice === "function") showNotice(e.message || String(e), false);
         if (sendBtn) sendBtn.disabled = false;
