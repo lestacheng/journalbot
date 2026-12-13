@@ -844,6 +844,23 @@ CREATE TABLE IF NOT EXISTS action_audit_log (
 );
 CREATE INDEX IF NOT EXISTS idx_action_audit_log_client ON action_audit_log(client_id, id DESC);
 
+CREATE TABLE IF NOT EXISTS ops_settings (
+  key TEXT PRIMARY KEY,
+  value_json TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ops_job_runs (
+  id BIGSERIAL PRIMARY KEY,
+  job_type TEXT NOT NULL,
+  status TEXT NOT NULL,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  finished_at TIMESTAMPTZ,
+  summary TEXT NOT NULL DEFAULT '',
+  details_json TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ops_job_runs_started ON ops_job_runs(id DESC);
+
 CREATE TABLE IF NOT EXISTS whatsapp_contacts (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,

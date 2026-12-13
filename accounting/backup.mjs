@@ -59,6 +59,34 @@ export function createBackup(filesDir, outDir, { databaseUrl = process.env.DATAB
   return manifest;
 }
 
+export function verifyBackup(backupDir) {
+  const manifestPath = join(backupDir, "manifest.json");
+  if (!existsSync(manifestPath)) throw new Error("manifest.json not found in backup directory.");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  const dumpFile = join(backupDir, manifest.dump.file);
+  if (!existsSync(dumpFile)) throw new Error(`Dump file missing: ${manifest.dump.file}`);
+  if (sha256(dumpFile) !== manifest.dump.sha256) throw new Error("Backup dump SHA-256 checksum mismatch.");
+  let verifiedFiles = 0;
+  for (const f of manifest.client_files || []) {
+    const p = join(backupDir, "client-files", f.name);
+    if (!existsSync(p)) throw new Error(`Backup client file missing: ${f.name}`);
+    if (sha256(p) !== f.sha256) throw new Error(`Backup client file checksum mismatch: ${f.name}`);
+    verifiedFiles++;
+  }
+  // Verify pg_dump archive readability via pg_restore --list (non-destructive)
+  const toc = execFileSync("pg_restore", ["--list", dumpFile], { stdio: "pipe" }).toString("utf8");
+  const tocEntries = toc.split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith(";")).length;
+  return {
+    verified: true,
+    engine: manifest.engine || "postgresql",
+    schema: manifest.schema || "public",
+    created_at: manifest.created_at,
+    dump_size: manifest.dump.size,
+    toc_entries: tocEntries,
+    files_verified: verifiedFiles,
+  };
+}
+
 export function restoreBackup(backupDir, targetFilesDir, { databaseUrl = process.env.DATABASE_URL, schema = null } = {}) {
   if (!databaseUrl) throw new Error("DATABASE_URL is required for PostgreSQL restore.");
   const manifest = JSON.parse(readFileSync(join(backupDir, "manifest.json"), "utf8"));

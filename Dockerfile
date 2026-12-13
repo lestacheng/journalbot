@@ -15,7 +15,7 @@ COPY accounting /journalbot/accounting
 COPY auth /journalbot/auth
 COPY whatsapp /journalbot/whatsapp
 COPY skills /journalbot/skills
-RUN cd /journalbot && npm install --omit=dev pg \
+RUN cd /journalbot && npm install --omit=dev pg pdfkit nodemailer \
  && cd /journalbot/whatsapp && npm install --omit=dev \
  && node /journalbot/rebrand.mjs /app JournalBot \
  && mkdir -p /data/journalbot

@@ -712,13 +712,306 @@
     }
   }
 
-  // Hook into the Admin dialog whenever Security or Log tab is rendered (tab click or modal reopen)
+  /* ------------------------------------------------------------------
+   * 6. ADMIN MODAL: Backup, Scheduled Automation & Email (SMTP) Panel
+   * ------------------------------------------------------------------ */
+  async function mountAdminOpsPanel(content) {
+    let subTab = "backup";
+    content.innerHTML = `<h3>Backup, Scheduled Jobs &amp; Email</h3><div id="jbAdminOpsMount"><p class="hint">Loading operations settings…</p></div>`;
+    const mount = content.querySelector("#jbAdminOpsMount");
+
+    const opsReq = async (path, body) => {
+      const r = await fetch("/books/ops/" + path, body ? {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+      } : {});
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || r.statusText);
+      return d;
+    };
+
+    let state = null;
+    const reload = async () => {
+      state = await opsReq("config");
+      renderOps();
+    };
+
+    const renderOps = () => {
+      if (!state) return;
+      const { config, backups, runs } = state;
+      const b = config.backup || {};
+      const a = config.automation || {};
+      const s = config.smtp || {};
+      const tabsHtml = `
+        <div class="ios-invoice-tabs" style="margin:8px 0 16px">
+          <button type="button" class="ios-invoice-tab ${subTab === "backup" ? "active" : ""}" data-ops-sub="backup">Backups &amp; Restore Drill</button>
+          <button type="button" class="ios-invoice-tab ${subTab === "automation" ? "active" : ""}" data-ops-sub="automation">Scheduled Jobs</button>
+          <button type="button" class="ios-invoice-tab ${subTab === "smtp" ? "active" : ""}" data-ops-sub="smtp">Email (SMTP)</button>
+        </div>`;
+
+      if (subTab === "backup") {
+        mount.innerHTML = tabsHtml + `
+          <form id="opsBackupForm">
+            <div class="admin-settings-group">
+              <label class="admin-settings-row">
+                <span class="admin-settings-label">Enable automated backups<span class="admin-settings-help">Online PostgreSQL pg_dump + client files SHA-256 verification</span></span>
+                <input type="checkbox" name="enabled" ${b.enabled ? "checked" : ""}>
+              </label>
+              <label class="admin-settings-row">
+                <span class="admin-settings-label">Frequency</span>
+                <select name="frequency">
+                  <option value="daily" ${b.frequency === "daily" ? "selected" : ""}>Daily</option>
+                  <option value="weekly" ${b.frequency === "weekly" ? "selected" : ""}>Weekly</option>
+                  <option value="manual" ${b.frequency === "manual" ? "selected" : ""}>Manual only</option>
+                </select>
+              </label>
+              <label class="admin-settings-row">
+                <span class="admin-settings-label">Run time (HKT, 24h)</span>
+                <input type="time" name="time_hm" value="${h(b.time_hm || "02:00")}">
+              </label>
+              <label class="admin-settings-row">
+                <span class="admin-settings-label">Retention (days)<span class="admin-settings-help">Older backups are pruned automatically</span></span>
+                <input type="number" name="retention_days" min="1" max="365" value="${h(b.retention_days || 30)}">
+              </label>
+            </div>
+            <div class="admin-settings-actions" style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="submit" class="btn primary">Save backup settings</button>
+              <button type="button" class="btn" id="opsBackupNowBtn">Run backup now</button>
+            </div>
+          </form>
+          ${b.last_run_at ? `<p class="hint" style="margin-top:8px">Last backup: <strong>${h(String(b.last_run_at).replace("T"," ").slice(0,19))}</strong> (${h(b.last_status || "")})${b.last_file ? ` · <code>${h(b.last_file)}</code>` : ""}${b.last_error ? ` · <span class="bad">${h(b.last_error)}</span>` : ""}</p>` : ""}
+          <div class="admin-section-title" style="margin-top:16px">Stored Backups (${(backups || []).length})</div>
+          <div id="opsDrillStatus" class="hint" style="margin-bottom:8px"></div>
+          ${(backups || []).length ? `
+            <div style="overflow-x:auto"><table>
+              <thead><tr><th>Backup</th><th>Created</th><th class="num">Size</th><th class="num">Files</th><th></th></tr></thead>
+              <tbody>
+                ${backups.map((bk) => `<tr>
+                  <td><code>${h(bk.name)}</code></td>
+                  <td style="white-space:nowrap">${h(String(bk.created_at || "").replace("T"," ").slice(0,19))}</td>
+                  <td class="num">${(Number(bk.total_size || 0) / 1024).toFixed(1)} KB</td>
+                  <td class="num">${h(bk.files_count || 0)}</td>
+                  <td><button type="button" class="btn small" data-restore-drill="${h(bk.name)}">Restore drill</button></td>
+                </tr>`).join("")}
+              </tbody>
+            </table></div>` : `<p class="hint">No backups created yet. Click "Run backup now" to create your first verified snapshot.</p>`}
+        `;
+        mount.querySelector("#opsBackupForm").onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.target);
+          try {
+            await opsReq("config", {
+              section: "backup",
+              values: {
+                enabled: fd.has("enabled"),
+                frequency: fd.get("frequency"),
+                time_hm: fd.get("time_hm"),
+                retention_days: Number(fd.get("retention_days") || 30),
+              },
+            });
+            showNotice("Backup settings saved.", true);
+            await reload();
+          } catch (e) { showNotice(e.message, false); }
+        };
+        mount.querySelector("#opsBackupNowBtn").onclick = async (ev) => {
+          ev.target.disabled = true;
+          try {
+            const res = await opsReq("backup-now", {});
+            showNotice(res.summary || "Backup completed.", true);
+            await reload();
+          } catch (e) { showNotice(e.message, false); ev.target.disabled = false; }
+        };
+        mount.querySelectorAll("[data-restore-drill]").forEach((btn) => {
+          btn.onclick = async () => {
+            const name = btn.dataset.restoreDrill;
+            const st = mount.querySelector("#opsDrillStatus");
+            btn.disabled = true;
+            if (st) st.textContent = `Running non-destructive restore drill on ${name}…`;
+            try {
+              const res = await opsReq("restore-drill", { name });
+              if (st) st.innerHTML = `<span class="ok">${h(res.summary)}</span>`;
+              showNotice("Restore drill passed!", true);
+            } catch (e) {
+              if (st) st.innerHTML = `<span class="bad">${h(e.message)}</span>`;
+              showNotice(e.message, false);
+            } finally { btn.disabled = false; }
+          };
+        });
+      } else if (subTab === "automation") {
+        mount.innerHTML = tabsHtml + `
+          <form id="opsAutoForm">
+            <div class="admin-settings-group">
+              <label class="admin-settings-row">
+                <span class="admin-settings-label">Enable scheduled automation<span class="admin-settings-help">Runs automatically every day at the configured time</span></span>
+                <input type="checkbox" name="enabled" ${a.enabled ? "checked" : ""}>
+              </label>
+              <label class="admin-settings-row">
+                <span class="admin-settings-label">Generate due repeating invoices, bills &amp; journals</span>
+                <input type="checkbox" name="repeating_enabled" ${a.repeating_enabled ? "checked" : ""}>
+              </label>
+              <label class="admin-settings-row">
+                <span class="admin-settings-label">Post due auto-reversing journals<span class="admin-settings-help">Automatically posts reversals (e.g. month-end FX revaluation reversals)</span></span>
+                <input type="checkbox" name="auto_reverse_enabled" ${a.auto_reverse_enabled ? "checked" : ""}>
+              </label>
+              <label class="admin-settings-row">
+                <span class="admin-settings-label">Daily run time (HKT, 24h)</span>
+                <input type="time" name="time_hm" value="${h(a.time_hm || "00:15")}">
+              </label>
+            </div>
+            <div class="admin-settings-actions" style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="submit" class="btn primary">Save schedule</button>
+              <button type="button" class="btn" id="opsRunAutoBtn">Run automation now</button>
+            </div>
+          </form>
+          ${a.last_run_at ? `<p class="hint" style="margin-top:8px">Last run: <strong>${h(String(a.last_run_at).replace("T"," ").slice(0,19))}</strong> · ${h(a.last_summary || "")}</p>` : ""}
+          <div class="admin-section-title" style="margin-top:16px">Recent Job Runs</div>
+          ${(runs || []).length ? `
+            <div style="overflow-x:auto"><table>
+              <thead><tr><th>Time</th><th>Job</th><th>Status</th><th>Summary</th></tr></thead>
+              <tbody>
+                ${runs.slice(0, 25).map((r) => `<tr>
+                  <td style="white-space:nowrap">${h(String(r.started_at || "").replace("T"," ").slice(0,19))}</td>
+                  <td><code>${h(r.job_type)}</code></td>
+                  <td><span class="badge">${h(r.status)}</span></td>
+                  <td>${h(r.summary)}</td>
+                </tr>`).join("")}
+              </tbody>
+            </table></div>` : `<p class="hint">No job runs recorded yet.</p>`}
+        `;
+        mount.querySelector("#opsAutoForm").onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.target);
+          try {
+            await opsReq("config", {
+              section: "automation",
+              values: {
+                enabled: fd.has("enabled"),
+                repeating_enabled: fd.has("repeating_enabled"),
+                auto_reverse_enabled: fd.has("auto_reverse_enabled"),
+                time_hm: fd.get("time_hm"),
+              },
+            });
+            showNotice("Automation schedule saved.", true);
+            await reload();
+          } catch (e) { showNotice(e.message, false); }
+        };
+        mount.querySelector("#opsRunAutoBtn").onclick = async (ev) => {
+          ev.target.disabled = true;
+          try {
+            const res = await opsReq("run-automation", {});
+            showNotice(res.summary || "Automation run completed.", true);
+            await reload();
+          } catch (e) { showNotice(e.message, false); ev.target.disabled = false; }
+        };
+      } else if (subTab === "smtp") {
+        mount.innerHTML = tabsHtml + `
+          <form id="opsSmtpForm">
+            <div class="admin-settings-group">
+              <label class="admin-settings-row">
+                <span class="admin-settings-label">Enable outgoing email (SMTP)<span class="admin-settings-help">Required for emailing Invoice PDFs to clients</span></span>
+                <input type="checkbox" name="enabled" ${s.enabled ? "checked" : ""}>
+              </label>
+              <label class="admin-settings-row">
+                <span class="admin-settings-label">SMTP host</span>
+                <input name="host" value="${h(s.host || "")}" placeholder="smtp.gmail.com">
+              </label>
+              <label class="admin-settings-row">
+                <span class="admin-settings-label">Port</span>
+                <input name="port" type="number" min="1" max="65535" value="${h(s.port || 587)}">
+              </label>
+              <label class="admin-settings-row">
+                <span class="admin-settings-label">Use SSL/TLS (port 465)</span>
+                <input type="checkbox" name="secure" ${s.secure ? "checked" : ""}>
+              </label>
+              <label class="admin-settings-row">
+                <span class="admin-settings-label">Username</span>
+                <input name="user" value="${h(s.user || "")}" placeholder="billing@yourfirm.com">
+              </label>
+              <label class="admin-settings-row">
+                <span class="admin-settings-label">Password<span class="admin-settings-help">${s.has_password ? "Leave blank to keep saved password" : "Encrypted on server (AES-256-GCM)"}</span></span>
+                <input name="password" type="password" autocomplete="new-password" placeholder="${s.has_password ? "••••••••" : "SMTP password / app password"}">
+              </label>
+              <label class="admin-settings-row">
+                <span class="admin-settings-label">From name</span>
+                <input name="from_name" value="${h(s.from_name || "JournalBot")}">
+              </label>
+              <label class="admin-settings-row">
+                <span class="admin-settings-label">From email</span>
+                <input name="from_email" type="email" value="${h(s.from_email || "")}" placeholder="billing@yourfirm.com">
+              </label>
+              <label class="admin-settings-row">
+                <span class="admin-settings-label">Reply-To (optional)</span>
+                <input name="reply_to" type="email" value="${h(s.reply_to || "")}" placeholder="accounts@yourfirm.com">
+              </label>
+            </div>
+            <div class="admin-settings-actions"><button type="submit" class="btn primary">Save SMTP settings</button></div>
+          </form>
+          <div class="admin-section-title" style="margin-top:16px">Test Email Delivery</div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <input id="opsTestEmailTo" type="email" placeholder="recipient@example.com" style="flex:1;min-width:200px">
+            <button type="button" class="btn" id="opsSendTestBtn">Send test email</button>
+          </div>
+          <p id="opsSmtpTestStatus" class="hint" style="margin-top:6px"></p>
+        `;
+        mount.querySelector("#opsSmtpForm").onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.target);
+          try {
+            await opsReq("config", {
+              section: "smtp",
+              values: {
+                enabled: fd.has("enabled"),
+                host: fd.get("host"),
+                port: Number(fd.get("port") || 587),
+                secure: fd.has("secure"),
+                user: fd.get("user"),
+                password: fd.get("password") || undefined,
+                from_name: fd.get("from_name"),
+                from_email: fd.get("from_email"),
+                reply_to: fd.get("reply_to"),
+              },
+            });
+            showNotice("SMTP settings saved.", true);
+            await reload();
+          } catch (e) { showNotice(e.message, false); }
+        };
+        mount.querySelector("#opsSendTestBtn").onclick = async (ev) => {
+          const to = String(mount.querySelector("#opsTestEmailTo")?.value || "").trim();
+          const st = mount.querySelector("#opsSmtpTestStatus");
+          if (!to) { if (st) st.textContent = "Enter a recipient email address."; return; }
+          ev.target.disabled = true;
+          if (st) st.textContent = "Sending test email…";
+          try {
+            await opsReq("smtp-test", { to });
+            if (st) st.innerHTML = `<span class="ok">Test email sent to ${h(to)}.</span>`;
+            showNotice("Test email sent!", true);
+          } catch (e) {
+            if (st) st.innerHTML = `<span class="bad">${h(e.message)}</span>`;
+            showNotice(e.message, false);
+          } finally { ev.target.disabled = false; }
+        };
+      }
+
+      mount.querySelectorAll("[data-ops-sub]").forEach((btn) => {
+        btn.onclick = () => { subTab = btn.dataset.opsSub; renderOps(); };
+      });
+    };
+
+    try {
+      await reload();
+    } catch (e) {
+      mount.innerHTML = `<p class="bad">${h(e.message || String(e))}</p>`;
+    }
+  }
+
+  // Hook into the Admin dialog whenever Ops, Security, or Log tab is rendered (tab click or modal reopen)
   const dialogBody = document.getElementById("booksDialogBody");
   if (dialogBody) {
     const syncAdminTab = () => {
       const content = dialogBody.querySelector(".admin-content");
       if (!content) return;
-      if (dialogBody.querySelector('[data-admin-tab="Security"][aria-selected="true"]') && !content.querySelector("#jbAdminClientAccess")) {
+      if (dialogBody.querySelector('[data-admin-tab="Ops"][aria-selected="true"]') && !content.querySelector("#jbAdminOpsMount")) {
+        mountAdminOpsPanel(content);
+      } else if (dialogBody.querySelector('[data-admin-tab="Security"][aria-selected="true"]') && !content.querySelector("#jbAdminClientAccess")) {
         mountAdminClientAccess(content);
       } else if (dialogBody.querySelector('[data-admin-tab="Log"][aria-selected="true"]') && !content.querySelector("#jbAdminAuditMount")) {
         content.innerHTML = `<h3>Audit Log</h3><div id="jbAdminAuditMount"></div>`;

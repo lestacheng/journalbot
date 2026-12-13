@@ -975,6 +975,7 @@ function jbRptFootHtml(id) {
     '<button type="button" class="btn" data-rpt-save-custom="' + id + '">Save as custom</button></div>' +
     '<div class="ios-popover"><button type="button" class="btn" data-rpt-export-toggle="1">Export</button><div class="ios-popover-menu" id="rptExportMenu" hidden>' +
     '<button type="button" data-rpt-export="csv">Download CSV</button>' +
+    ((id === "pl" || id === "bs") ? '<button type="button" data-rpt-export="pdf">Download PDF</button>' : '') +
     '<button type="button" data-rpt-export="print">Print / Save as PDF…</button></div></div></div>';
 }
 function jbRptLayout(id, title, subtitle, controls, bodyHtml) {
@@ -1054,6 +1055,15 @@ function jbRptWireCommon(id) {
     }
     jbRptDownloadCsv(__jbRptLastExport.filename || (id + ".csv"), __jbRptLastExport.headers, __jbRptLastExport.rows);
     showNotice("Downloaded " + (__jbRptLastExport.filename || "report.csv") + ".", true);
+  });
+  root.querySelector('[data-rpt-export="pdf"]')?.addEventListener("click", () => {
+    const m = document.getElementById("rptExportMenu");
+    if (m) m.hidden = true;
+    const cid = typeof clientId === "function" ? clientId() : "";
+    if (!cid) return;
+    const qs = new URLSearchParams({ client: cid, type: id, to: __jbRptState.to || jbRptToday() });
+    if (id === "pl" && __jbRptState.from) qs.set("from", __jbRptState.from);
+    window.open("/books/pdf/report?" + qs.toString(), "_blank");
   });
   root.querySelector('[data-rpt-export="print"]')?.addEventListener("click", () => {
     const m = document.getElementById("rptExportMenu");

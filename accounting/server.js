@@ -7,12 +7,19 @@ import { fileURLToPath } from "node:url";
 import { openDb } from "./db.js";
 import { Ledger } from "./ledger.js";
 import { callTool, handleRpc } from "./tools.js";
+import {
+  getAllOpsConfig, updateBackupConfig, updateAutomationConfig, updateSmtpConfig,
+  listBackups, listJobRuns, runBackupNow, runRestoreDrill, runScheduledAutomation, startOpsScheduler,
+} from "./ops-scheduler.mjs";
+import { buildInvoicePdf, buildStatementPdf, buildFinancialReportPdf } from "./pdf-generator.mjs";
+import { sendEmail, sendTestEmail } from "./mailer.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.JOURNALBOT_ACCOUNTING_PORT || 8810);
 const ledger = new Ledger(await openDb());
 const fileDir = process.env.JOURNALBOT_FILES_DIR || "/data/journalbot/client-files";
 mkdirSync(fileDir, { recursive: true });
+startOpsScheduler(ledger);
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -116,6 +123,159 @@ createServer(async (req, res) => {
   let path = url.pathname.replace(/^\/books(?=\/|$)/, "") || "/";
   try {
     if (path === "/health") return json(res, 200, { ok: true, service: "journalbot-accounting" });
+
+    // --- Operations: Backups, Restore Drill, Scheduled Automation & SMTP (Admin-only) ---
+    if (path.startsWith("/ops/")) {
+      const actor = actorFromReq(req, "web");
+      if (actor.role !== "admin") return json(res, 403, { error: "Admin access required" });
+      if (path === "/ops/config" && req.method === "GET") {
+        const config = await getAllOpsConfig(ledger.db);
+        const backups = listBackups(config.backup.backup_dir);
+        const runs = await listJobRuns(ledger.db, 50);
+        return json(res, 200, { config, backups, runs });
+      }
+      if (path === "/ops/config" && req.method === "POST") {
+        const body = JSON.parse(await readBody(req) || "{}");
+        let saved;
+        if (body.section === "backup") saved = await updateBackupConfig(ledger.db, body.values || body);
+        else if (body.section === "automation") saved = await updateAutomationConfig(ledger.db, body.values || body);
+        else if (body.section === "smtp") saved = await updateSmtpConfig(ledger.db, body.values || body);
+        else return json(res, 400, { error: "Unknown ops settings section" });
+        await logActionAudit(null, `ops_update_${body.section}`, actor, `Updated ${body.section} settings`);
+        return json(res, 200, { ok: true, section: body.section, config: saved });
+      }
+      if (path === "/ops/backup-now" && req.method === "POST") {
+        const out = await runBackupNow(ledger.db);
+        await logActionAudit(null, "ops_backup_now", actor, out.summary || "Manual backup completed");
+        return json(res, 200, out);
+      }
+      if (path === "/ops/restore-drill" && req.method === "POST") {
+        const body = JSON.parse(await readBody(req) || "{}");
+        const out = await runRestoreDrill(ledger.db, body.name);
+        await logActionAudit(null, "ops_restore_drill", actor, out.summary || "Restore drill passed");
+        return json(res, 200, out);
+      }
+      if (path === "/ops/run-automation" && req.method === "POST") {
+        const body = JSON.parse(await readBody(req) || "{}");
+        const out = await runScheduledAutomation(ledger, {
+          ...(body.as_of ? { asOf: body.as_of } : {}),
+          repeating: body.repeating !== false,
+          autoReverse: body.autoReverse !== false,
+        });
+        await logActionAudit(null, "ops_run_automation", actor, out.summary || "Automation run completed");
+        return json(res, 200, out);
+      }
+      if (path === "/ops/smtp-test" && req.method === "POST") {
+        const body = JSON.parse(await readBody(req) || "{}");
+        const out = await sendTestEmail(ledger.db, body.to);
+        await logActionAudit(null, "ops_smtp_test", actor, `Sent test email to ${body.to}`);
+        return json(res, 200, out);
+      }
+      return json(res, 404, { error: "Not found" });
+    }
+
+    // --- Client-Ready PDF Generation & Email Delivery ---
+    if (path === "/pdf/invoice" && req.method === "GET") {
+      const clientParam = url.searchParams.get("client");
+      const number = String(url.searchParams.get("number") || "").trim();
+      await assertClientAllowed(req, clientParam);
+      const client = await ledger.getClient(clientParam);
+      const [org, invoice] = await Promise.all([
+        callTool(ledger, "get_org_settings", { client: client.id }).catch(() => ({})),
+        callTool(ledger, "get_invoice", { client: client.id, number }),
+      ]);
+      const buf = await buildInvoicePdf({ org, client, invoice });
+      const safeName = `Invoice-${number.replace(/[^a-zA-Z0-9._-]/g, "_")}.pdf`;
+      res.writeHead(200, { "content-type": "application/pdf", "content-disposition": `inline; filename="${safeName}"`, "cache-control": "no-store" });
+      return res.end(buf);
+    }
+
+    if (path === "/pdf/statement" && req.method === "GET") {
+      const clientParam = url.searchParams.get("client");
+      const customer = String(url.searchParams.get("customer") || "").trim();
+      const asOf = String(url.searchParams.get("as_of") || new Date().toISOString().slice(0, 10));
+      await assertClientAllowed(req, clientParam);
+      const client = await ledger.getClient(clientParam);
+      const [org, invoices] = await Promise.all([
+        callTool(ledger, "get_org_settings", { client: client.id }).catch(() => ({})),
+        callTool(ledger, "list_invoices", { client: client.id, customer, status: "issued" }),
+      ]);
+      const items = (invoices || []).filter((d) => Number(d.outstanding || 0) > 0 && (!d.date || d.date <= asOf));
+      const totalOutstanding = items.reduce((s, d) => s + Number(d.outstanding || 0), 0);
+      const buf = await buildStatementPdf({ org, client, customer: customer || "All Customers", asOf, items, totalOutstanding });
+      const safeName = `Statement-${(customer || "all").replace(/[^a-zA-Z0-9._-]/g, "_")}.pdf`;
+      res.writeHead(200, { "content-type": "application/pdf", "content-disposition": `inline; filename="${safeName}"`, "cache-control": "no-store" });
+      return res.end(buf);
+    }
+
+    if (path === "/pdf/report" && req.method === "GET") {
+      const clientParam = url.searchParams.get("client");
+      const type = String(url.searchParams.get("type") || "pl");
+      const from = url.searchParams.get("from") || undefined;
+      const to = url.searchParams.get("to") || new Date().toISOString().slice(0, 10);
+      await assertClientAllowed(req, clientParam);
+      const client = await ledger.getClient(clientParam);
+      const org = await callTool(ledger, "get_org_settings", { client: client.id }).catch(() => ({}));
+      let buf, filename;
+      if (type === "bs") {
+        const bs = await callTool(ledger, "balance_sheet", { client: client.id, as_of: to });
+        const sections = [
+          { title: "Assets", rows: bs.assets || [], totalLabel: "Total Assets", totalValue: bs.totals?.assets ?? 0 },
+          { title: "Liabilities", rows: bs.liabilities || [], totalLabel: "Total Liabilities", totalValue: bs.totals?.liabilities ?? 0 },
+          { title: "Equity", rows: bs.equity || [], totalLabel: "Total Equity", totalValue: bs.totals?.equity ?? 0 },
+        ];
+        buf = await buildFinancialReportPdf({
+          org, client,
+          title: "BALANCE SHEET",
+          subtitle: `As of ${to}`,
+          sections,
+          summaryRows: [
+            { label: "Total Liabilities & Equity", value: Number(bs.totals?.liabilities || 0) + Number(bs.totals?.equity || 0) },
+          ],
+        });
+        filename = `Balance-Sheet-${to}.pdf`;
+      } else {
+        const pl = await callTool(ledger, "profit_and_loss", { client: client.id, from, to });
+        const sections = [
+          { title: "Income", rows: pl.income || [], totalLabel: "Total Income", totalValue: pl.totals?.income ?? 0 },
+          { title: "Expenses", rows: pl.expense || [], totalLabel: "Total Expenses", totalValue: pl.totals?.expense ?? 0 },
+        ];
+        buf = await buildFinancialReportPdf({
+          org, client,
+          title: "PROFIT & LOSS",
+          subtitle: `${from || "Start"} to ${to}`,
+          sections,
+          summaryRows: [{ label: "Net Profit / (Loss)", value: pl.totals?.net_profit ?? 0 }],
+        });
+        filename = `Profit-and-Loss-${to}.pdf`;
+      }
+      res.writeHead(200, { "content-type": "application/pdf", "content-disposition": `inline; filename="${filename}"`, "cache-control": "no-store" });
+      return res.end(buf);
+    }
+
+    if (path === "/email/invoice" && req.method === "POST") {
+      const body = JSON.parse(await readBody(req) || "{}");
+      await assertClientAllowed(req, body.client);
+      const client = await ledger.getClient(body.client);
+      const number = String(body.number || "").trim();
+      const [org, invoice] = await Promise.all([
+        callTool(ledger, "get_org_settings", { client: client.id }).catch(() => ({})),
+        callTool(ledger, "get_invoice", { client: client.id, number }),
+      ]);
+      const buf = await buildInvoicePdf({ org, client, invoice });
+      const safeName = `Invoice-${number.replace(/[^a-zA-Z0-9._-]/g, "_")}.pdf`;
+      const companyName = org?.legal_name || org?.trading_name || client.name;
+      const subject = body.subject || `Invoice ${number} from ${companyName}`;
+      const text = body.message || `Dear ${invoice.contact || "Customer"},\n\nPlease find attached Invoice ${number} (${invoice.currency || client.currency} ${Number(invoice.total || 0).toFixed(2)}).\n\nRegards,\n${companyName}`;
+      const out = await sendEmail(ledger.db, {
+        to: body.to,
+        subject,
+        text,
+        attachments: [{ filename: safeName, content: buf, contentType: "application/pdf" }],
+      });
+      await logActionAudit(client.id, "email_invoice", actorFromReq(req, "web"), `Emailed ${number} to ${body.to}`);
+      return json(res, 200, out);
+    }
 
     if (path === "/audit-log" && req.method === "GET") {
       const clientParam = url.searchParams.get("client");

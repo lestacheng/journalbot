@@ -558,10 +558,42 @@ function closeInvoicePreview() {
 async function openInvoicePreview(number) {
   let panel = document.getElementById('invoicePreviewPanel');
   if (!panel) {
-    document.body.insertAdjacentHTML('beforeend', '<div id="invoicePreviewOverlay" class="invoice-preview-overlay"></div><aside id="invoicePreviewPanel" class="invoice-preview-panel" role="dialog" aria-label="Invoice preview" aria-hidden="true"><div class="invoice-preview-toolbar" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><button type="button" class="btn small" data-invoice-print>Print / PDF</button><button type="button" class="invoice-preview-close" aria-label="Close invoice preview">×</button></div><div class="invoice-preview-document"></div></aside>');
+    document.body.insertAdjacentHTML('beforeend', '<div id="invoicePreviewOverlay" class="invoice-preview-overlay"></div><aside id="invoicePreviewPanel" class="invoice-preview-panel" role="dialog" aria-label="Invoice preview" aria-hidden="true"><div class="invoice-preview-toolbar" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn small primary" data-invoice-pdf>Download PDF</button><button type="button" class="btn small" data-invoice-email>Email PDF</button><button type="button" class="btn small" data-invoice-print>Print</button></div><button type="button" class="invoice-preview-close" aria-label="Close invoice preview">×</button></div><div class="invoice-preview-document"></div></aside>');
     panel = document.getElementById('invoicePreviewPanel');
     document.getElementById('invoicePreviewOverlay').addEventListener('click', closeInvoicePreview);
     panel.querySelector('.invoice-preview-close').addEventListener('click', closeInvoicePreview);
+    panel.querySelector('[data-invoice-pdf]')?.addEventListener('click', () => {
+      const no = panel.dataset.invoiceNumber;
+      const cid = clientId();
+      if (!no || !cid) return;
+      window.open('/books/pdf/invoice?client=' + encodeURIComponent(cid) + '&number=' + encodeURIComponent(no), '_blank');
+    });
+    panel.querySelector('[data-invoice-email]')?.addEventListener('click', () => {
+      const no = panel.dataset.invoiceNumber;
+      const cid = clientId();
+      if (!no || !cid) return;
+      openCrudDialog('Email Invoice ' + no, '<form id="crudForm" class="form-grid">' +
+        field('Recipient email', textInput('to', '', 'type="email" required placeholder="customer@example.com"')) +
+        field('Subject', textInput('subject', 'Invoice ' + no, 'required')) +
+        '<label style="grid-column:1/-1"><span>Message</span><textarea name="message" rows="4" style="width:100%" placeholder="Optional message (PDF invoice is attached automatically)"></textarea></label>' +
+        '<div class="form-actions"><button type="button" class="btn" data-crud-cancel="1">Cancel</button>' +
+        '<button type="submit" class="btn primary">Send Invoice PDF</button></div></form>');
+      $('crudForm').onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        try {
+          const r = await fetch('/books/email/invoice', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ client: cid, number: no, to: fd.get('to'), subject: fd.get('subject'), message: fd.get('message') || undefined }),
+          });
+          const d = await r.json();
+          if (!r.ok) throw new Error(d.error || r.statusText);
+          closeCrudDialog();
+          showNotice('Invoice ' + no + ' emailed to ' + fd.get('to') + '.', true);
+        } catch (e) { showNotice(e.message || String(e), false); }
+      };
+    });
     panel.querySelector('[data-invoice-print]')?.addEventListener('click', () => {
       const html = panel.querySelector('.invoice-preview-document')?.innerHTML || '';
       const w = window.open('', '_blank', 'width=860,height=960');
@@ -573,6 +605,7 @@ async function openInvoicePreview(number) {
     });
   }
   const version = ++invoicePreviewVersion;
+  panel.dataset.invoiceNumber = number;
   const documentView = panel.querySelector('.invoice-preview-document');
   panel.setAttribute('aria-label', 'Invoice preview');
   documentView.textContent = 'Loading invoice…';
@@ -595,7 +628,16 @@ async function openInvoicePreview(number) {
       '<div class="invoice-preview-totals"><div><span>Subtotal</span><strong>' + amount(invoice.subtotal) + '</strong></div><div><span>Tax</span><strong>' + amount(invoice.tax_total) + '</strong></div><div><span>Total</span><strong>' + amount(invoice.total) + '</strong></div><div class="due"><span>Amount due</span><span>' + (invoice.status === 'draft' ? amount(invoice.total) : amount(invoice.outstanding)) + '</span></div></div>' + (invoice.memo ? '<p>' + esc(invoice.memo) + '</p>' : '') + (template.footer ? '<p style="white-space:pre-wrap;margin-top:30px">' + esc(template.footer) + '</p>' : '');
   } catch (error) { if (version === invoicePreviewVersion) documentView.textContent = 'Could not load invoice: ' + error.message; }
 }
-document.addEventListener('click', (event) => { const button = event.target.closest('[data-invoice-preview]'); if (button) openInvoicePreview(button.dataset.invoicePreview); });
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-invoice-preview]');
+  if (button) openInvoicePreview(button.dataset.invoicePreview);
+  const stmtBtn = event.target.closest('[data-statement-pdf]');
+  if (stmtBtn) {
+    const cid = clientId();
+    const asOf = document.getElementById('to')?.value || todayHK();
+    if (cid) window.open('/books/pdf/statement?client=' + encodeURIComponent(cid) + '&as_of=' + encodeURIComponent(asOf), '_blank');
+  }
+});
 async function openQuotePreview(number) {
   let panel = document.getElementById('invoicePreviewPanel');
   if (!panel) {
@@ -1273,7 +1315,7 @@ async function renderSalesStatements(client) {
     '<label class="ios-field"><span>To</span><input id="stmtTo" type="date" lang="en-CA" value="' + esc(document.getElementById("to")?.value || todayHK()) + '"></label>' +
     '<label class="ios-field"><span>Filter by</span><input id="stmtFilter" placeholder="Contact, email or address"></label></div>' +
     '<div class="ios-actions" style="margin-top:10px"><button type="button" class="btn primary" id="stmtUpdate">Update</button>' +
-    '<button type="button" class="btn" data-ios-noop="print-statements">Print</button>' +
+    '<button type="button" class="btn primary" data-statement-pdf="1">Download Statement PDF</button>' +
     '<button type="button" class="btn" data-ios-noop="email-statements">Email</button></div>' +
     '<p class="ios-note" style="margin-top:10px">Email and print send from your device later. Balances below come from aged receivables.</p></div>';
   const body = rows.length
