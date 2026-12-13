@@ -38,6 +38,10 @@
     "Products and services": "產品與服務",
     "Customers": "客戶",
     "Online payments": "網上收款",
+    "Sales settings": "銷售設定",
+    "Purchases settings": "採購設定",
+    "Purchase settings": "採購設定",
+    "Expense settings": "開支設定",
 
     // --- Purchases Sub-tabs ---
     "Purchases overview": "採購概覽",
