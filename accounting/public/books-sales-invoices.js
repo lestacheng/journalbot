@@ -295,8 +295,14 @@ async function openRecordFiles(kind, record) {
     const data = await request('GET');
     const attachedIds = new Set(data.attached.map(f => f.id));
     const options = data.available.filter(f => !attachedIds.has(f.id));
+    const structured = f => {
+      const read=value=>{try{const rows=JSON.parse(value || '[]');return Array.isArray(rows)?rows:[];}catch{return [];}};
+      const figures=read(f.approved_tax_figures), exceptions=read(f.approved_exceptions);
+      const show=(rows,keys)=>'<ul>'+rows.map(row=>'<li>'+keys.map(key=>row?.[key] ? esc(row[key]) : '').filter(Boolean).join(' · ')+'</li>').join('')+'</ul>';
+      return (figures.length?'<strong>Tax figures</strong>'+show(figures,['label','amount','currency','period','source']):'')+(exceptions.length?'<strong>Exceptions</strong>'+show(exceptions,['description','source','resolution']):'');
+    };
     openCrudDialog('Supporting files', '<p class="dialog-sub">Files must first be uploaded to this client in Files.</p>' +
-      (data.attached.length ? '<ul>' + data.attached.map(f => '<li><button type="button" class="btn" data-file-open="' + esc(f.id) + '" data-file-name="' + esc(f.name) + '" data-file-mime="' + esc(f.mime) + '">' + esc(f.name) + '</button> <button type="button" class="btn" data-unlink-record-file="' + esc(f.id) + '">Remove link</button></li>').join('') + '</ul>' : '<p>No supporting files linked.</p>') +
+      (data.attached.length ? '<ul>' + data.attached.map(f => '<li><button type="button" class="btn" data-file-open="' + esc(f.id) + '" data-file-name="' + esc(f.name) + '" data-file-mime="' + esc(f.mime) + '">' + esc(f.name) + '</button> <button type="button" class="btn" data-unlink-record-file="' + esc(f.id) + '">Remove link</button>' + (f.approved_analysis ? '<details><summary>Approved analysis</summary><p style="white-space:pre-wrap">' + esc(f.approved_analysis) + '</p>'+structured(f)+'</details>' : '') + '</li>').join('') + '</ul>' : '<p>No supporting files linked.</p>') +
       (options.length ? '<label>Link a file <select id="recordFileSelect">' + options.map(f => '<option value="' + esc(f.id) + '">' + esc(f.name) + '</option>').join('') + '</select></label><button type="button" class="btn primary" id="recordFileLink">Link file</button>' : ''), false);
     const body = document.getElementById('booksDialogBody');
     body.querySelectorAll('[data-file-open]').forEach(button => button.addEventListener('click', () => openFilePreview(button)));

@@ -15,6 +15,7 @@ import { loginPage, changePasswordPage, usersPage, whatsappPage } from "./pages.
 import {
   rewriteHeadersForOmb, rewriteHeadersForBooks, proxyHttp, proxyUpgrade,
 } from "./proxy.js";
+import { isSameOriginSafe } from "./csrf.js";
 
 const PORT = Number(process.env.JOURNALBOT_GATEWAY_PORT || 8820);
 const BIND = process.env.JOURNALBOT_GATEWAY_BIND || "127.0.0.1";
@@ -374,22 +375,6 @@ async function handleWhatsapp(req, res) {
   return go("Unknown action.", true);
 }
 
-function isSameOriginSafe(req) {
-  const secFetch = String(req.headers["sec-fetch-site"] || "").toLowerCase();
-  if (secFetch === "cross-site") return false;
-  const origin = String(req.headers["origin"] || "").trim();
-  if (!origin) return true;
-  if (origin === "null") return false;
-  const expectedHost = String(req.headers["x-forwarded-host"] || req.headers["host"] || "").split(",")[0].trim().toLowerCase();
-  if (!expectedHost) return true;
-  try {
-    const o = new URL(origin);
-    return o.host.toLowerCase() === expectedHost;
-  } catch {
-    return false;
-  }
-}
-
 function proxyToUpstream(req, res, kind, session) {
   const target = kind === "books" ? BOOKS_TARGET : OMB_TARGET;
   const headers = kind === "books"
@@ -455,7 +440,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method !== 'POST') return reply(405,{error:'Method not allowed'});
       if (session.user.role !== 'admin') return reply(403,{error:'Admin access required'});
       let data; try { data=JSON.parse(await readBody(req,100000)); } catch {return reply(400,{error:'Invalid request'});}
-      if (!['accounting','crm'].includes(data.area) || typeof data.prompt !== 'string' || data.prompt.length>20000) return reply(400,{error:'Invalid prompt'});
+      if (!['accounting','crm','document_audit'].includes(data.area) || typeof data.prompt !== 'string' || data.prompt.length>20000) return reply(400,{error:'Invalid prompt'});
       await db.run('INSERT INTO ai_prompts(area,prompt) VALUES(?,?) ON CONFLICT(area) DO UPDATE SET prompt=excluded.prompt',data.area,data.prompt);
       return reply(200,{ok:true});
     }

@@ -45,8 +45,55 @@ try {
   assert.equal((await request('api/update_draft_invoice', { client: a, number: 'I1', date: 'bad' })).status, 400);
   assert.equal((await (await fetch(root + 'document-history?' + new URLSearchParams({ client: a, kind: 'invoice', number: 'I1' }))).json()).length, 2);
   await request('api/draft_bill', { client: a, supplier: 'Seller', number: 'B1', date: '2026-01-01', lines: [{ account: '5100', description: 'Rent', amount: 25 }] });
+  assert.equal((await request('api/issue_invoice',{client:a,number:'I1'})).status,200);
+  assert.equal((await request('api/issue_bill',{client:a,number:'B1'})).status,200);
+  const pdfText=async path=>{
+    const response=await fetch(root+path);assert.equal(response.status,200);
+    return execFileSync('pdftotext',['-layout','-','-'],{input:Buffer.from(await response.arrayBuffer())}).toString();
+  };
+  const pl=await pdfText('pdf/report?'+new URLSearchParams({client:a,type:'pl',from:'2026-01-01',to:'2026-01-31'}));
+  assert.match(pl,/Service income/);assert.match(pl,/Rent/);assert.match(pl,/Total Income\s+100\.00/);assert.match(pl,/Total Expenses\s+25\.00/);assert.match(pl,/Net Profit \/ \(Loss\)\s+HKD 75\.00/);
+  const bs=await pdfText('pdf/report?'+new URLSearchParams({client:a,type:'bs',to:'2026-01-31'}));
+  assert.match(bs,/Accounts receivable/);assert.match(bs,/Total Assets\s+100\.00/);assert.match(bs,/Total Liabilities\s+25\.00/);assert.match(bs,/Total Liabilities & Equity\s+HKD 100\.00/);
+  assert.equal((await request('api/record_invoice_payment',{client:a,number:'I1',date:'2026-02-01',amount:40,bank_account:'1010'})).status,200);
+  assert.equal((await request('api/draft_credit_note',{client:a,kind:'sales',number:'CN1',contact:'Buyer',date:'2026-02-05',lines:[{account:'4000',amount:20}]})).status,200);
+  assert.equal((await request('api/issue_credit_note',{client:a,kind:'sales',number:'CN1'})).status,200);
+  assert.equal((await request('api/record_advance',{client:a,kind:'invoice',contact:'Buyer',date:'2026-02-06',amount:10,bank_account:'1010'})).status,200);
+  assert.equal((await request('api/allocate_credit_note',{client:a,kind:'sales',number:'CN1',document:'I1',date:'2026-02-07',amount:20})).status,200);
+  const invoicePdf=await pdfText('pdf/invoice?'+new URLSearchParams({client:a,number:'I1'}));
+  assert.match(invoicePdf,/Less Credits\s+HKD 20\.00/);assert.match(invoicePdf,/Balance Due\s+HKD 40\.00/);
+  assert.equal((await request('api/draft_invoice',{client:a,number:'VOID-LATER',customer:'Buyer',date:'2026-01-03',lines:[{account:'4000',amount:20}]})).status,200);
+  assert.equal((await request('api/issue_invoice',{client:a,number:'VOID-LATER'})).status,200);
+  assert.equal((await request('api/void_invoice',{client:a,number:'VOID-LATER',date:'2026-03-01'})).status,200);
+  const janStatement=await pdfText('pdf/statement?'+new URLSearchParams({client:a,customer:'Buyer',as_of:'2026-01-31'}));
+  const febStatement=await pdfText('pdf/statement?'+new URLSearchParams({client:a,customer:'Buyer',as_of:'2026-02-28'}));
+  assert.match(janStatement,/Total Balance Due\s+HKD 120\.00/);assert.match(janStatement,/VOID-LATER/);assert.match(febStatement,/Total Balance Due\s+HKD 50\.00/);assert.doesNotMatch(febStatement,/CN1/);assert.match(febStatement,/Advance/);
   const line = (await request('api/add_bank_statement_lines', { client: a, lines: [{ date: '2026-01-02', amount: 10 }] })).body.statement_lines[0];
   const file = await (await fetch(root + 'files?client=' + a + '&name=evidence.txt', { method: 'POST', body: 'evidence', headers: { 'content-type': 'text/plain' } })).json();
+  const restricted = {'x-journalbot-user-role':'staff','x-journalbot-user-id':'42','x-journalbot-allowed-clients':String(b)};
+  assert.equal((await fetch(root+'files?client='+a,{headers:restricted})).status,403);
+  assert.equal((await fetch(root+'files/'+file.id,{headers:restricted})).status,403);
+  for (const method of ['PATCH','DELETE','POST']) {
+    const opts={method,headers:{...restricted,'content-type':'application/json'},...(method==='PATCH'?{body:JSON.stringify({name:'forbidden'})}:{})};
+    assert.equal((await fetch(root+'files/'+file.id,opts)).status,403);
+  }
+  assert.equal((await fetch(root+'files?client='+a+'&name=no.txt',{method:'POST',headers:restricted,body:'no'})).status,403);
+  assert.equal((await fetch(root+'files?client=unassigned',{headers:restricted})).status,403);
+  const folder=(await request('file-folders',{name:'Mixed'})).body;
+  assert.equal((await request('files/'+file.id,{client:a,folder:folder.id},'PATCH')).status,200);
+  const bFile=await (await fetch(root+'files?client='+b+'&folder='+folder.id+'&name=allowed.txt',{method:'POST',body:'ok'})).json();
+  assert.equal((await fetch(root+'files/'+bFile.id,{headers:restricted})).status,200);
+  assert.equal((await fetch(root+'files/'+bFile.id,{method:'PATCH',headers:{...restricted,'content-type':'application/json'},body:JSON.stringify({client:a})})).status,403);
+  const filtered=await (await fetch(root+'files?folder='+folder.id,{headers:restricted})).json();
+  assert.deepEqual(filtered.map(f=>f.id),[bFile.id]);
+  assert.equal((await fetch(root+'file-folders/'+folder.id,{method:'DELETE',headers:restricted})).status,403);
+  assert.equal((await fetch(root+'ops/config',{headers:{'x-journalbot-user-role':'staff'}})).status,403);
+  assert.equal((await fetch(root+'ops/config',{headers:{'x-journalbot-user-role':'admin'}})).status,200);
+  const rpc=async(name,args,headers=restricted)=> (await (await fetch(root+'mcp',{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})})).json()).result;
+  assert.deepEqual(JSON.parse((await rpc('list_clients',{})).content[0].text).map(c=>c.id),[b]);
+  assert.equal((await rpc('list_invoices',{client:a})).isError,true);
+  assert.equal((await rpc('record_advance',{client:b,kind:'invoice',contact:'Buyer',date:'2026-01-01',amount:10})).isError,true);
+  assert.equal((await rpc('record_invoice_payment',{client:b,number:'I1',date:'2026-01-01',amount:10})).isError,true);
   for (const [kind, record] of [['invoice', 'I1'], ['bill', 'B1'], ['bank_line', line.id]]) {
     const payload = { client: a, kind, record, file_id: file.id };
     assert.equal((await request('record-files', payload)).status, 200);
@@ -66,7 +113,7 @@ try {
     const restoredDb = await openDb({ schema });
     try {
       assert.equal((await restoredDb.get('SELECT memo FROM documents WHERE client_id=? AND number=?', a, 'I1')).memo, 'Updated');
-      assert.equal((await restoredDb.get('SELECT COUNT(*) AS n FROM document_change_history WHERE client_id=? AND number=?', a, 'I1')).n, 2);
+      assert.equal((await restoredDb.get('SELECT COUNT(*) AS n FROM document_change_history WHERE client_id=? AND number=?', a, 'I1')).n, 4);
       assert.equal((await restoredDb.get('SELECT COUNT(*) AS n FROM record_file_links WHERE client_id=? AND file_id=?', a, file.id)).n, 2);
       assert.equal(readFileSync(join(restored, 'client-files', file.id), 'utf8'), 'evidence');
     } finally { await restoredDb.close(); }

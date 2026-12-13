@@ -111,6 +111,7 @@ export async function buildInvoicePdf({ org, client, invoice }) {
     if (y > 700) { doc.addPage(); y = 56; }
     const total = Number(invoice.total ?? (subtotal + totalTax));
     const paid = Number(invoice.paid ?? 0);
+    const credited = Number(invoice.credited ?? 0);
     const outstanding = Number(invoice.outstanding ?? Math.max(0, total - paid));
 
     const drawTotalRow = (label, value, bold = false) => {
@@ -124,10 +125,9 @@ export async function buildInvoicePdf({ org, client, invoice }) {
     doc.moveTo(350, y - 2).lineTo(547, y - 2).strokeColor("#d1d5db").lineWidth(1).stroke();
     y += 4;
     drawTotalRow("Total", total, true);
-    if (paid > 0) {
-      drawTotalRow("Less Paid", paid);
-      drawTotalRow("Balance Due", outstanding, true);
-    }
+    if (paid > 0) drawTotalRow("Less Paid", paid);
+    if (credited > 0) drawTotalRow("Less Credits", credited);
+    if (paid > 0 || credited > 0) drawTotalRow("Balance Due", outstanding, true);
   });
 }
 
@@ -148,11 +148,11 @@ export async function buildStatementPdf({ org, client, customer, asOf, items, to
     let y = doc.y;
     doc.rect(48, y, 499, 22).fill("#f3f4f6");
     doc.fillColor("#374151").fontSize(9).font("Helvetica-Bold");
-    doc.text("Invoice", 56, y + 6, { width: 110 });
+    doc.text("Document", 56, y + 6, { width: 110 });
     doc.text("Date", 170, y + 6, { width: 75 });
     doc.text("Due Date", 250, y + 6, { width: 75 });
     doc.text("Total", 330, y + 6, { width: 70, align: "right" });
-    doc.text("Paid", 405, y + 6, { width: 65, align: "right" });
+    doc.text("Applied", 405, y + 6, { width: 65, align: "right" });
     doc.text("Balance", 475, y + 6, { width: 66, align: "right" });
     y += 28;
 
@@ -195,7 +195,7 @@ export async function buildFinancialReportPdf({ org, client, title, subtitle, se
       for (const row of sec.rows || []) {
         if (y > 730) { doc.addPage(); y = 56; }
         doc.text(String(row.code || ""), 56, y, { width: 65 });
-        doc.text(String(row.name || ""), 125, y, { width: 320 });
+        doc.text(String(row.account || row.name || ""), 125, y, { width: 320 });
         doc.text(fmtNum(row.amount), 455, y, { width: 84, align: "right" });
         y += 16;
       }

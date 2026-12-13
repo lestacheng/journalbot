@@ -879,8 +879,12 @@ CREATE TABLE IF NOT EXISTS whatsapp_requests (
 
 CREATE TABLE IF NOT EXISTS file_folders (
   id TEXT PRIMARY KEY,
-  name TEXT NOT NULL
+  name TEXT NOT NULL,
+  parent_id TEXT REFERENCES file_folders(id) ON DELETE CASCADE
 );
+ALTER TABLE file_folders ADD COLUMN IF NOT EXISTS parent_id TEXT REFERENCES file_folders(id) ON DELETE CASCADE;
+ALTER TABLE file_folders ADD COLUMN IF NOT EXISTS client_id BIGINT REFERENCES clients(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS file_folders_parent_id_idx ON file_folders(parent_id);
 
 CREATE TABLE IF NOT EXISTS client_files (
   id TEXT PRIMARY KEY,
@@ -902,6 +906,22 @@ CREATE TABLE IF NOT EXISTS record_file_links (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (client_id, record_kind, record_id, file_id)
 );
+
+CREATE TABLE IF NOT EXISTS document_analysis_reviews (
+  id TEXT PRIMARY KEY,
+  client_id BIGINT NOT NULL REFERENCES clients(id),
+  file_id TEXT NOT NULL REFERENCES client_files(id),
+  thread_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','reviewed','approved')),
+  analysis TEXT NOT NULL DEFAULT '',
+  reviewed_by TEXT,
+  record_kind TEXT,
+  record_id BIGINT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE document_analysis_reviews ADD COLUMN IF NOT EXISTS tax_figures TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE document_analysis_reviews ADD COLUMN IF NOT EXISTS exceptions TEXT NOT NULL DEFAULT '[]';
 
 CREATE TABLE IF NOT EXISTS document_change_history (
   id BIGSERIAL PRIMARY KEY,

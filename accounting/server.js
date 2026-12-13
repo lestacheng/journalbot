@@ -1,8 +1,10 @@
 // JournalBot accounting server: MCP endpoint for the bots (/books/mcp) and the Books web page (/books/).
 import { createServer } from "node:http";
-import { readFileSync, mkdirSync, writeFileSync, unlinkSync } from "node:fs";
+import { readFileSync, mkdirSync, writeFileSync, unlinkSync, mkdtempSync, readdirSync, lstatSync, rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { join, dirname } from "node:path";
+import { join, dirname, extname, basename } from "node:path";
+import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { openDb } from "./db.js";
 import { Ledger } from "./ledger.js";
@@ -53,15 +55,10 @@ const ADMIN_ONLY_WRITES = new Set([
   "close_financial_year", "post_opening_balances",
 ]);
 
-// High-impact writes blocked over /books/mcp by default (AI agents may create drafts only).
-// Set JOURNALBOT_MCP_ALLOW_POST=1 to override explicitly.
-const MCP_BLOCKED_WRITES = new Set([
-  "post_journal_entry", "issue_invoice", "issue_bill",
-  "void_invoice", "void_bill", "void_credit_note",
-  "reverse_journal_entry", "delete_client", "delete_contact",
-  "update_org_settings", "update_tax_settings", "publish_tax_return",
-  "rollback_depreciation", "dispose_fixed_asset",
-  "close_financial_year", "post_opening_balances",
+// MCP may read and prepare drafts by default. New write tools are denied unless explicitly allowed.
+const MCP_DRAFT_WRITES = new Set([
+  "draft_journal_entry", "update_draft_entry", "draft_invoice", "update_draft_invoice",
+  "draft_bill", "update_draft_bill", "draft_quote", "draft_purchase_order", "draft_credit_note",
 ]);
 
 function allowedClientsFromReq(req) {
@@ -78,6 +75,23 @@ async function assertClientAllowed(req, clientRef) {
   const c = await ledger.getClient(clientRef);
   if (!allowed.has(c.id)) {
     const err = new Error("Access to this client is not permitted for your account");
+    err.status = 403;
+    throw err;
+  }
+}
+
+async function assertFileAllowed(req, file) {
+  const allowed = allowedClientsFromReq(req);
+  if (!allowed) return;
+  if (!file || file.client_id == null || !allowed.has(Number(file.client_id))) {
+    const err = new Error('Access to this file is not permitted for your account');
+    err.status = 403;
+    throw err;
+  }
+}
+function assertGlobalFoldersAllowed(req) {
+  if (allowedClientsFromReq(req)) {
+    const err = new Error('Folder management is unavailable for restricted accounts');
     err.status = 403;
     throw err;
   }
@@ -127,7 +141,7 @@ createServer(async (req, res) => {
     // --- Operations: Backups, Restore Drill, Scheduled Automation & SMTP (Admin-only) ---
     if (path.startsWith("/ops/")) {
       const actor = actorFromReq(req, "web");
-      if (actor.role !== "admin") return json(res, 403, { error: "Admin access required" });
+      if (actor.actorRole !== "admin") return json(res, 403, { error: "Admin access required" });
       if (path === "/ops/config" && req.method === "GET") {
         const config = await getAllOpsConfig(ledger.db);
         const backups = listBackups(config.backup.backup_dir);
@@ -196,12 +210,13 @@ createServer(async (req, res) => {
       const asOf = String(url.searchParams.get("as_of") || new Date().toISOString().slice(0, 10));
       await assertClientAllowed(req, clientParam);
       const client = await ledger.getClient(clientParam);
-      const [org, invoices] = await Promise.all([
+      const [org, ageing] = await Promise.all([
         callTool(ledger, "get_org_settings", { client: client.id }).catch(() => ({})),
-        callTool(ledger, "list_invoices", { client: client.id, customer, status: "issued" }),
+        callTool(ledger, "receivables_ageing", { client: client.id, as_of: asOf }),
       ]);
-      const items = (invoices || []).filter((d) => Number(d.outstanding || 0) > 0 && (!d.date || d.date <= asOf));
-      const totalOutstanding = items.reduce((s, d) => s + Number(d.outstanding || 0), 0);
+      const groups = (ageing.customers || []).filter(g => !customer || String(g.customer).toLowerCase() === customer.toLowerCase());
+      const items = groups.flatMap(g => g.documents.map(d => ({ ...d, paid: d.outstanding > 0 ? Math.round((Number(d.total) - Number(d.outstanding)) * 100) / 100 : 0 })));
+      const totalOutstanding = Math.round(groups.reduce((sum, g) => sum + Number(g.total || 0), 0) * 100) / 100;
       const buf = await buildStatementPdf({ org, client, customer: customer || "All Customers", asOf, items, totalOutstanding });
       const safeName = `Statement-${(customer || "all").replace(/[^a-zA-Z0-9._-]/g, "_")}.pdf`;
       res.writeHead(200, { "content-type": "application/pdf", "content-disposition": `inline; filename="${safeName}"`, "cache-control": "no-store" });
@@ -220,9 +235,9 @@ createServer(async (req, res) => {
       if (type === "bs") {
         const bs = await callTool(ledger, "balance_sheet", { client: client.id, as_of: to });
         const sections = [
-          { title: "Assets", rows: bs.assets || [], totalLabel: "Total Assets", totalValue: bs.totals?.assets ?? 0 },
-          { title: "Liabilities", rows: bs.liabilities || [], totalLabel: "Total Liabilities", totalValue: bs.totals?.liabilities ?? 0 },
-          { title: "Equity", rows: bs.equity || [], totalLabel: "Total Equity", totalValue: bs.totals?.equity ?? 0 },
+          { title: "Assets", rows: bs.assets || [], totalLabel: "Total Assets", totalValue: bs.total_assets ?? 0 },
+          { title: "Liabilities", rows: bs.liabilities || [], totalLabel: "Total Liabilities", totalValue: bs.total_liabilities ?? 0 },
+          { title: "Equity", rows: bs.equity || [], totalLabel: "Total Equity", totalValue: bs.total_equity ?? 0 },
         ];
         buf = await buildFinancialReportPdf({
           org, client,
@@ -230,22 +245,22 @@ createServer(async (req, res) => {
           subtitle: `As of ${to}`,
           sections,
           summaryRows: [
-            { label: "Total Liabilities & Equity", value: Number(bs.totals?.liabilities || 0) + Number(bs.totals?.equity || 0) },
+            { label: "Total Liabilities & Equity", value: bs.total_liabilities_and_equity ?? 0 },
           ],
         });
         filename = `Balance-Sheet-${to}.pdf`;
       } else {
         const pl = await callTool(ledger, "profit_and_loss", { client: client.id, from, to });
         const sections = [
-          { title: "Income", rows: pl.income || [], totalLabel: "Total Income", totalValue: pl.totals?.income ?? 0 },
-          { title: "Expenses", rows: pl.expense || [], totalLabel: "Total Expenses", totalValue: pl.totals?.expense ?? 0 },
+          { title: "Income", rows: pl.income || [], totalLabel: "Total Income", totalValue: pl.total_income ?? 0 },
+          { title: "Expenses", rows: [...(pl.cost_of_sales || []), ...(pl.expenses || [])], totalLabel: "Total Expenses", totalValue: (pl.total_cost_of_sales || 0) + (pl.total_expenses || 0) },
         ];
         buf = await buildFinancialReportPdf({
           org, client,
           title: "PROFIT & LOSS",
           subtitle: `${from || "Start"} to ${to}`,
           sections,
-          summaryRows: [{ label: "Net Profit / (Loss)", value: pl.totals?.net_profit ?? 0 }],
+          summaryRows: [{ label: "Net Profit / (Loss)", value: pl.net_profit ?? 0 }],
         });
         filename = `Profit-and-Loss-${to}.pdf`;
       }
@@ -299,6 +314,70 @@ createServer(async (req, res) => {
       return json(res, 200, await ledger.db.all("SELECT id, action, actor_name, created_at, before_json, after_json FROM document_change_history WHERE client_id=? AND kind=? AND number=? ORDER BY id DESC", client.id, kind, number));
     }
 
+    if (path === "/document-analysis" && req.method === "GET") {
+      const client = await ledger.getClient(url.searchParams.get("client"));
+      await assertClientAllowed(req, client.id);
+      const rows = await ledger.db.all("SELECT a.*, f.name AS file_name FROM document_analysis_reviews a JOIN client_files f ON f.id=a.file_id WHERE a.client_id=? ORDER BY a.created_at DESC", client.id);
+      return json(res, 200, rows);
+    }
+    if (path === "/document-analysis" && req.method === "POST") {
+      const data = JSON.parse(await readBody(req));
+      const client = await ledger.getClient(data.client);
+      await assertClientAllowed(req, client.id);
+      const file = await ledger.db.get("SELECT id FROM client_files WHERE id=? AND client_id=?", String(data.file_id || ""), client.id);
+      if (!file) return json(res, 400, { error: "The source file must belong to the selected client." });
+      const threadId = String(data.thread_id || "");
+      if (!/^[A-Za-z0-9_-]{1,160}$/.test(threadId)) return json(res, 400, { error: "Invalid conversation" });
+      const id = randomUUID();
+      await ledger.db.run("INSERT INTO document_analysis_reviews(id,client_id,file_id,thread_id) VALUES(?,?,?,?)", id, client.id, file.id, threadId);
+      return json(res, 201, { id });
+    }
+    const analysisMatch = path.match(/^\/document-analysis\/([a-f0-9-]{36})$/);
+    if (analysisMatch && req.method === "PATCH") {
+      const data = JSON.parse(await readBody(req));
+      const item = await ledger.db.get("SELECT * FROM document_analysis_reviews WHERE id=?", analysisMatch[1]);
+      if (!item) return json(res, 404, { error: "Analysis not found" });
+      await assertClientAllowed(req, item.client_id);
+      if (item.status === 'approved') return json(res, 409, { error: "Approved analysis cannot be changed" });
+      const analysis = String(data.analysis || "").trim();
+      if (!analysis || analysis.length > 100000) return json(res, 400, { error: "Enter the reviewed analysis (up to 100,000 characters)" });
+      const cleanRows = (input, keys) => {
+        if (!Array.isArray(input) || input.length > 100) throw Object.assign(new Error('Enter up to 100 entries in each section'), { status: 400 });
+        return input.map(row => {
+          if (!row || typeof row !== 'object' || Array.isArray(row)) throw Object.assign(new Error('Invalid structured entry'), { status: 400 });
+          const result = {};
+          for (const key of keys) {
+            if (row[key] != null && typeof row[key] !== 'string') throw Object.assign(new Error('Structured fields must be text'), { status: 400 });
+            result[key] = String(row[key] || '').trim();
+            if (result[key].length > 2000) throw Object.assign(new Error('A structured field is too long'), { status: 400 });
+          }
+          return result;
+        }).filter(row => Object.values(row).some(Boolean));
+      };
+      const figures = cleanRows(data.tax_figures ?? JSON.parse(item.tax_figures || '[]'), ['label','amount','currency','period','source']);
+      const exceptions = cleanRows(data.exceptions ?? JSON.parse(item.exceptions || '[]'), ['description','source','resolution']);
+      const taxFigures = JSON.stringify(figures), exceptionData = JSON.stringify(exceptions);
+      const actor = actorFromReq(req);
+      if (data.approve) {
+        const kind = String(data.kind || ""), ref = String(data.record || "").trim();
+        let record;
+        if (["invoice", "bill"].includes(kind)) record = await ledger.db.get("SELECT id FROM documents WHERE client_id=? AND kind=? AND number=?", item.client_id, kind, ref);
+        else if (kind === "credit_note") record = await ledger.db.get("SELECT id FROM credit_notes WHERE client_id=? AND number=?", item.client_id, ref);
+        else if (kind === "journal" && /^\d+$/.test(ref)) record = await ledger.db.get("SELECT id FROM journal_entries WHERE client_id=? AND entry_no=?", item.client_id, Number(ref));
+        else if (kind === "bank_line" && /^\d+$/.test(ref)) record = await ledger.db.get("SELECT id FROM bank_statement_lines WHERE client_id=? AND id=?", item.client_id, Number(ref));
+        else if (kind === "asset" && /^\d+$/.test(ref)) record = await ledger.db.get("SELECT id FROM fixed_assets WHERE client_id=? AND id=?", item.client_id, Number(ref));
+        if (!record) return json(res, 400, { error: "Accounting record not found for this client" });
+        await ledger.transaction(async () => {
+          const updated = await ledger.db.run("UPDATE document_analysis_reviews SET analysis=?,tax_figures=?,exceptions=?,status='approved',reviewed_by=?,record_kind=?,record_id=?,updated_at=NOW() WHERE id=? AND status<>'approved'", analysis, taxFigures, exceptionData, actor.actorName, kind, record.id, item.id);
+          if (!updated.changes) throw new Error('Analysis was already approved');
+          await ledger.db.run("INSERT INTO record_file_links(client_id,record_kind,record_id,file_id) VALUES(?,?,?,?) ON CONFLICT DO NOTHING", item.client_id, kind, record.id, item.file_id);
+        });
+        await logActionAudit(item.client_id, "approve_document_analysis", actor, `Approved analysis ${item.id} linked to ${kind} ${ref}`);
+      } else {
+        await ledger.db.run("UPDATE document_analysis_reviews SET analysis=?,tax_figures=?,exceptions=?,status='reviewed',reviewed_by=?,updated_at=NOW() WHERE id=? AND status<>'approved'", analysis, taxFigures, exceptionData, actor.actorName, item.id);
+      }
+      return json(res, 200, { ok: true });
+    }
     if (path === "/record-files" && ["GET", "POST", "DELETE"].includes(req.method)) {
       const data = req.method === "GET" ? Object.fromEntries(url.searchParams) : JSON.parse(await readBody(req));
       await assertClientAllowed(req, data.client);
@@ -313,7 +392,7 @@ createServer(async (req, res) => {
       else return json(res, 400, { error: "Invalid record type or identifier" });
       if (!record) return json(res, 404, { error: "Record not found" });
       if (req.method === "GET") {
-        const attached = await ledger.db.all("SELECT f.id,f.name,f.mime,f.size FROM record_file_links l JOIN client_files f ON f.id=l.file_id WHERE l.client_id=? AND l.record_kind=? AND l.record_id=? ORDER BY f.name", client.id, kind, record.id);
+        const attached = await ledger.db.all("SELECT f.id,f.name,f.mime,f.size, a.analysis AS approved_analysis, a.tax_figures AS approved_tax_figures, a.exceptions AS approved_exceptions FROM record_file_links l JOIN client_files f ON f.id=l.file_id LEFT JOIN LATERAL (SELECT analysis,tax_figures,exceptions FROM document_analysis_reviews a WHERE a.client_id=l.client_id AND a.file_id=l.file_id AND a.record_kind=l.record_kind AND a.record_id=l.record_id AND a.status='approved' ORDER BY a.updated_at DESC LIMIT 1) a ON true WHERE l.client_id=? AND l.record_kind=? AND l.record_id=? ORDER BY f.name", client.id, kind, record.id);
         const available = await ledger.db.all("SELECT id,name,mime,size FROM client_files WHERE client_id=? ORDER BY name", client.id);
         return json(res, 200, { attached, available });
       }
@@ -351,20 +430,36 @@ createServer(async (req, res) => {
       return result.changes ? json(res, 200, { ok: true }) : json(res, 404, { error: "Request not found" });
     }
 
-    if (path === "/file-folders" && req.method === "GET") return json(res, 200, await ledger.db.all("SELECT * FROM file_folders ORDER BY name"));
+    if (path === "/file-folders" && req.method === "GET") {
+      const allowed = allowedClientsFromReq(req);
+      const folders = await ledger.db.all("SELECT * FROM file_folders ORDER BY name");
+      if (!allowed) return json(res, 200, folders);
+      const visible = await ledger.db.all("SELECT DISTINCT folder_id,client_id FROM client_files WHERE folder_id IS NOT NULL");
+      const ids = new Set([...visible.filter(f => allowed.has(Number(f.client_id))).map(f => f.folder_id), ...folders.filter(f => f.client_id != null && allowed.has(Number(f.client_id))).map(f => f.id)]);
+      for (const folder of folders) if (ids.has(folder.id)) { let parent = folder.parent_id; while (parent && !ids.has(parent)) { ids.add(parent); parent = folders.find(f => f.id === parent)?.parent_id; } }
+      return json(res, 200, folders.filter(f => ids.has(f.id)));
+    }
     if (path === "/file-folders" && req.method === "POST") {
+      assertGlobalFoldersAllowed(req);
       const data = JSON.parse(await readBody(req)), name = String(data.name || "").trim().slice(0, 180);
       if (!name) return json(res, 400, { error: "Folder name is required" });
-      const id = randomUUID(); await ledger.db.run("INSERT INTO file_folders(id,name) VALUES(?,?)", id, name); return json(res, 201, { id, name });
+      const parentId = data.parent_id || null;
+      const parent = parentId ? await ledger.db.get("SELECT id,client_id FROM file_folders WHERE id=?", parentId) : null;
+      if (parentId && !parent) return json(res, 400, { error: "Parent folder not found" });
+      const clientId = parent ? parent.client_id : (data.client_id ? Number(data.client_id) : null);
+      if (clientId != null) { await assertClientAllowed(req, clientId); await ledger.getClient(clientId); }
+      const id = randomUUID(); await ledger.db.run("INSERT INTO file_folders(id,name,parent_id,client_id) VALUES(?,?,?,?)", id, name, parentId, clientId); return json(res, 201, { id, name, parent_id: parentId, client_id: clientId });
     }
     const folderMatch = path.match(/^\/file-folders\/([a-f0-9-]{36})$/);
     if (folderMatch && req.method === "PATCH") {
+      assertGlobalFoldersAllowed(req);
       const data = JSON.parse(await readBody(req)), name = String(data.name || "").trim().slice(0, 180);
       if (!name) return json(res, 400, { error: "Folder name is required" });
       const result = await ledger.db.run("UPDATE file_folders SET name=? WHERE id=?", name, folderMatch[1]);
       return result.changes ? json(res, 200, { ok: true }) : json(res, 404, { error: "Folder not found" });
     }
     if (folderMatch && req.method === "DELETE") {
+      assertGlobalFoldersAllowed(req);
       const folderId = folderMatch[1];
       if (!(await ledger.db.get("SELECT id FROM file_folders WHERE id=?", folderId))) return json(res, 404, { error: "Folder not found" });
       await ledger.transaction(async () => {
@@ -376,7 +471,13 @@ createServer(async (req, res) => {
     if (path === "/files" && req.method === "GET") {
       const client = url.searchParams.get("client");
       const folder = url.searchParams.get("folder");
-      if (folder) return json(res, 200, await ledger.db.all("SELECT f.*, c.name AS contact_name FROM client_files f LEFT JOIN whatsapp_contacts c ON c.id=f.contact_id WHERE f.folder_id=? ORDER BY f.created_at DESC", folder));
+      if (folder) {
+        const rows = await ledger.db.all("SELECT f.*, c.name AS contact_name FROM client_files f LEFT JOIN whatsapp_contacts c ON c.id=f.contact_id WHERE f.folder_id=? ORDER BY f.created_at DESC", folder);
+        const allowed = allowedClientsFromReq(req);
+        return json(res, 200, allowed ? rows.filter(f => f.client_id != null && allowed.has(Number(f.client_id))) : rows);
+      }
+      if (client === 'unassigned') { if (allowedClientsFromReq(req)) { const e = new Error('Unassigned files are unavailable for restricted accounts'); e.status = 403; throw e; } }
+      else await assertClientAllowed(req, client);
       const rows = client === "unassigned"
         ? await ledger.db.all("SELECT f.*, c.name AS contact_name FROM client_files f LEFT JOIN whatsapp_contacts c ON c.id=f.contact_id WHERE f.client_id IS NULL AND f.folder_id IS NULL ORDER BY f.created_at DESC")
         : await ledger.db.all("SELECT f.*, c.name AS contact_name FROM client_files f LEFT JOIN whatsapp_contacts c ON c.id=f.contact_id WHERE f.client_id = ? AND f.folder_id IS NULL ORDER BY f.created_at DESC", Number(client));
@@ -385,8 +486,11 @@ createServer(async (req, res) => {
     if (path === "/files" && req.method === "POST") {
       const client = url.searchParams.get("client");
       const folderId = url.searchParams.get("folder") || null;
-      if (folderId && !(await ledger.db.get("SELECT id FROM file_folders WHERE id=?", folderId))) return json(res, 400, { error: "Unknown folder" });
-      const clientId = client && client !== "unassigned" ? Number(client) : null;
+      const destination = folderId ? await ledger.db.get("SELECT id,client_id FROM file_folders WHERE id=?", folderId) : null;
+      if (folderId && !destination) return json(res, 400, { error: "Unknown folder" });
+      const clientId = destination?.client_id ?? (client && client !== "unassigned" ? Number(client) : null);
+      if (clientId == null) { if (allowedClientsFromReq(req)) { const e = new Error('Unassigned files are unavailable for restricted accounts'); e.status = 403; throw e; } }
+      else await assertClientAllowed(req, clientId);
       if (clientId !== null && (!Number.isSafeInteger(clientId) || !(await ledger.db.get("SELECT id FROM clients WHERE id=?", clientId)))) return json(res, 400, { error: "Unknown client" });
       const name = String(url.searchParams.get("name") || "file").replace(/[\\/\x00-\x1f]/g, "_").slice(0, 180);
       const chunks = []; let size = 0;
@@ -400,14 +504,108 @@ createServer(async (req, res) => {
       catch (error) { unlinkSync(join(fileDir, id)); throw error; }
       return json(res, 201, { id, name, size, client_id: clientId, source });
     }
+    if (path === "/files" && req.method === "DELETE") {
+      const data = JSON.parse(await readBody(req));
+      const ids = [...new Set(Array.isArray(data.ids) ? data.ids.map(String) : [])];
+      if (!ids.length || ids.length > 500 || ids.some(id => !/^[a-f0-9-]{36}$/.test(id))) return json(res, 400, { error: "Select between 1 and 500 valid files" });
+      const files = [];
+      for (const id of ids) {
+        const file = await ledger.db.get("SELECT id,client_id FROM client_files WHERE id=?", id);
+        if (!file) return json(res, 404, { error: "One or more files were not found. Nothing was deleted." });
+        await assertFileAllowed(req, file);
+        if (await ledger.db.get("SELECT 1 FROM record_file_links WHERE file_id=? LIMIT 1", id)) return json(res, 409, { error: "One or more files are linked to records. Remove those links before deleting." });
+        files.push(file);
+      }
+      await ledger.transaction(async () => { for (const file of files) await ledger.db.run("DELETE FROM client_files WHERE id=?", file.id); });
+      for (const file of files) { try { unlinkSync(join(fileDir, file.id)); } catch (error) { if (error.code !== "ENOENT") throw error; } }
+      return json(res, 200, { ok: true, deleted: files.length });
+    }
+    if (path === "/file-archives" && req.method === "POST") {
+      assertGlobalFoldersAllowed(req);
+      const archiveName = String(url.searchParams.get("name") || "archive.zip").replace(/[\\/\x00-\x1f]/g, "_").slice(0, 180);
+      if (extname(archiveName).toLowerCase() !== ".zip") return json(res, 400, { error: "Choose a ZIP file to extract" });
+      const chunks = []; let size = 0;
+      for await (const chunk of req) { size += chunk.length; if (size > 20 * 1024 * 1024) return json(res, 413, { error: "ZIP file exceeds 20 MB" }); chunks.push(chunk); }
+      if (!size) return json(res, 400, { error: "ZIP file is empty" });
+      const workDir = mkdtempSync(join(tmpdir(), "journalbot-zip-"));
+      const zipPath = join(workDir, "archive.zip"), extractDir = join(workDir, "contents");
+      mkdirSync(extractDir);
+      const createdFiles = [];
+      try {
+        writeFileSync(zipPath, Buffer.concat(chunks), { mode: 0o600 });
+        const extractScript = [
+          "import json, os, pathlib, stat, sys, zipfile",
+          "archive, destination = sys.argv[1], pathlib.Path(sys.argv[2]).resolve()",
+          "with zipfile.ZipFile(archive) as z:",
+          "  entries = [i for i in z.infolist() if not i.is_dir()]",
+          "  if len(entries) > 1000: raise ValueError('ZIP contains more than 1000 files')",
+          "  if sum(i.file_size for i in entries) > 100 * 1024 * 1024: raise ValueError('ZIP expands beyond 100 MB')",
+          "  names = set()",
+          "  for info in entries:",
+          "    name = info.filename.replace('\\\\', '/')",
+          "    parts = pathlib.PurePosixPath(name).parts",
+          "    mode = (info.external_attr >> 16) & 0xffff",
+          "    if not name or name.startswith('/') or any(p in ('', '.', '..') for p in parts) or ':' in parts[0]: raise ValueError('ZIP contains an unsafe file path')",
+          "    if stat.S_ISLNK(mode): raise ValueError('ZIP links are not supported')",
+          "    target = (destination / pathlib.Path(*parts)).resolve()",
+          "    if destination not in target.parents: raise ValueError('ZIP contains an unsafe file path')",
+          "    if target in names: raise ValueError('ZIP contains duplicate file paths')",
+          "    names.add(target)",
+          "  output = []",
+          "  for info in entries:",
+          "    parts = pathlib.PurePosixPath(info.filename.replace('\\\\', '/')).parts",
+          "    target = destination / pathlib.Path(*parts)",
+          "    target.parent.mkdir(parents=True, exist_ok=True)",
+          "    with z.open(info) as src, target.open('xb') as dst:",
+          "      while True:",
+          "        block = src.read(1024 * 1024)",
+          "        if not block: break",
+          "        dst.write(block)",
+          "    output.append(str(target))",
+          "print(json.dumps(output))",
+        ].join("\n");
+        const extracted = JSON.parse(execFileSync("python3", ["-c", extractScript, zipPath, extractDir], { encoding: "utf8", timeout: 120000, maxBuffer: 2 * 1024 * 1024 }));
+        if (!extracted.length) return json(res, 400, { error: "The ZIP contains no files" });
+        const entries = extracted.map((filePath) => {
+          const info = lstatSync(filePath);
+          if (!info.isFile() || info.isSymbolicLink()) throw new Error("ZIP contains an unsupported file type");
+          return { filePath, size: info.size, originalName: filePath.slice(extractDir.length + 1).split(/[\\/]/).pop() };
+        });
+        const usedNames = new Set();
+        for (const entry of entries) {
+          let safeName = entry.originalName.replace(/[\\/\x00-\x1f]/g, "_").slice(0, 180) || "file";
+          if (usedNames.has(safeName)) { const ext = extname(safeName), stem = safeName.slice(0, safeName.length - ext.length); let n = 2; while (usedNames.has(`${stem} (${n})${ext}`)) n++; safeName = `${stem} (${n})${ext}`; }
+          usedNames.add(safeName); entry.name = safeName;
+        }
+        const folderName = basename(archiveName, extname(archiveName)).trim().slice(0, 180) || "Extracted files";
+        const folderId = randomUUID();
+        await ledger.transaction(async () => {
+          await ledger.db.run("INSERT INTO file_folders(id,name) VALUES(?,?)", folderId, folderName);
+          for (const entry of entries) {
+            const id = randomUUID(), data = readFileSync(entry.filePath), mime = "application/octet-stream";
+            writeFileSync(join(fileDir, id), data, { mode: 0o600 }); createdFiles.push(id);
+            await ledger.db.run("INSERT INTO client_files(id,client_id,name,mime,size,source,folder_id) VALUES(?,NULL,?,?,?,'portal',?)", id, entry.name, mime, entry.size, folderId);
+          }
+        });
+        return json(res, 201, { folder: { id: folderId, name: folderName }, count: entries.length });
+      } catch (error) {
+        for (const id of createdFiles) { try { unlinkSync(join(fileDir, id)); } catch {} }
+        if (error.status) throw error;
+        return json(res, 400, { error: error.message?.includes("python3") ? "ZIP extraction is unavailable on this server" : error.stderr?.toString().trim() || error.message || "Could not extract ZIP" });
+      } finally { rmSync(workDir, { recursive: true, force: true }); }
+    }
     const fileMatch = path.match(/^\/files\/([a-f0-9-]{36})$/);
     if (fileMatch && req.method === "GET") {
       const file = await ledger.db.get("SELECT * FROM client_files WHERE id=?", fileMatch[1]);
       if (!file) return json(res, 404, { error: "File not found" });
+      await assertFileAllowed(req, file);
       res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`, "x-content-type-options": "nosniff", "cache-control": "no-store" });
       return res.end(readFileSync(join(fileDir, file.id)));
     }
     if (fileMatch && req.method === "PATCH") {
+      const existing = await ledger.db.get("SELECT client_id FROM client_files WHERE id=?", fileMatch[1]);
+      if (!existing) return json(res, 404, { error: "File not found" });
+      await assertFileAllowed(req, existing);
       const data = JSON.parse(await readBody(req));
       if (Object.prototype.hasOwnProperty.call(data, "name")) {
         const name = String(data.name || "").trim().replace(/[\\/\x00-\x1f]/g, "_").slice(0, 180);
@@ -416,8 +614,11 @@ createServer(async (req, res) => {
         return result.changes ? json(res, 200, { ok: true }) : json(res, 404, { error: "File not found" });
       }
       const folderId = data.folder || null;
-      if (folderId && !(await ledger.db.get("SELECT id FROM file_folders WHERE id=?", folderId))) return json(res, 400, { error: "Unknown folder" });
-      const clientId = data.client === null ? null : Number(data.client);
+      const destination = folderId ? await ledger.db.get("SELECT id,client_id FROM file_folders WHERE id=?", folderId) : null;
+      if (folderId && !destination) return json(res, 400, { error: "Unknown folder" });
+      const clientId = destination?.client_id ?? (data.client === null ? null : Number(data.client));
+      if (clientId == null) { if (allowedClientsFromReq(req)) { const e = new Error('Unassigned files are unavailable for restricted accounts'); e.status = 403; throw e; } }
+      else await assertClientAllowed(req, clientId);
       if (clientId !== null && (!Number.isSafeInteger(clientId) || !(await ledger.db.get("SELECT id FROM clients WHERE id=?", clientId)))) return json(res, 400, { error: "Unknown client" });
       if (await ledger.db.get("SELECT 1 FROM record_file_links WHERE file_id=? AND (client_id IS DISTINCT FROM ?) LIMIT 1", fileMatch[1], clientId)) return json(res, 409, { error: "Remove this file from linked records before moving it to another client." });
       const result = await ledger.db.run("UPDATE client_files SET client_id=?, folder_id=? WHERE id=?", clientId, folderId, fileMatch[1]);
@@ -426,13 +627,15 @@ createServer(async (req, res) => {
     if (fileMatch && req.method === "POST") {
       const f = await ledger.db.get("SELECT * FROM client_files WHERE id=?", fileMatch[1]);
       if (!f) return json(res, 404, { error: "File not found" });
+      await assertFileAllowed(req, f);
       const id = randomUUID(); writeFileSync(join(fileDir, id), readFileSync(join(fileDir, f.id)), { mode: 0o600 });
       try { await ledger.db.run("INSERT INTO client_files(id,client_id,name,mime,size,source,contact_id,folder_id) VALUES(?,?,?,?,?,?,?,?)", id, f.client_id, "Copy of " + f.name, f.mime, f.size, f.source, f.contact_id, f.folder_id); } catch (e) { unlinkSync(join(fileDir, id)); throw e; }
       return json(res, 201, { id });
     }
     if (fileMatch && req.method === "DELETE") {
-      const file = await ledger.db.get("SELECT id FROM client_files WHERE id=?", fileMatch[1]);
+      const file = await ledger.db.get("SELECT id,client_id FROM client_files WHERE id=?", fileMatch[1]);
       if (!file) return json(res, 404, { error: "File not found" });
+      await assertFileAllowed(req, file);
       if (await ledger.db.get("SELECT 1 FROM record_file_links WHERE file_id=? LIMIT 1", fileMatch[1])) return json(res, 409, { error: "Remove this file from linked records before deleting it." });
       try { unlinkSync(join(fileDir, file.id)); } catch (error) { if (error.code !== "ENOENT") throw error; }
       await ledger.db.run("DELETE FROM client_files WHERE id=?", file.id);
@@ -445,16 +648,24 @@ createServer(async (req, res) => {
       const actor = actorFromReq(req, "mcp");
       const allowMcpPost = process.env.JOURNALBOT_MCP_ALLOW_POST === "1";
       const runOne = async (m) => {
-        if (!allowMcpPost && m && m.method === "tools/call" && m.params && MCP_BLOCKED_WRITES.has(m.params.name)) {
-          await logActionAudit(null, `mcp_blocked:${m.params.name}`, actor, JSON.stringify(m.params.arguments || {}).slice(0, 300));
-          return {
-            jsonrpc: "2.0",
-            id: m.id ?? null,
-            result: {
-              isError: true,
-              content: [{ type: "text", text: `Blocked by accounting guardrail: AI agents may create drafts only (${m.params.name} requires human approval in the web UI).` }],
-            },
-          };
+        if (m && m.method === "tools/call" && m.params) {
+          const tool = m.params.name;
+          const args = m.params.arguments || {};
+          const denied = message => ({jsonrpc:"2.0", id:m.id ?? null, result:{isError:true, content:[{type:"text", text:message}]}});
+          if (!allowMcpPost && !REPORTS.has(tool) && !MCP_DRAFT_WRITES.has(tool)) {
+            await logActionAudit(null, `mcp_blocked:${tool}`, actor, "Blocked by MCP write policy");
+            return denied(`Blocked by accounting guardrail: ${tool} requires the web workflow.`);
+          }
+          if (ADMIN_ONLY_WRITES.has(tool) && actor.actorRole && actor.actorRole !== "admin") return denied("Admin access required.");
+          const allowed = allowedClientsFromReq(req);
+          if (allowed) {
+            if (tool === "list_clients") {
+              const clients = await callTool(ledger, tool, args);
+              return {jsonrpc:"2.0",id:m.id ?? null,result:{content:[{type:"text",text:JSON.stringify(clients.filter(c => allowed.has(Number(c.id))),null,2)}]}};
+            }
+            if (args.client == null) return denied("Specify an authorized client.");
+            try { await assertClientAllowed(req, args.client); } catch { return denied("Access to this client is not permitted."); }
+          }
         }
         const r = await handleRpc(ledger, m);
         if (m && m.method === "tools/call" && m.params && WRITES.has(m.params.name) && !(r && r.result && r.result.isError)) {
