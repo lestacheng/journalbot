@@ -91,14 +91,18 @@ async function openHomepageEditor(client, widgets) {
   const list = widgets?.length ? widgets : await api('get_homepage_widgets', { client });
   openCrudDialog('Show and hide widgets', '<form id="crudForm"><div class="ov-widget-list">' +
     list.map((w) => '<label class="ov-widget-row"><input type="checkbox" name="w" value="' + esc(w.widget_id) + '"' + (w.visible ? ' checked' : '') + '><span>' + esc(w.label || w.widget_id) + '</span></label>').join('') +
-    '</div><div class="ios-actions" style="justify-content:flex-end"><button type="button" class="btn" data-crud-cancel="1">Cancel</button><button type="submit" class="btn primary">Done</button></div></form>');
-  document.getElementById('crudForm').onsubmit = async (ev) => {
-    ev.preventDefault();
-    const checked = new Set([...ev.target.querySelectorAll('input[name=w]:checked')].map((i) => i.value));
+    '</div><div class="ios-actions" style="justify-content:flex-end"><button type="button" class="btn primary" data-crud-cancel="1">Done</button></div></form>');
+  const form = document.getElementById('crudForm');
+  const syncWidgets = async () => {
+    const checked = new Set([...form.querySelectorAll('input[name=w]:checked')].map((i) => i.value));
     const payload = list.map((w, i) => ({ widget_id: w.widget_id, visible: checked.has(w.widget_id), sort_order: (i + 1) * 10 }));
-    try { await apiWrite('set_homepage_widgets', { client, widgets: payload }); closeCrudDialog(); showNotice(t('crud.saved'), true); render(); }
-    catch (e) { showNotice(e.message, false); }
+    try {
+      await apiWrite('set_homepage_widgets', { client, widgets: payload });
+      await renderBusinessOverview(client);
+    } catch (e) { showNotice(e.message, false); }
   };
+  form.addEventListener('change', syncWidgets);
+  form.onsubmit = (ev) => { ev.preventDefault(); closeCrudDialog(); };
 }
 
 

@@ -373,7 +373,7 @@
             <h1>${esc(L("概覽", "Overview"))}</h1>
           </div>
           <div class="ios-actions"><div class="ios-actions ios-inv-title-actions">
-            <button type="button" class="btn ov-edit-btn" id="editHomepageBtn">${EDIT_ICON}<span>${esc(L("自訂首頁", "Edit homepage"))}</span></button>
+            <button type="button" class="btn ov-edit-btn" id="editHomepageBtn">${EDIT_ICON}<span>${esc(L("首頁", "Homepage"))}</span></button>
           </div></div>
         </div>
         ${kpis}
