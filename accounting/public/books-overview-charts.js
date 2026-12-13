@@ -377,6 +377,14 @@
         }).then(readJson);
         const frame = document.getElementById("chatFrame");
         if (frame) {
+          let revealed = false;
+          const revealFrame = () => {
+            if (revealed) return;
+            revealed = true;
+            frame.style.transition = "opacity .16s ease";
+            frame.style.opacity = "1";
+          };
+          const safetyTimer = setTimeout(revealFrame, 2800);
           const selectNewThreadInFrame = () => {
             let tries = 0;
             const timer = setInterval(() => {
@@ -388,23 +396,32 @@
                   if (botRow) {
                     botRow.click();
                     clearInterval(timer);
-                    // Step 2: Once JournalBot is active, select the newly created thread
                     let subTries = 0;
                     let menuOpened = false;
                     const subTimer = setInterval(() => {
                       subTries++;
                       try {
-                        // Case A: regular bot sidebar treeitem or activity row
                         const direct = doc.querySelector(`[data-sidebar-activity-row="${CSS.escape(threadId)}"]`);
-                        if (direct) { direct.click(); clearInterval(subTimer); return; }
+                        if (direct) {
+                          direct.click();
+                          clearInterval(subTimer);
+                          clearTimeout(safetyTimer);
+                          setTimeout(revealFrame, 120);
+                          return;
+                        }
                         const matchRow = [...doc.querySelectorAll('[role="treeitem"], [role="menuitem"], [role="option"], [role="listbox"] button, [role="menu"] button, [data-radix-popper-content-wrapper] button, [role="dialog"] button')].find((el) => {
                           if (el.closest("aside") && el.getAttribute("role") !== "treeitem") return false;
                           const txt = (el.textContent || "").trim();
                           const aria = (el.getAttribute("aria-label") || "").trim();
                           return (txt && txt.includes(title)) || (aria && aria.includes(title));
                         });
-                        if (matchRow) { matchRow.click(); clearInterval(subTimer); return; }
-                        // Case B: Chief-of-Staff tile -> open the top header "JournalBot • ..." thread pill (NOT sidebar buttons!)
+                        if (matchRow) {
+                          matchRow.click();
+                          clearInterval(subTimer);
+                          clearTimeout(safetyTimer);
+                          setTimeout(revealFrame, 140);
+                          return;
+                        }
                         if (!menuOpened && subTries >= 2) {
                           const headerBtn =
                             doc.querySelector('main button[aria-label*="threads" i]') ||
@@ -416,18 +433,20 @@
                           if (headerBtn) { headerBtn.click(); menuOpened = true; }
                         }
                       } catch {}
-                      if (subTries >= 28) clearInterval(subTimer);
-                    }, 180);
+                      if (subTries >= 28) { clearInterval(subTimer); revealFrame(); }
+                    }, 120);
                     return;
                   }
                 }
               } catch {}
-              if (tries >= 30) clearInterval(timer);
-            }, 150);
+              if (tries >= 30) { clearInterval(timer); revealFrame(); }
+            }, 120);
           };
+          frame.style.transition = "none";
+          frame.style.opacity = "0";
           frame.onload = selectNewThreadInFrame;
           frame.src = "about:blank";
-          setTimeout(() => { frame.src = "/"; }, 40);
+          setTimeout(() => { frame.src = "/"; }, 30);
         }
         if (typeof selectTab === "function") selectTab("chat");
       } catch (e) {
