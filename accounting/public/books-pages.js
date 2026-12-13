@@ -62,6 +62,15 @@ async function renderBusinessOverview(client) {
   if (billAwait.length) tasks.push(billAwait.length + ' bill(s) awaiting payment');
   const draftJ = (await api('list_journal_entries', { client, status: 'draft', limit: 20 }).catch(() => [])).length;
   if (draftJ) tasks.push(draftJ + ' draft journal(s) to review');
+  if (typeof window.jbRenderRichOverview === 'function') {
+    window.jbRenderRichOverview({
+      main: document.getElementById('main'),
+      client, asOf, currency, pl, ar, ap, banks, cash,
+      invAwait, invOver, billAwait, billOver, paidRecent, expenses, tasks, visible,
+      onEditHomepage: () => openHomepageEditor(client, widgets),
+    });
+    return;
+  }
   const widgetMap = {
     bank: '<article class="widget"><h3>Bank account</h3>' + bankHtml + '</article>',
     invoices_owed: '<article class="widget"><h3>Invoices owed to you</h3><p class="empty">As at ' + esc(asOf) + '</p><div class="widget-metrics"><div><strong>' + moneyText(currency, ar.totals.total) + '</strong><span>Net receivables · ' + invAwait.length + ' invoice(s)</span></div><div class="overdue"><strong>' + moneyText(currency, invOver.reduce((s,d)=>s+Number(d.outstanding||0),0)) + '</strong><span>Overdue invoices · ' + invOver.length + '</span></div></div>' + creditNote(invCredit) + miniBars(invAwait.slice(0,8).map(d=>Number(d.outstanding||0))) + '<p class="page-actions"><button type="button" class="btn" data-jump="invoices">Send invoices</button></p></article>',

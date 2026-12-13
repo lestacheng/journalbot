@@ -1,0 +1,385 @@
+// Rich interactive SVG Charts for Business Overview (zero external CDN deps, iOS card styling, bilingual zh-HK / EN)
+(function () {
+  const esc = (s) => String(s ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+  const isTc = () => typeof language === "undefined" || language !== "en";
+  const L = (tc, en) => (isTc() ? tc : en);
+
+  function fmtShort(n) {
+    const v = Number(n || 0);
+    const abs = Math.abs(v);
+    const sign = v < 0 ? "-" : "";
+    if (abs >= 1e6) return sign + (abs / 1e6).toFixed(1) + "M";
+    if (abs >= 1e3) return sign + (abs / 1e3).toFixed(abs >= 1e4 ? 0 : 1) + "k";
+    return sign + abs.toFixed(0);
+  }
+  function fmtFull(cur, n) {
+    const v = Number(n || 0);
+    const s = Math.abs(v).toLocaleString("en-HK", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return (v < 0 ? "-" : "") + (cur ? cur + " " : "") + s;
+  }
+
+  function ensureOverviewChartStyles() {
+    if (document.getElementById("jb-overview-chart-styles")) return;
+    const s = document.createElement("style");
+    s.id = "jb-overview-chart-styles";
+    s.textContent = `
+      .ov-grid-2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-bottom:16px; }
+      .ov-grid-3 { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; margin-bottom:16px; }
+      @media(max-width:960px){ .ov-grid-2, .ov-grid-3 { grid-template-columns:1fr; } }
+      .ov-chart-card { background:var(--card); border-radius:18px; box-shadow:0 1px 0 rgba(0,0,0,.04), 0 8px 24px rgba(29,36,51,.04); padding:18px 20px; display:flex; flex-direction:column; gap:12px; }
+      .ov-chart-head { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; }
+      .ov-chart-head h3 { margin:0; font-size:15px; font-weight:700; color:var(--ink); }
+      .ov-chart-sub { margin:2px 0 0; font-size:12px; color:var(--muted); }
+      .ov-legend { display:flex; gap:12px; flex-wrap:wrap; align-items:center; font-size:12px; color:var(--muted); }
+      .ov-legend-item { display:inline-flex; align-items:center; gap:5px; }
+      .ov-dot { width:9px; height:9px; border-radius:50%; display:inline-block; flex-shrink:0; }
+      .ov-svg-wrap { position:relative; width:100%; overflow:visible; }
+      .ov-svg-wrap svg { display:block; width:100%; height:auto; overflow:visible; }
+      .ov-bar-rect { transition:opacity .15s ease; cursor:pointer; }
+      .ov-bar-rect:hover { opacity:.82; }
+      .ov-donut-wrap { display:grid; grid-template-columns:168px minmax(0,1fr); gap:18px; align-items:center; }
+      @media(max-width:520px){ .ov-donut-wrap { grid-template-columns:1fr; justify-items:center; } }
+      .ov-breakdown { display:flex; flex-direction:column; gap:10px; width:100%; }
+      .ov-bk-row { display:flex; flex-direction:column; gap:4px; }
+      .ov-bk-top { display:flex; justify-content:space-between; gap:8px; font-size:13px; }
+      .ov-bk-top strong { font-variant-numeric:tabular-nums; white-space:nowrap; }
+      .ov-bk-track { height:8px; border-radius:999px; background:color-mix(in srgb,var(--ink) 7%,transparent); overflow:hidden; }
+      .ov-bk-fill { height:100%; border-radius:999px; transition:width .35s ease; }
+      .ov-empty-chart { display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:175px; border:1px dashed var(--line); border-radius:14px; padding:18px; text-align:center; color:var(--muted); font-size:13px; gap:6px; background:color-mix(in srgb,var(--ink) 1.5%,var(--card)); }
+      .ov-empty-chart strong { color:var(--ink); font-size:14px; }
+      .ov-mini-list { display:flex; flex-direction:column; gap:8px; }
+      .ov-mini-item { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 10px; border-radius:10px; background:color-mix(in srgb,var(--ink) 2.5%,var(--card)); font-size:13px; }
+      .ov-mini-item strong { font-variant-numeric:tabular-nums; white-space:nowrap; }
+      .ov-kpi-sub { margin-top:4px; font-size:12px; color:var(--muted); font-weight:500; }
+      .ov-tooltip { position:fixed; z-index:2000; pointer-events:none; background:#111827; color:#fff; padding:7px 10px; border-radius:8px; font-size:12px; line-height:1.45; box-shadow:0 8px 20px rgba(0,0,0,.22); opacity:0; transition:opacity .12s ease; white-space:nowrap; }
+      .ov-tooltip.on { opacity:1; }
+    `;
+    document.head.appendChild(s);
+  }
+
+  function wireTooltips(root) {
+    let tip = document.getElementById("jbOvTooltip");
+    if (!tip) {
+      tip = document.createElement("div");
+      tip.id = "jbOvTooltip";
+      tip.className = "ov-tooltip";
+      document.body.appendChild(tip);
+    }
+    root.querySelectorAll("[data-ov-tip]").forEach((el) => {
+      el.addEventListener("mouseenter", (ev) => {
+        tip.innerHTML = el.getAttribute("data-ov-tip") || "";
+        tip.classList.add("on");
+        tip.style.left = Math.min(window.innerWidth - 220, ev.clientX + 12) + "px";
+        tip.style.top = Math.max(12, ev.clientY - 38) + "px";
+      });
+      el.addEventListener("mousemove", (ev) => {
+        tip.style.left = Math.min(window.innerWidth - 220, ev.clientX + 12) + "px";
+        tip.style.top = Math.max(12, ev.clientY - 38) + "px";
+      });
+      el.addEventListener("mouseleave", () => tip.classList.remove("on"));
+    });
+  }
+
+  // 1. Monthly Cash Flow Grouped Bar + Net Line SVG Chart
+  function buildCashFlowSvg(series, cur) {
+    const items = (series || []).slice(-8);
+    const hasData = items.some((m) => Math.abs(Number(m.cash_in || 0)) > 0.005 || Math.abs(Number(m.cash_out || 0)) > 0.005);
+    if (!items.length || !hasData) {
+      return `<div class="ov-empty-chart">
+        <strong>${esc(L("暫未有現金流記錄", "No cash movements in this period yet"))}</strong>
+        <span>${esc(L("匯入銀行對帳單或記錄收付款後，將自動繪製每月現金流入／流出圖表。", "Import a bank statement PDF or record payments to see monthly cash flow trends."))}</span>
+      </div>`;
+    }
+    const W = 520, H = 210, padL = 48, padR = 14, padT = 16, padB = 30;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const maxVal = Math.max(1, ...items.flatMap((m) => [Math.abs(Number(m.cash_in || 0)), Math.abs(Number(m.cash_out || 0))]));
+    const yScale = (v) => padT + plotH - (Math.max(0, v) / maxVal) * plotH;
+
+    const gridTicks = [0, 0.25, 0.5, 0.75, 1];
+    const gridLines = gridTicks.map((t) => {
+      const y = (padT + plotH * (1 - t)).toFixed(1);
+      const val = maxVal * t;
+      return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="currentColor" stroke-opacity="0.09" stroke-dasharray="${t === 0 ? "" : "3,3"}"/>
+        <text x="${padL - 8}" y="${Number(y) + 4}" text-anchor="end" font-size="10.5" fill="#6b7280">${esc(fmtShort(val))}</text>`;
+    }).join("");
+
+    const slotW = plotW / items.length;
+    const barW = Math.min(22, Math.max(8, slotW * 0.28));
+    const netPts = [];
+    const bars = items.map((m, i) => {
+      const cx = padL + slotW * i + slotW / 2;
+      const cin = Math.max(0, Number(m.cash_in || 0));
+      const cout = Math.max(0, Number(m.cash_out || 0));
+      const net = cin - cout;
+      const hIn = (cin / maxVal) * plotH;
+      const hOut = (cout / maxVal) * plotH;
+      const yIn = padT + plotH - hIn;
+      const yOut = padT + plotH - hOut;
+      const lbl = String(m.month || m.label || `#${i + 1}`).slice(-7);
+      const tipHtml = esc(`<strong>${lbl}</strong><br>${L("流入", "Cash In")}: ${fmtFull(cur, cin)}<br>${L("流出", "Cash Out")}: ${fmtFull(cur, cout)}<br>${L("淨現金流", "Net")}: ${fmtFull(cur, net)}`);
+      netPts.push(`${cx.toFixed(1)},${yScale(Math.max(0, net)).toFixed(1)}`);
+      return `
+        <g data-ov-tip="${tipHtml}">
+          <rect class="ov-bar-rect" x="${(cx - barW - 2).toFixed(1)}" y="${yIn.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(2, hIn).toFixed(1)}" rx="4" fill="#10b981"/>
+          <rect class="ov-bar-rect" x="${(cx + 2).toFixed(1)}" y="${yOut.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(2, hOut).toFixed(1)}" rx="4" fill="#f59e0b"/>
+          <text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="10.5" fill="#6b7280">${esc(lbl)}</text>
+        </g>`;
+    }).join("");
+
+    const netLine = items.length > 1
+      ? `<polyline fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${netPts.join(" ")}" opacity="0.85"/>`
+      : "";
+
+    return `<div class="ov-svg-wrap"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(L("每月現金流圖表", "Monthly cash flow chart"))}">${gridLines}${bars}${netLine}</svg></div>`;
+  }
+
+  // 2. Profit & Loss Donut Ring + Top Breakdown Bars
+  function buildPnlDonut(pl, cur) {
+    const inc = Math.max(0, Number(pl.total_income || 0));
+    const exp = Math.max(0, Number(pl.total_expenses || 0));
+    const net = Number(pl.net_profit ?? (inc - exp));
+    const total = inc + exp;
+    const margin = inc > 0 ? Math.round((net / inc) * 1000) / 10 : 0;
+
+    const R = 58, C = 2 * Math.PI * R;
+    const incLen = total > 0 ? (inc / total) * C : 0;
+    const expLen = total > 0 ? (exp / total) * C : 0;
+
+    const donutSvg = `
+      <svg viewBox="0 0 156 156" width="156" height="156" role="img" aria-label="${esc(L("收入與支出比例", "Income vs Expenses donut"))}">
+        <circle cx="78" cy="78" r="${R}" fill="none" stroke="#e5e7eb" stroke-width="18"/>
+        ${total > 0 ? `
+          <circle cx="78" cy="78" r="${R}" fill="none" stroke="#10b981" stroke-width="18"
+            stroke-dasharray="${incLen.toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 78 78)"
+            data-ov-tip="${esc(L("總收入", "Total Income") + ": " + fmtFull(cur, inc))}"/>
+          <circle cx="78" cy="78" r="${R}" fill="none" stroke="#f97316" stroke-width="18"
+            stroke-dasharray="${expLen.toFixed(1)} ${C.toFixed(1)}" stroke-dashoffset="${(-incLen).toFixed(1)}" transform="rotate(-90 78 78)"
+            data-ov-tip="${esc(L("總支出", "Total Expenses") + ": " + fmtFull(cur, exp))}"/>
+        ` : ""}
+        <text x="78" y="72" text-anchor="middle" font-size="11" fill="#6b7280">${esc(L("利潤率", "Margin"))}</text>
+        <text x="78" y="92" text-anchor="middle" font-size="18" font-weight="700" fill="${net >= 0 ? "#065f46" : "#b91c1c"}">${total > 0 ? margin + "%" : "—"}</text>
+      </svg>`;
+
+    const maxBar = Math.max(inc, exp, Math.abs(net), 1);
+    const rows = [
+      { label: L("總收入", "Total Income"), val: inc, color: "#10b981" },
+      { label: L("總支出", "Total Expenses"), val: exp, color: "#f97316" },
+      { label: L("淨利潤 / (虧損)", "Net Profit / (Loss)"), val: net, color: net >= 0 ? "#2563eb" : "#ef4444" },
+    ];
+    const barsHtml = `<div class="ov-breakdown">` + rows.map((r) => `
+      <div class="ov-bk-row">
+        <div class="ov-bk-top"><span>${esc(r.label)}</span><strong style="color:${r.val < 0 ? "#b91c1c" : "inherit"}">${esc(fmtFull(cur, r.val))}</strong></div>
+        <div class="ov-bk-track"><div class="ov-bk-fill" style="width:${Math.min(100, (Math.abs(r.val) / maxBar) * 100).toFixed(1)}%;background:${r.color}"></div></div>
+      </div>`).join("") + `</div>`;
+
+    return `<div class="ov-donut-wrap">${donutSvg}${barsHtml}</div>`;
+  }
+
+  // 3. Receivables vs Payables Ageing Grouped Bar Chart
+  function buildAgeingSvg(ar, ap, cur) {
+    const keys = [
+      ["current", L("未到期", "Current")],
+      ["1_30", "1–30d"],
+      ["31_60", "31–60d"],
+      ["61_90", "61–90d"],
+      ["90_plus", "90d+"],
+    ];
+    const arT = ar?.totals || {};
+    const apT = ap?.totals || {};
+    const data = keys.map(([k, lbl]) => ({
+      lbl,
+      arVal: Math.max(0, Number(arT[k] || arT["days_" + k] || 0)),
+      apVal: Math.max(0, Number(apT[k] || apT["days_" + k] || 0)),
+    }));
+    const totalAr = Math.max(0, Number(arT.total || 0));
+    const totalAp = Math.max(0, Number(apT.total || 0));
+    const bucketSum = data.reduce((s, d) => s + d.arVal + d.apVal, 0);
+    // Fallback to single Current bar if API only returned totals.total
+    if (bucketSum === 0 && (totalAr > 0 || totalAp > 0)) {
+      data[0].arVal = totalAr;
+      data[0].apVal = totalAp;
+    }
+    const maxVal = Math.max(1, ...data.flatMap((d) => [d.arVal, d.apVal]));
+    if (totalAr === 0 && totalAp === 0 && bucketSum === 0) {
+      return `<div class="ov-empty-chart">
+        <strong>${esc(L("沒有未清應收或應付賬款", "No open receivables or payables"))}</strong>
+        <span>${esc(L("開立銷售發票或錄入採購賬單後，將自動顯示賬齡分佈。", "Issue invoices or enter bills to track AR/AP ageing buckets here."))}</span>
+      </div>`;
+    }
+    const W = 520, H = 195, padL = 48, padR = 14, padT = 16, padB = 30;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const grid = [0, 0.5, 1].map((t) => {
+      const y = (padT + plotH * (1 - t)).toFixed(1);
+      return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="currentColor" stroke-opacity="0.09" stroke-dasharray="${t === 0 ? "" : "3,3"}"/>
+        <text x="${padL - 8}" y="${Number(y) + 4}" text-anchor="end" font-size="10.5" fill="#6b7280">${esc(fmtShort(maxVal * t))}</text>`;
+    }).join("");
+    const slotW = plotW / data.length;
+    const bw = Math.min(24, slotW * 0.3);
+    const cols = data.map((d, i) => {
+      const cx = padL + slotW * i + slotW / 2;
+      const hAr = (d.arVal / maxVal) * plotH;
+      const hAp = (d.apVal / maxVal) * plotH;
+      const tip = esc(`<strong>${d.lbl}</strong><br>${L("應收賬款 (AR)", "Receivables")}: ${fmtFull(cur, d.arVal)}<br>${L("應付賬款 (AP)", "Payables")}: ${fmtFull(cur, d.apVal)}`);
+      return `<g data-ov-tip="${tip}">
+        <rect class="ov-bar-rect" x="${(cx - bw - 2).toFixed(1)}" y="${(padT + plotH - hAr).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, hAr).toFixed(1)}" rx="4" fill="#2563eb"/>
+        <rect class="ov-bar-rect" x="${(cx + 2).toFixed(1)}" y="${(padT + plotH - hAp).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, hAp).toFixed(1)}" rx="4" fill="#ef4444"/>
+        <text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="10.5" fill="#6b7280">${esc(d.lbl)}</text>
+      </g>`;
+    }).join("");
+    return `<div class="ov-svg-wrap"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(L("應收與應付賬齡圖表", "AR and AP ageing chart"))}">${grid}${cols}</svg></div>`;
+  }
+
+  // 4. Bank & Cash Balances Proportion Bars
+  function buildBankBars(banks, cur) {
+    if (!banks?.length) {
+      return `<div class="ov-empty-chart">
+        <strong>${esc(L("尚未連結銀行結餘", "No bank balances yet"))}</strong>
+        <span>${esc(L("於「會計 → 銀行對賬」匯入 PDF 對帳單即可追蹤結餘。", "Import a PDF statement under Accounting → Bank reconciliation."))}</span>
+      </div>`;
+    }
+    const items = banks.map((b) => ({
+      name: `${b.code} ${b.name}`,
+      bal: Number(b.recon?.balance_per_books || 0),
+    }));
+    const maxAbs = Math.max(1, ...items.map((x) => Math.abs(x.bal)));
+    return `<div class="ov-breakdown">` + items.map((x) => `
+      <div class="ov-bk-row">
+        <div class="ov-bk-top"><span>${esc(x.name)}</span><strong style="color:${x.bal < 0 ? "#b91c1c" : "inherit"}">${esc(fmtFull(cur, x.bal))}</strong></div>
+        <div class="ov-bk-track"><div class="ov-bk-fill" style="width:${Math.min(100, (Math.abs(x.bal) / maxAbs) * 100).toFixed(1)}%;background:${x.bal < 0 ? "#ef4444" : "#0ea5e9"}"></div></div>
+      </div>`).join("") + `</div>`;
+  }
+
+  function renderRichOverview({
+    main, client, asOf, currency, pl, ar, ap, banks, cash,
+    invAwait, invOver, billAwait, billOver, paidRecent, expenses, tasks, visible, onEditHomepage,
+  }) {
+    ensureOverviewChartStyles();
+    if (typeof window.jbAcctEnsureStyles === "function") window.jbAcctEnsureStyles();
+
+    const totalBank = (banks || []).reduce((s, b) => s + Number(b.recon?.balance_per_books || 0), 0);
+    const inc = Number(pl.total_income || 0);
+    const exp = Number(pl.total_expenses || 0);
+    const net = Number(pl.net_profit ?? (inc - exp));
+    const margin = inc > 0 ? ` · ${L("利潤率", "Margin")} ${(net / inc * 100).toFixed(1)}%` : "";
+
+    const kpis = `
+      <div class="ios-tiles">
+        <div class="ios-tile ok" data-jump="pl"><div class="lbl">${esc(L("總收入", "Total Income"))}</div><strong>${esc(fmtFull(currency, inc))}</strong><div class="ov-kpi-sub">${esc(L("點擊查看損益表", "View Profit & Loss"))}</div></div>
+        <div class="ios-tile" data-jump="pl"><div class="lbl">${esc(L("總支出", "Total Expenses"))}</div><strong>${esc(fmtFull(currency, exp))}</strong><div class="ov-kpi-sub">${esc(L("本會計期間", "Selected period"))}</div></div>
+        <div class="ios-tile ${net >= 0 ? "ok" : "overdue"}" data-jump="pl"><div class="lbl">${esc(L("淨利潤 / (虧損)", "Net Profit / (Loss)"))}</div><strong>${esc(fmtFull(currency, net))}</strong><div class="ov-kpi-sub">${esc(L("扣除開支後", "After expenses") + margin)}</div></div>
+        <div class="ios-tile" data-jump="bank"><div class="lbl">${esc(L("銀行及現金結餘", "Bank & Cash Balance"))}</div><strong>${esc(fmtFull(currency, totalBank))}</strong><div class="ov-kpi-sub">${esc((banks || []).length + L(" 個賬戶 · 截至 ", " account(s) · As at ") + asOf)}</div></div>
+      </div>`;
+
+    const chartCards = [];
+    if (visible.has("cash_in_out")) {
+      chartCards.push(`
+        <section class="ov-chart-card">
+          <div class="ov-chart-head">
+            <div>
+              <h3>${esc(L("每月現金流入與流出", "Cash In & Out"))}</h3>
+              <p class="ov-chart-sub">${esc(L("流入：", "In: ") + fmtFull(currency, cash.totals?.cash_in || 0) + " · " + L("流出：", "Out: ") + fmtFull(currency, cash.totals?.cash_out || 0))}</p>
+            </div>
+            <div class="ov-legend">
+              <span class="ov-legend-item"><i class="ov-dot" style="background:#10b981"></i>${esc(L("現金流入", "Cash In"))}</span>
+              <span class="ov-legend-item"><i class="ov-dot" style="background:#f59e0b"></i>${esc(L("現金流出", "Cash Out"))}</span>
+              <span class="ov-legend-item"><i class="ov-dot" style="background:#2563eb"></i>${esc(L("淨額", "Net"))}</span>
+            </div>
+          </div>
+          ${buildCashFlowSvg(cash.series || [], currency)}
+        </section>`);
+    }
+    if (visible.has("profit_loss")) {
+      chartCards.push(`
+        <section class="ov-chart-card">
+          <div class="ov-chart-head">
+            <div>
+              <h3>${esc(L("損益結構與利潤率", "Profit & Loss Breakdown"))}</h3>
+              <p class="ov-chart-sub">${esc(L("截至 ", "As at ") + asOf)}</p>
+            </div>
+            <button type="button" class="btn small" data-jump="pl">${esc(L("損益表", "P&L Report"))}</button>
+          </div>
+          ${buildPnlDonut(pl, currency)}
+        </section>`);
+    }
+    if (visible.has("invoices_owed") || visible.has("bills_to_pay")) {
+      chartCards.push(`
+        <section class="ov-chart-card">
+          <div class="ov-chart-head">
+            <div>
+              <h3>${esc(L("應收與應付賬齡分佈", "Receivables & Payables Ageing"))}</h3>
+              <p class="ov-chart-sub">${esc(L("應收 ", "AR ") + invAwait.length + L(" 筆 (逾期 ", " (") + invOver.length + L(") · 應付 ", " overdue) · AP ") + billAwait.length + L(" 筆 (逾期 ", " (") + billOver.length + L(")", " overdue)"))}</p>
+            </div>
+            <div class="ov-legend">
+              <span class="ov-legend-item"><i class="ov-dot" style="background:#2563eb"></i>${esc(L("應收 (AR)", "Receivables"))}</span>
+              <span class="ov-legend-item"><i class="ov-dot" style="background:#ef4444"></i>${esc(L("應付 (AP)", "Payables"))}</span>
+            </div>
+          </div>
+          ${buildAgeingSvg(ar, ap, currency)}
+        </section>`);
+    }
+    if (visible.has("bank")) {
+      chartCards.push(`
+        <section class="ov-chart-card">
+          <div class="ov-chart-head">
+            <div>
+              <h3>${esc(L("銀行及現金賬戶結餘", "Bank & Cash Accounts"))}</h3>
+              <p class="ov-chart-sub">${esc(L("賬面結餘 · 截至 ", "Book balance · As at ") + asOf)}</p>
+            </div>
+            <button type="button" class="btn small" data-jump="bank">${esc(L("銀行對賬", "Reconcile"))}</button>
+          </div>
+          ${buildBankBars(banks, currency)}
+        </section>`);
+    }
+
+    const lowerCards = [];
+    if (visible.has("tasks")) {
+      lowerCards.push(`
+        <section class="ov-chart-card">
+          <div class="ov-chart-head"><h3>${esc(L("待辦事項", "Tasks"))}</h3></div>
+          ${tasks.length
+            ? `<div class="ov-mini-list">${tasks.map((tk) => `<div class="ov-mini-item"><span>${esc(tk)}</span><span class="ios-badge draft">${esc(L("待處理", "Open"))}</span></div>`).join("")}</div>`
+            : `<p class="muted" style="margin:0;font-size:13px">${esc(L("目前所有項目已處理完畢。", "You are all caught up."))}</p>`}
+        </section>`);
+    }
+    if (visible.has("recent_payments")) {
+      lowerCards.push(`
+        <section class="ov-chart-card">
+          <div class="ov-chart-head"><h3>${esc(L("最近發票收款", "Recent Invoice Payments"))}</h3><button type="button" class="btn small" data-jump="invoices">${esc(L("發票", "Invoices"))}</button></div>
+          ${paidRecent.length
+            ? `<div class="ov-mini-list">${paidRecent.slice(0, 5).map((d) => `<div class="ov-mini-item"><span>${esc(d.number)} · ${esc(d.customer || "")}</span><strong>${esc(fmtFull(currency, d.paid))}</strong></div>`).join("")}</div>`
+            : `<p class="muted" style="margin:0;font-size:13px">${esc(L("尚未有收款記錄。", "No payments recorded yet."))}</p>`}
+        </section>`);
+    }
+    if (visible.has("expenses_review")) {
+      lowerCards.push(`
+        <section class="ov-chart-card">
+          <div class="ov-chart-head"><h3>${esc(L("待覆核報銷", "Expenses to Review"))}</h3><button type="button" class="btn small" data-jump="expenses">${esc(L("管理報銷", "Manage"))}</button></div>
+          ${expenses.length
+            ? `<div class="ov-mini-list">${expenses.slice(0, 5).map((e) => `<div class="ov-mini-item"><span>${esc(e.description || e.date)}</span><strong>${esc(fmtFull(currency, e.amount))}</strong></div>`).join("")}</div>`
+            : `<p class="muted" style="margin:0;font-size:13px">${esc(L("沒有待覆核報銷項目。", "No expenses awaiting review."))}</p>`}
+        </section>`);
+    }
+
+    main.innerHTML = `
+      <div class="ios-sales ios-accounting">
+        <div class="ios-title-row">
+          <div>
+            <h1>${esc(L("業務概覽", "Business Overview"))}</h1>
+            <p class="acct-sub">${esc(L("即時財務摘要、現金流趨勢及應收應付賬齡分析", "Real-time financial highlights, cash flow trends, and AR/AP ageing"))}</p>
+          </div>
+          <div class="ios-actions"><div class="ios-actions ios-inv-title-actions">
+            <button type="button" class="btn" data-jump="hk_statpack">${esc(L("法定報表 & BIR51", "Statutory & BIR51"))}</button>
+            <button type="button" class="btn" id="editHomepageBtn">${esc(L("自訂首頁", "Edit homepage"))}</button>
+          </div></div>
+        </div>
+        ${kpis}
+        ${chartCards.length ? `<div class="ov-grid-2">${chartCards.join("")}</div>` : ""}
+        ${lowerCards.length ? `<div class="ov-grid-3">${lowerCards.join("")}</div>` : ""}
+      </div>`;
+
+    document.getElementById("editHomepageBtn")?.addEventListener("click", onEditHomepage);
+    wireTooltips(main);
+  }
+
+  window.jbRenderRichOverview = renderRichOverview;
+})();
