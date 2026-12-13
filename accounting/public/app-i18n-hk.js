@@ -70,6 +70,9 @@
 
     // --- Accounting & Enterprise Sub-tabs ---
     "Bank accounts": "銀行賬戶",
+    "Doc register": "文件登記冊",
+    "All files": "所有檔案",
+    "Needs review": "需覆核",
     "Conversion Details": "轉換設定",
     "Closing Entry Settings": "年結分錄設定",
     "Lock period through year-end date after posting (prevents backdated edits)": "過賬後鎖定至年結日（防止追溯修改）",

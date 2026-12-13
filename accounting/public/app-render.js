@@ -541,24 +541,31 @@ async function startDocumentAudit(files, title, action, onSuccess, opts = {}) {
     }
   } catch(e){if (opts.stayInPage) throw e; showNotice(e.message||'Could not start analysis.',false);} finally {if (action) action.disabled=false;}
 }
-async function openDocumentReviews(bannerMsg = '') {
+async function openDocumentReviews(bannerMsg = '', opts = {}) {
   const clientId = $('client').value;
   if (!clientId) return showNotice('Select a client first.', false);
   try {
-    const reviews = await fileRequest('document-analysis?client='+encodeURIComponent(clientId),'GET');
+    const allReviews = await fileRequest('document-analysis?client='+encodeURIComponent(clientId),'GET');
+    const singleOnly = Boolean(opts && opts.singleOnly && opts.reviewId);
+    const reviews = singleOnly
+      ? allReviews.filter(r => String(r.id) === String(opts.reviewId))
+      : allReviews;
     document.getElementById('documentReviewOverlay')?.remove();
     const overlay = document.createElement('div'); overlay.id='documentReviewOverlay'; overlay.className='invoice-preview-overlay';
     const panel = document.createElement('aside'); panel.className='invoice-preview-panel file-preview'; panel.setAttribute('role','dialog'); panel.setAttribute('aria-modal','true'); panel.setAttribute('aria-label','Document analysis reviews');
-    panel.innerHTML='<div class="file-preview-toolbar"><strong>Document analysis reviews</strong><button type="button" class="btn small" data-review-close>Close</button></div><div class="file-preview-body">'+(bannerMsg?'<div class="review-banner" role="status">✓ '+esc(bannerMsg)+'</div>':'')+'<div class="review-list-wrap" data-review-list></div><div data-review-detail></div></div>';
+    const titleText = singleOnly && reviews[0] ? reviews[0].file_name : 'Document analysis reviews';
+    panel.innerHTML='<div class="file-preview-toolbar"><strong>'+esc(titleText)+'</strong><button type="button" class="btn small" data-review-close>Close</button></div><div class="file-preview-body">'+(bannerMsg?'<div class="review-banner" role="status">✓ '+esc(bannerMsg)+'</div>':'')+'<div class="review-list-wrap" data-review-list'+(singleOnly?' hidden':'')+'></div><div data-review-detail></div></div>';
     overlay.appendChild(panel); document.body.appendChild(overlay);
     requestAnimationFrame(() => { overlay.classList.add('open'); panel.classList.add('open'); });
     panel.querySelector('[data-review-close]').onclick=()=>overlay.remove();
     const list=panel.querySelector('[data-review-list]'), detail=panel.querySelector('[data-review-detail]');
-    if (!reviews.length) list.textContent='No analyses for this client yet.';
+    if (!reviews.length) { list.hidden=false; list.textContent='No analyses for this client yet.'; }
+    let autoOpenBtn = null;
     for (const item of reviews) {
       const button=document.createElement('button'); button.type='button'; button.className='review-chip';
       button.innerHTML='<span>'+esc(item.file_name)+'</span><span class="review-status-pill '+esc(item.status)+'">'+esc(item.status)+'</span>';
       list.appendChild(button);
+      if (singleOnly || (opts?.reviewId && String(item.id) === String(opts.reviewId))) autoOpenBtn = button;
       button.onclick=async()=>{
         list.querySelectorAll('.review-chip').forEach(b=>b.classList.remove('active'));
         button.classList.add('active');
@@ -665,7 +672,8 @@ async function openDocumentReviews(bannerMsg = '') {
             const msg = approve ? (res?.created ? `Approved & created draft ${res.created.kind} #${res.created.ref} with source PDF linked!` : 'Analysis approved and source linked.') : 'Review saved.';
             overlay.remove();
             showNotice(msg, true);
-            await openDocumentReviews(msg);
+            if (typeof tab !== 'undefined' && tab === 'document_register' && typeof renderDocumentRegisterPage === 'function') renderDocumentRegisterPage(clientId);
+            await openDocumentReviews(msg, opts);
           } catch(e){detail.querySelector('[data-review-message]').textContent=e.message;}
         };
         detail.querySelector('[data-review-save]').onclick=()=>save(false);
@@ -676,6 +684,7 @@ async function openDocumentReviews(bannerMsg = '') {
         };
       };
     }
+    if (autoOpenBtn) autoOpenBtn.click();
   } catch(e) { showNotice(e.message,false); }
 }
 async function openFilePreview(button) {

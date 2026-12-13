@@ -18,26 +18,32 @@
     return `<span class="ios-badge ${cls}">${h(lbl)}</span>`;
   }
 
-  function shell(title, sub, actionsHtml, bodyHtml) {
+  function shell(title, actionsHtml, bodyHtml) {
     if (typeof window.jbAcctEnsureStyles === "function") window.jbAcctEnsureStyles();
     return `<div class="ios-sales ios-accounting">
-      <nav class="ios-crumb" aria-label="Breadcrumb"><button type="button" data-jump="bank_accounts">${h(L("會計", "Accounting"))}</button><span class="sep">›</span><span>${h(title)}</span></nav>
+      <nav class="ios-crumb" aria-label="Breadcrumb"><button type="button" data-jump="files">${h(L("檔案", "Files"))}</button><span class="sep">›</span><span>${h(title)}</span></nav>
       <div class="ios-title-row">
-        <div><h1>${h(title)}</h1>${sub ? `<p class="acct-sub">${h(sub)}</p>` : ""}</div>
+        <div><h1>${h(title)}</h1></div>
         ${actionsHtml ? `<div class="ios-actions"><div class="ios-actions ios-inv-title-actions">${actionsHtml}</div></div>` : ""}
       </div>
       ${bodyHtml}
     </div>`;
   }
 
+  function truncRef(val, maxLen = 38) {
+    const s = String(val || "").trim();
+    if (!s) return "—";
+    return s.length > maxLen ? s.slice(0, maxLen) + "..." : s;
+  }
+
   async function renderDocumentRegisterPage(client) {
     const main = document.getElementById("main");
-    const pageTitle = L("文件登記冊及審計工作台", "Document register & Audit workbench");
+    const pageTitle = L("文件登記冊", "Doc register");
     if (!client) {
-      main.innerHTML = shell(pageTitle, "", "", `<div class="ios-card"><div class="ios-empty"><strong>${h(L("請先選擇客戶", "Select a client first"))}</strong><p>${h(L("選擇會計客戶以檢視文件登記冊及審計異常。", "Choose an accounting client to view its document register and audit exceptions."))}</p></div></div>`);
+      main.innerHTML = shell(pageTitle, "", `<div class="ios-card"><div class="ios-empty"><strong>${h(L("請先選擇客戶", "Select a client first"))}</strong><p>${h(L("選擇會計客戶以檢視文件登記冊及審計異常。", "Choose an accounting client to view its document register and audit exceptions."))}</p></div></div>`);
       return;
     }
-    main.innerHTML = shell(pageTitle, L("正在載入文件登記冊、異常清單及客戶審計規則…", "Loading document register, exception list, and client audit rules…"), "", "");
+    main.innerHTML = shell(pageTitle, "", `<p class="muted">${h(L("正在載入…", "Loading…"))}</p>`);
 
     try {
       const [regRes, rulesRes] = await Promise.all([
@@ -55,38 +61,19 @@
       const rules = rulesRes.rules || {};
       const cur = rulesRes.currency || "HKD";
 
-      const approvedCount = docs.filter((d) => d.status === "approved").length;
-      const needsReviewCount = docs.filter((d) => d.needs_review || d.status !== "approved").length;
-
       const draw = () => {
-        const actions = `
-          <button type="button" class="btn" id="awOpenReviewsBtn">${h(L("AI 分析覆核", "Analysis reviews"))}</button>
-          <button type="button" class="btn primary" data-jump="files">${h(L("開啟檔案庫", "Open Files"))}</button>
-        `;
+        const actions = `<button type="button" class="btn" id="awOpenReviewsBtn">${h(L("所有檔案", "All files"))}</button>`;
         const body = `
-          <div class="ios-tiles cols-5">
-            <div class="ios-tile"><div class="lbl">${h(L("已分析文件", "Analysed Documents"))}</div><strong>${docs.length}</strong></div>
-            <div class="ios-tile ok"><div class="lbl">${h(L("已批核及關聯", "Approved & Linked"))}</div><strong>${approvedCount}</strong></div>
-            <div class="ios-tile"><div class="lbl">${h(L("待處理 / 需覆核", "Pending / Needs Review"))}</div><strong>${needsReviewCount}</strong></div>
-            <div class="ios-tile ${excs.length ? "overdue" : ""}"><div class="lbl">${h(L("異常項目", "Exceptions Logged"))}</div><strong>${excs.length}</strong></div>
-            <div class="ios-tile"><div class="lbl">${h(L("未分析檔案", "Unanalysed Files"))}</div><strong>${unanalysed.length}</strong></div>
-          </div>
-
-          <div class="ios-segment" role="tablist">
-            <button type="button" class="${activeSubTab === "register" ? "on" : ""}" data-aw-tab="register">${h(L("文件登記冊", "Document Register"))} (${docs.length})</button>
-            <button type="button" class="${activeSubTab === "exceptions" ? "on" : ""}" data-aw-tab="exceptions">${h(L("異常與缺漏清單", "Exception List"))} (${excs.length})</button>
-            <button type="button" class="${activeSubTab === "batch" ? "on" : ""}" data-aw-tab="batch">${h(L("批量 AI 佇列", "Batch AI Queue"))} (${unanalysed.length})</button>
-            <button type="button" class="${activeSubTab === "rules" ? "on" : ""}" data-aw-tab="rules">${h(L("審計規則", "Audit Rules"))}</button>
+          <div class="ios-actions ios-inv-actions" role="tablist">
+            <button type="button" class="btn ${activeSubTab === "register" ? "primary" : ""}" data-aw-tab="register">${h(L("文件登記冊", "Doc register"))} (${docs.length})</button>
+            <button type="button" class="btn ${activeSubTab === "exceptions" ? "primary" : ""}" data-aw-tab="exceptions">${h(L("異常與缺漏清單", "Exception List"))} (${excs.length})</button>
+            <button type="button" class="btn ${activeSubTab === "batch" ? "primary" : ""}" data-aw-tab="batch">${h(L("批量 AI 佇列", "Batch AI Queue"))} (${unanalysed.length})</button>
+            <button type="button" class="btn ${activeSubTab === "rules" ? "primary" : ""}" data-aw-tab="rules">${h(L("審計規則", "Audit Rules"))}</button>
           </div>
 
           <div id="awBody"></div>
         `;
-        main.innerHTML = shell(
-          pageTitle,
-          L("追蹤 AI 分類文件、覆核審計異常、執行批量分析及管理客戶審計規則。", "Track AI-classified documents, review audit exceptions, run batch analysis, and manage client audit rules."),
-          actions,
-          body
-        );
+        main.innerHTML = shell(pageTitle, actions, body);
 
         main.querySelector("#awOpenReviewsBtn").onclick = () => {
           if (typeof openDocumentReviews === "function") openDocumentReviews();
@@ -104,7 +91,7 @@
 
       draw();
     } catch (e) {
-      main.innerHTML = shell(pageTitle, "", "", `<div class="ios-card"><div class="ios-card-b"><p class="bad">${h(e.message || String(e))}</p></div></div>`);
+      main.innerHTML = shell(pageTitle, "", `<div class="ios-card"><div class="ios-card-b"><p class="bad">${h(e.message || String(e))}</p></div></div>`);
     }
   }
 
@@ -167,7 +154,7 @@
             <thead><tr>
               <th>Ref ID</th>
               <th>${h(L("類別", "Category"))}</th>
-              <th>${h(L("檔案名稱", "File"))}</th>
+              <th>${h(L("需覆核", "Needs review"))}</th>
               <th>${h(L("狀態", "Status"))}</th>
               <th class="num">${h(L("提取數字", "Figures"))}</th>
               <th class="num">${h(L("異常", "Exceptions"))}</th>
@@ -176,21 +163,28 @@
             </tr></thead>
             <tbody>
               ${filtered.map((d) => `<tr>
-                <td><code>${h(d.ref_id || "—")}</code>${d.needs_review ? ` <span class="ios-badge draft">${h(L("需覆核", "NEEDS_REVIEW"))}</span>` : ""}</td>
+                <td>
+                  <code title="${h(d.ref_id || "")}">${h(truncRef(d.ref_id, 38))}</code>
+                  <span class="acct-desc"><strong>${h(d.file_name)}</strong></span>
+                </td>
                 <td><span class="ios-badge">${h(d.category || "—")}</span></td>
-                <td><strong>${h(d.file_name)}</strong></td>
+                <td>${d.needs_review ? `<span class="ios-badge draft">${h(L("需覆核", "NEEDS_REVIEW"))}</span>` : "—"}</td>
                 <td>${statusBadge(d.status)}</td>
                 <td class="num">${d.figures_count}</td>
                 <td class="num ${d.exceptions_count ? "bad" : ""}">${d.exceptions_count}</td>
                 <td>${d.record_kind ? `${h(d.record_kind)} #${h(d.record_id)}` : "—"}</td>
-                <td class="acct-acts"><div class="row-actions"><button type="button" class="btn small" data-aw-review="1">${h(L("覆核", "Review"))}</button></div></td>
+                <td class="acct-acts"><div class="row-actions"><button type="button" class="btn small" data-aw-review="${h(d.id)}">${h(L("覆核", "Review"))}</button></div></td>
               </tr>`).join("")}
             </tbody>
           </table>
         </div>
       `;
       wrap.querySelectorAll("[data-aw-review]").forEach((b) => {
-        b.onclick = () => { if (typeof openDocumentReviews === "function") openDocumentReviews(); };
+        b.onclick = () => {
+          if (typeof openDocumentReviews === "function") {
+            openDocumentReviews("", { reviewId: b.dataset.awReview, singleOnly: true });
+          }
+        };
       });
     };
 
