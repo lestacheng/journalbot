@@ -699,6 +699,31 @@ createServer(async (req, res) => {
       res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`, "x-content-type-options": "nosniff", "cache-control": "no-store" });
       return res.end(readFileSync(join(fileDir, file.id)));
     }
+    const fileTextMatch = path.match(/^\/files\/([a-f0-9-]{36})\/text$/);
+    if (fileTextMatch && req.method === "GET") {
+      const f = await ledger.db.get("SELECT id,client_id,name,mime FROM client_files WHERE id=?", fileTextMatch[1]);
+      if (!f) return json(res, 404, { error: "File not found" });
+      await assertFileAllowed(req, f);
+      const diskPath = join(fileDir, f.id);
+      const mime = String(f.mime || "").toLowerCase();
+      const isPdf = mime === "application/pdf" || String(f.name || "").toLowerCase().endsWith(".pdf");
+      if (isPdf) {
+        try {
+          const raw = execFileSync("pdftotext", ["-layout", diskPath, "-"], { encoding: "utf8", timeout: 15000, maxBuffer: 5 * 1024 * 1024 });
+          const pages = raw.split("\f").map((p) => p.trim()).filter(Boolean);
+          const numbered = pages.map((p, i) => `--- Page ${i + 1} ---\n${p}`).join("\n\n");
+          const isScanned = numbered.replace(/\s+/g, "").length < 30;
+          return json(res, 200, { id: f.id, name: f.name, pages: pages.length, is_scanned: isScanned, text: numbered.slice(0, 40000) });
+        } catch {
+          return json(res, 200, { id: f.id, name: f.name, pages: 0, is_scanned: true, text: "" });
+        }
+      }
+      if (mime.startsWith("text/") || mime === "application/csv") {
+        const raw = readFileSync(diskPath, "utf8").slice(0, 40000);
+        return json(res, 200, { id: f.id, name: f.name, pages: 1, is_scanned: false, text: raw });
+      }
+      return json(res, 200, { id: f.id, name: f.name, pages: 0, is_scanned: true, text: "" });
+    }
     if (fileMatch && req.method === "PATCH") {
       const existing = await ledger.db.get("SELECT client_id FROM client_files WHERE id=?", fileMatch[1]);
       if (!existing) return json(res, 404, { error: "File not found" });
