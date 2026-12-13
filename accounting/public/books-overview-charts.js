@@ -365,14 +365,20 @@
         }).then(readJson);
         const threadId = created.task?.threadId;
         if (!threadId) throw Error(L("無法建立新對話。", "Could not create a new conversation."));
+        await fetch("/api/bots/" + encodeURIComponent(bot.id) + "/tasks/" + encodeURIComponent(threadId), {
+          method: "POST",
+        }).catch(() => {});
         await fetch("/api/bots/" + encodeURIComponent(bot.id) + "/messages", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ text: raw, threadId, sendId: "home-" + crypto.randomUUID() }),
         }).then(readJson);
-        if (typeof selectTab === "function") selectTab("chat");
         const frame = document.getElementById("chatFrame");
-        if (frame) frame.src = "/?bot=" + encodeURIComponent(bot.id) + "&thread=" + encodeURIComponent(threadId);
+        if (frame) {
+          frame.src = "about:blank";
+          setTimeout(() => { frame.src = "/"; }, 40);
+        }
+        if (typeof selectTab === "function") selectTab("chat");
       } catch (e) {
         if (typeof showNotice === "function") showNotice(e.message || String(e), false);
         if (sendBtn) sendBtn.disabled = false;
