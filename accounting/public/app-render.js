@@ -775,7 +775,10 @@ async function openDocumentReviews(bannerMsg = '', opts = {}) {
           '<div class="review-section"><h3>2. Extracted Tax &amp; Audit Figures</h3><div data-tax-figures></div><button type="button" class="btn small" data-add-figure>+ Add figure</button></div>' +
           '<div class="review-section"><h3>3. Exceptions &amp; Follow-ups</h3><div data-exceptions></div><button type="button" class="btn small" data-add-exception>+ Add exception</button></div>' +
           '<div class="review-section"><h3>4. Accounting Record Action</h3>' +
-          '<div style="display:flex;gap:16px;margin-bottom:10px;font-size:13px"><label style="display:inline-flex;align-items:center;gap:6px;color:var(--ink)"><input type="radio" name="reviewActionMode" value="create" checked style="width:auto;margin:0"> Create new draft record</label><label style="display:inline-flex;align-items:center;gap:6px;color:var(--ink)"><input type="radio" name="reviewActionMode" value="link" style="width:auto;margin:0"> Link to existing record</label></div>' +
+          '<div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:10px;font-size:13px">' +
+          '<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--ink)"><input type="radio" name="reviewActionMode" value="create" checked style="width:auto;margin:0"> ' + esc(language === 'en' ? 'Create new draft record' : '建立新草稿會計記錄') + '</label>' +
+          '<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--ink)"><input type="radio" name="reviewActionMode" value="link" style="width:auto;margin:0"> ' + esc(language === 'en' ? 'Link to existing record' : '關聯至現有會計記錄') + '</label>' +
+          '<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--ink)"><input type="radio" name="reviewActionMode" value="archive" style="width:auto;margin:0"> ' + esc(language === 'en' ? 'Approve & archive only (no entry)' : '僅批核及存檔（無需入賬）') + '</label></div>' +
           '<div data-create-box>' +
           '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:10px">' +
           '<label>Draft type <select data-draft-kind><option value="journal">Draft Manual Journal</option><option value="bill">Draft Bill (AP)</option><option value="invoice">Draft Invoice (AR)</option><option value="asset">Fixed Asset</option></select></label>' +
@@ -834,36 +837,58 @@ async function openDocumentReviews(bannerMsg = '', opts = {}) {
           detail.querySelector('[data-draft-asset-wrap]').style.display=(k==='asset')?'':'none';
         };
         draftKindEl.onchange=syncDraftKind; syncDraftKind();
+        const hasSuggestedAmt = Array.isArray(suggested.lines) && suggested.lines.some((l) => Number(l.debit || 0) > 0 || Number(l.credit || 0) > 0 || Number(l.amount || 0) > 0);
+        if (!hasSuggestedAmt && suggested.kind !== 'asset') {
+          const archRadio = detail.querySelector('input[name="reviewActionMode"][value="archive"]');
+          if (archRadio) archRadio.checked = true;
+        }
         const syncMode=()=>{
           const mode=detail.querySelector('input[name="reviewActionMode"]:checked')?.value||'create';
           detail.querySelector('[data-create-box]').style.display=mode==='create'?'':'none';
           detail.querySelector('[data-link-box]').style.display=mode==='link'?'grid':'none';
-          detail.querySelector('[data-review-approve]').textContent=mode==='create'?'Approve & Create Draft':'Approve & Link';
+          const btn=detail.querySelector('[data-review-approve]');
+          if (btn) {
+            btn.textContent = mode==='create'
+              ? (language==='en' ? 'Approve & Create Draft' : '批核並建立草稿')
+              : mode==='link'
+                ? (language==='en' ? 'Approve & Link' : '批核並關聯')
+                : (language==='en' ? 'Approve & Archive' : '批核並存檔');
+          }
         };
         detail.querySelectorAll('input[name="reviewActionMode"]').forEach(r=>r.onchange=syncMode); syncMode();
 
         if (!text) detail.querySelector('[data-review-message]').textContent='No response is available yet. Return after the chat analysis finishes.';
-        if (item.status==='approved') { detail.querySelectorAll('textarea,input,select,button').forEach(el=>{if(!el.closest('[data-review-close]')) el.disabled=true;}); detail.querySelector('[data-review-message]').textContent='Approved and linked to '+item.record_kind+' #'+item.record_id; }
+        if (item.status==='approved') { detail.querySelectorAll('textarea,input,select,button').forEach(el=>{if(!el.closest('[data-review-close]')) el.disabled=true;}); detail.querySelector('[data-review-message]').textContent = item.record_kind ? ('Approved and linked to '+item.record_kind+' #'+item.record_id) : (language==='en' ? 'Approved & archived (no accounting entry required).' : '已批核並存檔（無需入賬）。'); }
         const collect=container=>[...container.querySelectorAll('.review-structured-row')].map(row=>Object.fromEntries([...row.querySelectorAll('[data-field]')].map(input=>[input.dataset.field,input.value])));
         const readDraft=()=>({kind:draftKindEl.value,date:detail.querySelector('[data-draft-date]').value,contact:detail.querySelector('[data-draft-contact]').value,memo:detail.querySelector('[data-draft-memo]').value,purchase_price:detail.querySelector('[data-draft-price]').value,lines:collect(draftLinesEl)});
         const save=async approve=>{
           const mode=detail.querySelector('input[name="reviewActionMode"]:checked')?.value||'create';
           const payload={analysis:textarea.value,category:detail.querySelector('[data-review-category]').value,ref_id:detail.querySelector('[data-review-ref-id]').value,needs_review:detail.querySelector('[data-review-needs-review]').checked,tax_figures:collect(figures),exceptions:collect(exceptions),suggested_record:readDraft(),approve};
           if (approve && mode==='create') { payload.create_record=true; payload.draft=readDraft(); }
+          else if (approve && mode==='archive') { payload.approve_only=true; }
           else if (approve) { payload.kind=detail.querySelector('[data-review-kind]').value; payload.record=detail.querySelector('[data-review-record]').value; }
           try {
             const res = await fileRequest('document-analysis/'+encodeURIComponent(item.id),'PATCH',payload);
-            const msg = approve ? (res?.created ? `Approved & created draft ${res.created.kind} #${res.created.ref} with source PDF linked!` : 'Analysis approved and source linked.') : 'Review saved.';
+            const msg = approve
+              ? (res?.created ? `Approved & created draft ${res.created.kind} #${res.created.ref} with source PDF linked!` : res?.approved_only ? (language==='en' ? 'Analysis approved & archived (no entry required).' : '已批核並存檔（無需入賬）。') : 'Analysis approved and source linked.')
+              : 'Review saved.';
             overlay.remove();
             showNotice(msg, true);
             if (typeof tab !== 'undefined' && tab === 'document_register' && typeof renderDocumentRegisterPage === 'function') renderDocumentRegisterPage(clientId);
             await openDocumentReviews(msg, opts);
-          } catch(e){detail.querySelector('[data-review-message]').textContent=e.message;}
+          } catch(e){
+            const msgEl = detail.querySelector('[data-review-message]');
+            if (msgEl) { msgEl.className = 'bad'; msgEl.textContent = e.message; }
+          }
         };
         detail.querySelector('[data-review-save]').onclick=()=>save(false);
         detail.querySelector('[data-review-approve]').onclick=()=>{
           const mode=detail.querySelector('input[name="reviewActionMode"]:checked')?.value||'create';
-          const msg=mode==='create'?'Approve this reviewed analysis, create the new draft accounting record, and link the source PDF?':'Approve this reviewed analysis and link its source to the specified record?';
+          const msg=mode==='create'
+            ? 'Approve this reviewed analysis, create the new draft accounting record, and link the source PDF?'
+            : mode==='archive'
+              ? (language==='en' ? 'Approve and archive this analysis without creating an accounting entry?' : '確定批核並存檔此文件分析（不建立會計分錄）？')
+              : 'Approve this reviewed analysis and link its source to the specified record?';
           if(confirm(msg)) save(true);
         };
       };

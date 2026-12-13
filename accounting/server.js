@@ -494,6 +494,14 @@ createServer(async (req, res) => {
         });
         await logActionAudit(item.client_id, "approve_and_create_record", actor, `Approved analysis ${item.id} and created draft ${createdRecord.kind} ${createdRecord.ref}`);
         return json(res, 200, { ok: true, created: createdRecord });
+      } else if (data.approve && data.approve_only) {
+        const updated = await ledger.db.run(
+          "UPDATE document_analysis_reviews SET analysis=?,tax_figures=?,exceptions=?,category=?,ref_id=?,needs_review=?,suggested_record=?,status='approved',reviewed_by=?,updated_at=NOW() WHERE id=? AND status<>'approved'",
+          analysis, taxFigures, exceptionData, category, refId, needsReview, suggestedJson, actor.actorName, item.id
+        );
+        if (!updated.changes) return json(res, 409, { error: "Analysis was already approved" });
+        await logActionAudit(item.client_id, "approve_document_review", actor, `Approved & archived analysis ${item.id} (${category || "unclassified"}, no accounting entry required)`);
+        return json(res, 200, { ok: true, approved_only: true });
       } else if (data.approve) {
         const kind = String(data.kind || ""), ref = String(data.record || "").trim();
         let record;
