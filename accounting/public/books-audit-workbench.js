@@ -265,7 +265,7 @@
 
   function renderBatchTab(container, unanalysed, client) {
     if (!unanalysed.length) {
-      container.innerHTML = `<div class="ios-card"><div class="ios-empty"><strong>${h(L("所有檔案均已完成分析", "All uploaded files are already analysed"))}</strong><p>${h(L("請先在檔案庫上載更多單據或報表，即可在此逐一排隊進行專家 AI 分析。", "Upload more files in Files to queue them here one-by-one with specialist HK CPA prompts."))}</p><button type="button" class="btn primary" data-jump="files">${h(L("前往檔案庫", "Open Files"))}</button></div></div>`;
+      container.innerHTML = `<div class="ios-card"><div class="ios-empty"><strong>${h(L("所有檔案均已完成分析", "All uploaded files are already analysed"))}</strong><p>${h(L("請先在檔案庫上載更多單據或報表，即可在此逐一排隊進行專家 AI 分析。", "Upload more files in Files to queue them here one-by-one with specialist HK CPA prompts."))}</p></div></div>`;
       return;
     }
     container.innerHTML = `

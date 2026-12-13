@@ -321,7 +321,7 @@
         "</div></div>";
     }
     let body;
-    if (!(rules || []).length) body = acctEmpty("No bank rules yet", "Rules suggest coding for unmatched statement lines.", '<button type="button" class="btn primary" data-crud="new-bank-rule">Add rule</button>');
+    if (!(rules || []).length) body = acctEmpty("No bank rules yet", "Rules suggest coding for unmatched statement lines.");
     else if (!list.length) body = acctEmpty("No bank rules match your search", "Try a different name or type, or clear the search.");
     else body = acctTable(acctSortHead("bank_rules", [["name", "Name"], ["type", "Type"], ["priority", "Priority", true], ["status", "Status"], ["", ""]]), rows);
     const bankSel = (banks && banks.length) ? acctSelect("acctRulesBank", "Bank account", banks.map((b) => ({ id: b.code, label: b.code + " " + b.name })), acctCurrentBank()) : "";
@@ -403,7 +403,7 @@
         '<td class="acct-acts">' + acts + "</td></tr>";
     }).join("");
     let body;
-    if (!all.length) body = acctEmpty("No statement lines yet", "Add them from the bank statement.", '<button type="button" class="btn primary" data-crud="add-bank-lines">Add statement lines</button>');
+    if (!all.length) body = acctEmpty("No statement lines yet", "Add them from the bank statement.");
     else if (!list.length) body = acctEmpty("No statement lines match your search", "Try a different description, amount or status, or clear the search.");
     else body = acctTable(acctSortHead("bank", [["date", "Date"], ["desc", "Description"], ["status", "Status"], ["in", "Money in", true], ["out", "Money out", true], ["", ""]]), rows);
 
@@ -627,7 +627,7 @@
         "</div></td></tr>";
     }).join("");
     let body;
-    if (!all.length) body = acctEmpty("No accounts yet", "Add accounts to build your chart of accounts.", '<button type="button" class="btn primary" data-crud="add-account">Add account</button>');
+    if (!all.length) body = acctEmpty("No accounts yet", "Add accounts to build your chart of accounts.");
     else if (!list.length) body = acctEmpty("No accounts match", "Try a different code, name or type, or clear the search.");
     else body = acctTable(acctSortHead("coa", [["code", "Code"], ["name", "Name"], ["type", "Type"], ["subtype", "Sub-type"], ["status", "Status"], ["", ""]]), rows);
     const sel = acctSelect("acctCoaFilter", "Filter accounts by status", [
@@ -677,7 +677,7 @@
         "</div></td></tr>";
     }).join("");
     let body;
-    if (!statusTotal) body = acctEmpty("There are no items to display", filter === "all" ? "Add an asset to start the register." : "Nothing in this status right now.", '<button type="button" class="btn primary" data-crud="new-asset">Add asset</button>');
+    if (!statusTotal) body = acctEmpty("There are no items to display", filter === "all" ? "Add an asset to start the register." : "Nothing in this status right now.");
     else if (!list.length) body = acctEmpty("No assets match your search", "Try a different number or name, or clear the search.");
     else body = acctTable(acctSortHead("fixed_assets", [["number", "Number"], ["name", "Name"], ["status", "Status"], ["date", "Purchase date"], ["cost", "Cost", true], ["dep", "Accum. depreciation", true], ["book", "Book value", true], ["", ""]]), rows);
     const assetTabs = '<nav class="ios-invoice-tabs" aria-label="Fixed asset status">' + ["draft", "registered", "disposed", "all"].map((f) => {
@@ -844,7 +844,7 @@
         '<td class="acct-acts"><div class="row-actions">' + acctJournalActions(e, true) + "</div></td></tr>";
     }).join("");
     let body;
-    if (!statusTotal) body = acctEmpty("There are no items to display", filter === "all" ? "Create a manual journal to adjust the books." : "Nothing in this status right now.", '<button type="button" class="btn primary" data-crud="new-journal">New journal</button>');
+    if (!statusTotal) body = acctEmpty("There are no items to display", filter === "all" ? "Create a manual journal to adjust the books." : "Nothing in this status right now.");
     else if (!list.length) body = acctEmpty("No journals match your search", "Try a different number, narration or status, or clear the search.");
     else body = acctTable(acctSortHead("journal", [["no", "Number"], ["memo", "Narration"], ["date", "Date"], ["status", "Status"], ["amount", "Amount", true], ["", ""]]), rows);
     const sel = acctSelect("acctJournalFilter", "Filter journals by status", [["all", "All"], ["draft", "Draft"], ["posted", "Posted"], ["void", "Discarded"]].map(([f, l]) => ({
@@ -901,7 +901,7 @@
       "<tr><td><strong>" + acctEsc(r.name) + "</strong></td><td>" + acctEsc(every(r)) + '</td><td style="white-space:nowrap">' + acctEsc(acctDate(r.next_date)) + "</td></tr>"
     ).join("");
     let body;
-    if (!all.length) body = acctEmpty("No repeating journals yet", "Schedule journals that are created on a cycle.", '<button type="button" class="btn primary" data-crud="new-repeating" data-kind="journal">Add schedule</button>');
+    if (!all.length) body = acctEmpty("No repeating journals yet", "Schedule journals that are created on a cycle.");
     else if (!list.length) body = acctEmpty("No repeating journals match your search", "Try a different name, or clear the search.");
     else body = acctTable(acctSortHead("repeating_journals", [["name", "Name"], ["every", "Every"], ["next", "Next"]]), rows);
     document.getElementById("main").innerHTML = acctShell(
