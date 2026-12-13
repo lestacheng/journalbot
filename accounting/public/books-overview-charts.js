@@ -367,6 +367,8 @@
         if (!threadId) throw Error(L("無法建立新對話。", "Could not create a new conversation."));
         await fetch("/api/bots/" + encodeURIComponent(bot.id) + "/tasks/" + encodeURIComponent(threadId), {
           method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
         }).catch(() => {});
         await fetch("/api/bots/" + encodeURIComponent(bot.id) + "/messages", {
           method: "POST",
@@ -375,6 +377,28 @@
         }).then(readJson);
         const frame = document.getElementById("chatFrame");
         if (frame) {
+          const selectNewThreadInFrame = () => {
+            let tries = 0;
+            const timer = setInterval(() => {
+              tries++;
+              try {
+                const doc = frame.contentDocument;
+                if (doc) {
+                  const direct = doc.querySelector(`[data-sidebar-activity-row="${CSS.escape(threadId)}"]`);
+                  if (direct) { direct.click(); clearInterval(timer); return; }
+                  const items = [...doc.querySelectorAll('[role="treeitem"], aside button, nav button')];
+                  const match = items.find((el) => {
+                    const txt = (el.textContent || "").trim();
+                    const aria = (el.getAttribute("aria-label") || "").trim();
+                    return (txt && txt.includes(title)) || (aria && aria.includes(title));
+                  });
+                  if (match) { match.click(); clearInterval(timer); return; }
+                }
+              } catch {}
+              if (tries >= 25) clearInterval(timer);
+            }, 150);
+          };
+          frame.onload = selectNewThreadInFrame;
           frame.src = "about:blank";
           setTimeout(() => { frame.src = "/"; }, 40);
         }
