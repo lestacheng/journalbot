@@ -474,8 +474,9 @@ async function startDocumentAudit(files, title, action, onSuccess) {
             const pd = await pr.json();
             const escAttr = value => String(value).replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;');
             for (const pg of (pd.pages || [])) {
+              const imgMime = pg.mime || 'image/jpeg';
               const bin = Uint8Array.from(atob(pg.base64), c => c.charCodeAt(0));
-              const up = await fetch('/api/attachments', { method: 'POST', headers: { 'content-type': 'image/png' }, body: new Blob([bin], { type: 'image/png' }) }).then(readJson);
+              const up = await fetch('/api/attachments', { method: 'POST', headers: { 'content-type': imgMime }, body: new Blob([bin], { type: imgMime }) }).then(readJson);
               if (up.path) {
                 attachments.push('<attached-image path="' + escAttr(up.path) + '" name="' + escAttr(`${name} (page ${pg.page})`) + '" />');
                 rendered = true;
