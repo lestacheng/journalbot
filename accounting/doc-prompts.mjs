@@ -165,9 +165,40 @@ function readZipEntries(buf) {
 const xmlUnescape = (s) =>
   String(s || "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'");
 
+/** Parse xl/styles.xml to find which cell style indices (s="N") use Excel date number formats. */
+function detectDateStyleIndices(files) {
+  const dateStyles = new Set();
+  const stylesXml = files.get("xl/styles.xml")?.toString("utf8") || "";
+  if (!stylesXml) return dateStyles;
+  const customDateFmts = new Set();
+  for (const m of stylesXml.matchAll(/<numFmt\b[^>]*numFmtId="(\d+)"[^>]*formatCode="([^"]+)"/g)) {
+    const id = Number(m[1]), code = m[2].toLowerCase().replace(/"[^"]*"/g, "");
+    if (/[ymd]/.test(code) && !/^[#0.,%\s$-]+$/.test(code)) customDateFmts.add(id);
+  }
+  const xfsMatch = stylesXml.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/);
+  if (!xfsMatch) return dateStyles;
+  let idx = 0;
+  for (const m of xfsMatch[1].matchAll(/<xf\b([^>]*)\/?>/g)) {
+    const fmtId = Number((m[1].match(/\bnumFmtId="(\d+)"/) || [])[1] || 0);
+    if ((fmtId >= 14 && fmtId <= 22) || (fmtId >= 45 && fmtId <= 47) || customDateFmts.has(fmtId)) {
+      dateStyles.add(idx);
+    }
+    idx++;
+  }
+  return dateStyles;
+}
+
+function excelSerialToIso(serial) {
+  const n = Number(serial);
+  if (!Number.isFinite(n) || n < 25569 || n > 60000) return null;
+  const d = new Date(Math.round((n - 25569) * 86400 * 1000));
+  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+}
+
 /** Extract text from an .xlsx workbook in pure Node.js (zero external dependencies). */
 export function extractXlsxText(diskPath, maxChars = 40000) {
   const files = readZipEntries(readFileSync(diskPath));
+  const dateStyles = detectDateStyleIndices(files);
   const shared = [];
   if (files.has("xl/sharedStrings.xml")) {
     const ssXml = files.get("xl/sharedStrings.xml").toString("utf8");
@@ -190,10 +221,17 @@ export function extractXlsxText(diskPath, maxChars = 40000) {
         const attrs = cm[1];
         const body = cm[2];
         const type = (attrs.match(/\bt="([^"]+)"/) || [])[1] || "";
+        const styleIdx = Number((attrs.match(/\bs="(\d+)"/) || [])[1] ?? -1);
         const vMatch = body.match(/<v>([\s\S]*?)<\/v>/);
         let val = "";
         if (vMatch) {
-          val = type === "s" ? (shared[Number(vMatch[1])] ?? vMatch[1]) : xmlUnescape(vMatch[1]);
+          if (type === "s") {
+            val = shared[Number(vMatch[1])] ?? vMatch[1];
+          } else if (!type && dateStyles.has(styleIdx)) {
+            val = excelSerialToIso(vMatch[1]) || xmlUnescape(vMatch[1]);
+          } else {
+            val = xmlUnescape(vMatch[1]);
+          }
         } else {
           const isMatch = body.match(/<is>([\s\S]*?)<\/is>/);
           if (isMatch) val = [...isMatch[1].matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map((t) => xmlUnescape(t[1])).join("");

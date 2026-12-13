@@ -725,6 +725,29 @@ createServer(async (req, res) => {
       await logActionAudit(null, "update_doc_prompt", actor, `${body.reset ? "Reset" : "Updated"} specialist prompt for ${cat}`);
       return json(res, 200, { ok: true, category: cat, prompt: custom[cat] || DEFAULT_DOC_PROMPTS[cat] });
     }
+    const filePagesMatch = path.match(/^\/files\/([a-f0-9-]{36})\/pages$/);
+    if (filePagesMatch && req.method === "GET") {
+      const f = await ledger.db.get("SELECT id,client_id,name,mime FROM client_files WHERE id=?", filePagesMatch[1]);
+      if (!f) return json(res, 404, { error: "File not found" });
+      await assertFileAllowed(req, f);
+      const diskPath = join(fileDir, f.id);
+      const maxPages = Math.min(10, Math.max(1, Number(url.searchParams.get("max") || 6)));
+      const workDir = mkdtempSync(join(tmpdir(), "jb-pdf-pages-"));
+      try {
+        execFileSync("pdftoppm", ["-png", "-r", "150", "-f", "1", "-l", String(maxPages), diskPath, join(workDir, "p")], { timeout: 30000, stdio: "pipe" });
+        const imgs = readdirSync(workDir).filter((n) => n.endsWith(".png")).sort();
+        const pages = imgs.map((img, i) => ({
+          page: i + 1,
+          mime: "image/png",
+          base64: readFileSync(join(workDir, img)).toString("base64"),
+        }));
+        return json(res, 200, { id: f.id, name: f.name, pages });
+      } catch (e) {
+        return json(res, 500, { error: "Could not render PDF pages: " + (e.message || String(e)) });
+      } finally {
+        rmSync(workDir, { recursive: true, force: true });
+      }
+    }
     const fileTextMatch = path.match(/^\/files\/([a-f0-9-]{36})\/text$/);
     if (fileTextMatch && req.method === "GET") {
       const f = await ledger.db.get("SELECT f.id,f.client_id,f.name,f.mime,ff.name AS folder_name FROM client_files f LEFT JOIN file_folders ff ON ff.id=f.folder_id WHERE f.id=?", fileTextMatch[1]);
