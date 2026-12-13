@@ -37,8 +37,9 @@ $('invoiceChatToggle').addEventListener('click', () => { invoiceChatOpen = !invo
       if (pre.dataset.jbHiddenJson) return;
       if (!isAuditJson(pre.textContent)) return;
       pre.dataset.jbHiddenJson = '1';
-      const wrapper = pre.closest('[data-code-block], .code-block') || (pre.parentElement && pre.parentElement.childElementCount <= 2 && /rounded|border|bg-/i.test(pre.parentElement.className || '') ? pre.parentElement : pre);
-      wrapper.style.display = 'none';
+      const parent = pre.parentElement;
+      const isPureCodeCard = parent && parent.tagName === 'DIV' && !parent.querySelector('p, table, ul, ol, h1, h2, h3, h4') && parent.querySelectorAll('pre').length === 1;
+      (isPureCodeCard ? parent : pre).style.display = 'none';
     });
   };
   const attach = () => {
