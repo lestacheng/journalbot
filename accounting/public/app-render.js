@@ -102,6 +102,15 @@ $('invoiceChatToggle').addEventListener('click', () => { invoiceChatOpen = !invo
 
       el.appendChild(summary);
       el.appendChild(rawWrap);
+      // Hide OpenMausBot's built-in "Show full message" / "Show less" toggle inside the same bubble to avoid duplicate links
+      const bubble = el.parentElement;
+      if (bubble) {
+        bubble.querySelectorAll('button').forEach((b) => {
+          if (b === toggleBtn) return;
+          const bt = (b.textContent || '').trim().toLowerCase();
+          if (bt === 'show full message' || bt === 'show less' || bt === 'show more') b.style.display = 'none';
+        });
+      }
     });
   };
   const attach = () => {
