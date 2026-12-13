@@ -922,6 +922,10 @@ CREATE TABLE IF NOT EXISTS document_analysis_reviews (
 );
 ALTER TABLE document_analysis_reviews ADD COLUMN IF NOT EXISTS tax_figures TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE document_analysis_reviews ADD COLUMN IF NOT EXISTS exceptions TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE document_analysis_reviews ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT '';
+ALTER TABLE document_analysis_reviews ADD COLUMN IF NOT EXISTS ref_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE document_analysis_reviews ADD COLUMN IF NOT EXISTS needs_review INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE document_analysis_reviews ADD COLUMN IF NOT EXISTS suggested_record TEXT NOT NULL DEFAULT '{}';
 
 CREATE TABLE IF NOT EXISTS document_change_history (
   id BIGSERIAL PRIMARY KEY,

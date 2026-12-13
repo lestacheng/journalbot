@@ -786,7 +786,7 @@
     } else if (st === "posted" && !e.reversed_by && e.manual_reversal_blocked) {
       h += '<span class="muted" title="' + acctEsc(e.manual_reversal_blocked) + '">Source workflow</span>';
     }
-    h += '<button type="button" class="' + cls + '" data-record-files="journal" data-record="' + acctEsc(e.entry_no) + '" data-label="Journal #' + acctEsc(e.entry_no) + '">Files</button>';
+    h += '<button type="button" class="' + cls + '" data-record-files="journal" data-record-id="' + acctEsc(e.entry_no) + '" data-label="Journal #' + acctEsc(e.entry_no) + '">Files</button>';
     return h;
   }
   function acctJournalStatus(e) {

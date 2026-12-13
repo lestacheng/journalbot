@@ -318,7 +318,7 @@ async function openRecordFiles(kind, record) {
 }
 document.addEventListener('click', event => {
   const button = event.target.closest('[data-record-files]');
-  if (button) openRecordFiles(button.dataset.recordFiles, button.dataset.recordId);
+  if (button) openRecordFiles(button.dataset.recordFiles, button.dataset.recordId || button.dataset.record);
 });
 async function openOverpaymentAllocations(kind, number, id, effectiveDate = todayHK()) {
   try {

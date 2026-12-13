@@ -357,8 +357,99 @@ createServer(async (req, res) => {
       const figures = cleanRows(data.tax_figures ?? JSON.parse(item.tax_figures || '[]'), ['label','amount','currency','period','source']);
       const exceptions = cleanRows(data.exceptions ?? JSON.parse(item.exceptions || '[]'), ['description','source','resolution']);
       const taxFigures = JSON.stringify(figures), exceptionData = JSON.stringify(exceptions);
+      const VALID_CATS = new Set(['','01_STATUTORY','02_BANKING','03_REVENUE','04_EXPENSE','05_PAYROLL','06_FIXED_ASSET','07_PRIOR_YEAR']);
+      const category = String(data.category ?? item.category ?? '').trim();
+      if (!VALID_CATS.has(category)) return json(res, 400, { error: "Invalid document category" });
+      const refId = String(data.ref_id ?? item.ref_id ?? '').trim().slice(0, 120);
+      const needsReview = data.needs_review !== undefined ? (data.needs_review ? 1 : 0) : Number(item.needs_review || 0);
+      const suggestedObj = data.suggested_record !== undefined
+        ? (typeof data.suggested_record === 'string' ? JSON.parse(data.suggested_record || '{}') : (data.suggested_record || {}))
+        : JSON.parse(item.suggested_record || '{}');
+      const suggestedJson = JSON.stringify(suggestedObj && typeof suggestedObj === 'object' ? suggestedObj : {});
       const actor = actorFromReq(req);
-      if (data.approve) {
+      if (data.approve && data.create_record) {
+        const draft = data.draft || {};
+        const kind = String(draft.kind || data.kind || 'journal');
+        if (!['journal', 'bill', 'invoice', 'asset'].includes(kind)) {
+          return json(res, 400, { error: "Draft creation supports journal, bill, invoice, or asset" });
+        }
+        const docDate = String(draft.date || new Date().toISOString().slice(0, 10)).trim();
+        const refTag = refId ? `[${refId}] ` : '';
+        const memo = (refTag + String(draft.memo || `From ${item.file_id}`)).trim().slice(0, 500);
+        const reference = String(draft.reference || refId || '').trim().slice(0, 120);
+        let createdRecord = null;
+        await ledger.transaction(async () => {
+          let recordId = null;
+          let recordRef = '';
+          if (kind === 'journal') {
+            const lines = (Array.isArray(draft.lines) ? draft.lines : [])
+              .map(l => ({
+                account: String(l.account || '').trim(),
+                description: String(l.description || memo).trim(),
+                debit: Number(l.debit || 0) || undefined,
+                credit: Number(l.credit || 0) || undefined,
+              }))
+              .filter(l => l.account && (l.debit > 0 || l.credit > 0));
+            if (lines.length < 2) throw Object.assign(new Error("Enter at least 2 journal lines with accounts and amounts"), { status: 400 });
+            const je = await callTool(ledger, "draft_journal_entry", { client: item.client_id, date: docDate, memo, reference, lines });
+            const row = await ledger.db.get("SELECT id FROM journal_entries WHERE client_id=? AND entry_no=?", item.client_id, je.entry_no);
+            recordId = row.id;
+            recordRef = String(je.entry_no);
+          } else if (kind === 'bill' || kind === 'invoice') {
+            const contactName = String(draft.contact || '').trim();
+            if (!contactName) throw Object.assign(new Error(`Enter a ${kind === 'bill' ? 'supplier' : 'customer'} name`), { status: 400 });
+            const existingContact = await ledger.db.get("SELECT id FROM contacts WHERE client_id=? AND lower(name)=lower(?)", item.client_id, contactName);
+            if (!existingContact) {
+              await callTool(ledger, "add_contact", { client: item.client_id, name: contactName, type: kind === 'bill' ? 'supplier' : 'customer' });
+            }
+            const lines = (Array.isArray(draft.lines) ? draft.lines : [])
+              .map(l => ({
+                account: String(l.account || (kind === 'bill' ? '5300' : '4000')).trim(),
+                description: String(l.description || memo).trim(),
+                amount: Number(l.amount || l.debit || l.credit || 0),
+              }))
+              .filter(l => l.account && l.amount > 0);
+            if (!lines.length) throw Object.assign(new Error("Enter at least 1 line item with an amount > 0"), { status: 400 });
+            const tool = kind === 'bill' ? 'draft_bill' : 'draft_invoice';
+            const docPayload = {
+              client: item.client_id,
+              ...(kind === 'bill' ? { supplier: contactName } : { customer: contactName }),
+              date: docDate,
+              due_date: draft.due_date || undefined,
+              currency: draft.currency || undefined,
+              memo,
+              lines,
+            };
+            const doc = await callTool(ledger, tool, docPayload);
+            const row = await ledger.db.get("SELECT id FROM documents WHERE client_id=? AND kind=? AND number=?", item.client_id, kind, doc.number);
+            recordId = row.id;
+            recordRef = doc.number;
+          } else if (kind === 'asset') {
+            const assetName = String(draft.asset_name || draft.memo || '').trim();
+            const price = Number(draft.purchase_price || 0);
+            if (!assetName || price <= 0) throw Object.assign(new Error("Asset name and purchase price > 0 are required"), { status: 400 });
+            const asset = await callTool(ledger, "add_fixed_asset", {
+              client: item.client_id,
+              name: assetName,
+              code: draft.asset_code || refId || undefined,
+              purchase_date: docDate,
+              purchase_price: price,
+              useful_life_months: Number(draft.useful_life_months || 36),
+            });
+            recordId = asset.id;
+            recordRef = String(asset.id);
+          }
+          const updated = await ledger.db.run(
+            "UPDATE document_analysis_reviews SET analysis=?,tax_figures=?,exceptions=?,category=?,ref_id=?,needs_review=?,suggested_record=?,status='approved',reviewed_by=?,record_kind=?,record_id=?,updated_at=NOW() WHERE id=? AND status<>'approved'",
+            analysis, taxFigures, exceptionData, category, refId, needsReview, suggestedJson, actor.actorName, kind, recordId, item.id
+          );
+          if (!updated.changes) throw new Error('Analysis was already approved');
+          await ledger.db.run("INSERT INTO record_file_links(client_id,record_kind,record_id,file_id) VALUES(?,?,?,?) ON CONFLICT DO NOTHING", item.client_id, kind, recordId, item.file_id);
+          createdRecord = { kind, ref: recordRef, id: recordId };
+        });
+        await logActionAudit(item.client_id, "approve_and_create_record", actor, `Approved analysis ${item.id} and created draft ${createdRecord.kind} ${createdRecord.ref}`);
+        return json(res, 200, { ok: true, created: createdRecord });
+      } else if (data.approve) {
         const kind = String(data.kind || ""), ref = String(data.record || "").trim();
         let record;
         if (["invoice", "bill"].includes(kind)) record = await ledger.db.get("SELECT id FROM documents WHERE client_id=? AND kind=? AND number=?", item.client_id, kind, ref);
@@ -368,13 +459,19 @@ createServer(async (req, res) => {
         else if (kind === "asset" && /^\d+$/.test(ref)) record = await ledger.db.get("SELECT id FROM fixed_assets WHERE client_id=? AND id=?", item.client_id, Number(ref));
         if (!record) return json(res, 400, { error: "Accounting record not found for this client" });
         await ledger.transaction(async () => {
-          const updated = await ledger.db.run("UPDATE document_analysis_reviews SET analysis=?,tax_figures=?,exceptions=?,status='approved',reviewed_by=?,record_kind=?,record_id=?,updated_at=NOW() WHERE id=? AND status<>'approved'", analysis, taxFigures, exceptionData, actor.actorName, kind, record.id, item.id);
+          const updated = await ledger.db.run(
+            "UPDATE document_analysis_reviews SET analysis=?,tax_figures=?,exceptions=?,category=?,ref_id=?,needs_review=?,suggested_record=?,status='approved',reviewed_by=?,record_kind=?,record_id=?,updated_at=NOW() WHERE id=? AND status<>'approved'",
+            analysis, taxFigures, exceptionData, category, refId, needsReview, suggestedJson, actor.actorName, kind, record.id, item.id
+          );
           if (!updated.changes) throw new Error('Analysis was already approved');
           await ledger.db.run("INSERT INTO record_file_links(client_id,record_kind,record_id,file_id) VALUES(?,?,?,?) ON CONFLICT DO NOTHING", item.client_id, kind, record.id, item.file_id);
         });
         await logActionAudit(item.client_id, "approve_document_analysis", actor, `Approved analysis ${item.id} linked to ${kind} ${ref}`);
       } else {
-        await ledger.db.run("UPDATE document_analysis_reviews SET analysis=?,tax_figures=?,exceptions=?,status='reviewed',reviewed_by=?,updated_at=NOW() WHERE id=? AND status<>'approved'", analysis, taxFigures, exceptionData, actor.actorName, item.id);
+        await ledger.db.run(
+          "UPDATE document_analysis_reviews SET analysis=?,tax_figures=?,exceptions=?,category=?,ref_id=?,needs_review=?,suggested_record=?,status='reviewed',reviewed_by=?,updated_at=NOW() WHERE id=? AND status<>'approved'",
+          analysis, taxFigures, exceptionData, category, refId, needsReview, suggestedJson, actor.actorName, item.id
+        );
       }
       return json(res, 200, { ok: true });
     }
