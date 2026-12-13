@@ -654,7 +654,7 @@
     .rail { border-radius:32px; }
   }
 
-  /* ===== Xero-style top navigation (replaces left pill rail) ===== */
+  /* ===== Modern top navigation (replaces left pill rail) ===== */
   .app { display:flex; flex-direction:column; min-height:100vh; background:var(--bg); }
   .topbar { position:sticky; top:0; z-index:40; display:flex; flex-wrap:nowrap; align-items:center; gap:8px; min-height:56px; padding:0 24px; background:#fff; color:var(--ink); box-shadow:0 1px 0 rgba(0,0,0,.08); }
   .topbar-brand { display:flex; align-items:center; gap:10px; margin-right:8px; flex:0 0 auto; }
@@ -697,7 +697,7 @@
   .profile-menu .admin-button:hover { background:#f3f5f8; }
   .profile-name { display:none; }
   .profile-menu { right:0; left:auto; bottom:auto; top:calc(100% + 8px); }
-  .xero-home { max-width:1280px; margin:0 auto; padding:20px 24px 40px; }
+  .books-home { max-width:1280px; margin:0 auto; padding:20px 24px 40px; }
   .setup-guide { margin-bottom:22px; }
   .setup-guide h2 { margin:0 0 12px; font-size:18px; }
   .setup-track { display:flex; gap:12px; overflow:auto; padding-bottom:6px; }
@@ -771,7 +771,7 @@
     .topnav.mobile-open .topnav-dd button { color:var(--ink); }
     .mobile-menu-btn { display:grid !important; position:static; width:36px; height:36px; border:0; border-radius:8px; background:#f3f5f8; color:var(--ink); place-items:center; margin-right:4px; }
     .widget-grid, .status-tiles { grid-template-columns:1fr; }
-    .xero-home, .settings-hub { padding-left:16px; padding-right:16px; }
+    .books-home, .settings-hub { padding-left:16px; padding-right:16px; }
   }
 
   /* Main navigation rail */
@@ -948,7 +948,7 @@
   @media (prefers-reduced-motion:reduce) { .invoice-preview-panel,.invoice-preview-overlay { transition:none; } }
   .content:has(#pageBreadcrumb:not([hidden])) .ios-crumb { display:none !important; }
   .content main, .content.has-chat-control main { padding-top:8px; }
-  .content main > .xero-home, .content main > .ios-sales, .content main > .settings-hub { padding-top:4px !important; }
+  .content main > .books-home, .content main > .ios-sales, .content main > .settings-hub { padding-top:4px !important; }
   .content .page-title { padding-top:10px; min-height:54px; }
   @media (min-width:901px) {
     .topbar { left:56px; }
@@ -2626,16 +2626,17 @@ window.addEventListener("beforeunload", (ev) => {
   ev.returnValue = "";
 });
 </script>
+<script src="/books/ui-utils.js"></script>
 <script src="/books/admin-ai.js?v=2"></script>
-<script src="/books/xero-nav.js"></script>
-<script src="/books/xero-pages.js"></script>
-<script src="/books/xero-crud.js"></script>
-<script src="/books/xero-sales.js"></script>
-<script src="/books/xero-purchases.js"></script>
-<script src="/books/xero-reporting.js?v=files1"></script>
-<script src="/books/xero-accounting.js"></script>
-<script src="/books/xero-contacts.js"></script>
-<script src="/books/xero-tax.js"></script>
-<script src="/books/xero-projects.js"></script>
+<script src="/books/books-nav.js"></script>
+<script src="/books/books-pages.js"></script>
+<script src="/books/books-crud.js"></script>
+<script src="/books/books-sales.js"></script>
+<script src="/books/books-purchases.js"></script>
+<script src="/books/books-reporting.js?v=files1"></script>
+<script src="/books/books-accounting.js"></script>
+<script src="/books/books-contacts.js"></script>
+<script src="/books/books-tax.js"></script>
+<script src="/books/books-projects.js"></script>
 </body>
 </html>

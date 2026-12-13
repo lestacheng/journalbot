@@ -1,4 +1,4 @@
-// Xero-style top navigation helpers for JournalBot Books
+// Modern top navigation helpers for JournalBot Books
 function renderTopnav() {
   const nav = document.getElementById('topnav');
   if (!nav || typeof sections === 'undefined') return;

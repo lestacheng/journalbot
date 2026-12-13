@@ -49,13 +49,22 @@ if (!cfg.mcpServers[NAME]) {
 }
 if (changed) fs.writeFileSync(file, JSON.stringify(cfg, null, 2));' "$DATA/config.json" || echo "JournalBot: could not add the accounting tools to config.json; add it in Plugins > MCP servers."
 
+# Lightweight supervisor loop so a crashed helper service restarts automatically.
+supervise() {
+  name="$1"; shift
+  while true; do
+    "$@" || echo "JournalBot: $name exited ($?), restarting in 2s..." >&2
+    sleep 2
+  done
+}
+
 # 3. Accounting service (Books page and tools at /books/). Bots call MCP on :8810 directly.
-node /journalbot/accounting/server.js &
+supervise "accounting" node /journalbot/accounting/server.js &
 
 # 4. Sign-in gateway (username/password). Caddy sends browser traffic here.
-node /journalbot/auth/server.js &
+supervise "auth" node /journalbot/auth/server.js &
 
 # 5. WhatsApp bridge (private linked-device session). Safe if not linked yet.
-node /journalbot/whatsapp/server.js &
+supervise "whatsapp" node /journalbot/whatsapp/server.js &
 
 exec "$@"

@@ -1,4 +1,4 @@
-// Extra Xero-parity features for JournalBot (quotes, POs, products, projects, etc.).
+// Extended accounting modules for JournalBot (quotes, POs, products, projects, etc.).
 // Additive tables only. Does not delete posted journals or issued documents.
 import { AccountingError, checkDate, fromCents, money, toCents } from "./ledger.js";
 import { today, computeLineTax } from "./trade.js";
@@ -6,7 +6,7 @@ import { ensureAccountingUpgrade } from "./accounting_upgrade.js";
 
 const fail = (msg) => { throw new AccountingError(msg); };
 
-export function ensureXeroSchema(db) {
+export function ensureBooksSchema(db) {
   try { ensureAccountingUpgrade(db); } catch (e) { console.error('accounting upgrade', e.message); }
   db.exec(`
     CREATE TABLE IF NOT EXISTS org_settings (
@@ -272,9 +272,9 @@ function nextPrefixed(db, table, clientId, prefix, col = "number") {
   return prefix + String(max + 1).padStart(4, "0");
 }
 
-export function createXeroApi(ledger) {
+export function createBooksModules(ledger) {
   const db = ledger.db;
-  ensureXeroSchema(db);
+  ensureBooksSchema(db);
 
   const api = {
     get_org_settings(clientRef) {

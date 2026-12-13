@@ -1,4 +1,4 @@
-// JournalBot Accounting screens (Xero-inspired layout, JournalBot theme).
+// JournalBot Accounting screens (JournalBot layout, JournalBot theme).
 (function () {
   const ACCT_TABS = [
     ["bank_accounts", "Bank accounts"],
@@ -58,7 +58,7 @@
   function acctCurrentBank() { return sessionStorage.getItem("jb_acct_bank") || "1010"; }
 
   // ---------- shared Sales / Purchases (iOS) components ----------
-  // Accounting pages reuse the classes that xero-sales.js / xero-purchases.js define:
+  // Accounting pages reuse the classes that books-sales.js / books-purchases.js define:
   // .ios-sales, .ios-crumb, .ios-title-row, .ios-actions, .ios-inv-actions, .ios-inv-filters,
   // .ios-inv-select, .ios-inv-search, .ios-table-wrap, .ios-inv-table, .ios-sort-btn, .ios-badge,
   // .ios-card, .ios-empty, .row-actions.
@@ -1023,15 +1023,15 @@
   window.jbHandleAccountingTab = jbHandleAccountingTab;
   window.jbAcctEnsureStyles = ensureAcctStyles;
 
-  // Wrap the app's xeroHandleTab (the outermost wrapper installed by reporting.js). Only mark as
+  // Wrap the app's booksHandleTab (the outermost wrapper installed by reporting.js). Only mark as
   // patched once the real handler has been wrapped; never treat "page exists" as patched.
   function patchAccounting() {
     if (window.__jbAcctWrapped) return true;
-    if (typeof xeroHandleTab !== "function") return false;
+    if (typeof booksHandleTab !== "function") return false;
     window.__jbAcctWrapped = true;
     window.__jbAcctPatched = true;
-    const prev = xeroHandleTab;
-    const wrapped = async function xeroHandleTabAccounting(client) {
+    const prev = booksHandleTab;
+    const wrapped = async function booksHandleTabAccounting(client) {
       try {
         const handled = await jbHandleAccountingTab(client);
         if (handled) return true;
@@ -1043,7 +1043,7 @@
       return prev(client);
     };
     wrapped.__jbAcctWrapper = true;
-    xeroHandleTab = wrapped;
+    booksHandleTab = wrapped;
     return true;
   }
   if (!patchAccounting()) {
@@ -1051,10 +1051,10 @@
       if (!patchAccounting()) return;
       clearInterval(_wait);
     }, 30);
-    // If some other script replaced xeroHandleTab after us, wrap again.
+    // If some other script replaced booksHandleTab after us, wrap again.
   }
   window.addEventListener("load", () => {
-    if (typeof xeroHandleTab === "function" && !xeroHandleTab.__jbAcctWrapper) {
+    if (typeof booksHandleTab === "function" && !booksHandleTab.__jbAcctWrapper) {
       window.__jbAcctWrapped = false;
       patchAccounting();
       if (typeof render === "function" && typeof tab !== "undefined" && ACCT_TABS.some(([id]) => id === tab)) render();

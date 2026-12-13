@@ -787,10 +787,10 @@
   window.jbHandleProjectsTab = jbHandleProjectsTab;
 
   function installProjectsWrapper() {
-    if (typeof xeroHandleTab !== "function") return false;
-    if (xeroHandleTab.__jbProjectsWrapper) return true;
-    const prev = xeroHandleTab;
-    const wrapped = async function xeroHandleTabProjects(client) {
+    if (typeof booksHandleTab !== "function") return false;
+    if (booksHandleTab.__jbProjectsWrapper) return true;
+    const prev = booksHandleTab;
+    const wrapped = async function booksHandleTabProjects(client) {
       try {
         const pageTitleEl = document.getElementById("pageTitle");
         if (pageTitleEl && PRJ_TABS.has(tab)) { pageTitleEl.hidden = true; pageTitleEl.textContent = ""; }
@@ -808,7 +808,7 @@
     wrapped.__jbProjectsWrapper = true;
     if (prev.__jbTaxWrapper) wrapped.__jbTaxWrapper = true;
     if (prev.__jbContactsWrapper) wrapped.__jbContactsWrapper = true;
-    xeroHandleTab = wrapped;
+    booksHandleTab = wrapped;
     return true;
   }
   const _waitPrj = setInterval(function () { if (installProjectsWrapper()) clearInterval(_waitPrj); }, 30);

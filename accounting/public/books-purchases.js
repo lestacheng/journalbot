@@ -1,5 +1,5 @@
-// JournalBot Purchases — Xero page layouts with iOS / iPad styling (theme accent)
-// Mirrors Sales/Invoices patterns. Menu trimmed to Xero's six Purchases items.
+// JournalBot Purchases — JournalBot page layouts with iOS / iPad styling (theme accent)
+// Mirrors Sales/Invoices patterns. Standard six Purchases menu items.
 (function injectPurchasesIosCss() {
   if (document.getElementById("jb-purchases-ios-style")) return;
   const s = document.createElement("style");
@@ -56,7 +56,7 @@
 const PURCHASES_FORM_TABS = new Set([
   "new_bill","new_repeating_bill","new_purchase_credit_note","new_purchase_order",
   "import_bills","repeating_bills","credit_notes_purchase","purchases_settings",
-  "expense_settings","xero_to_xero"
+  "expense_settings","network_connections"
 ]);
 const PURCHASES_MENU_TABS = [
   ["purchases_overview","Purchases overview"],
@@ -273,7 +273,7 @@ function iosFindDuplicates(bills) {
     ["purchases_settings","Purchases settings"],
     ["import_bills","Import bills"],
     ["expense_settings","Expense settings"],
-    ["xero_to_xero","Network connections"],
+    ["network_connections","Network connections"],
     ["new_bill","New bill"],
     ["new_repeating_bill","New repeating bill"],
     ["new_purchase_credit_note","New credit note"],
@@ -1394,7 +1394,7 @@ async function renderPurchasesSettings(client) {
     iosCrumb([{ label: "Purchases overview", jump: "purchases_overview" }, { label: "Purchases settings" }]) +
     iosTitle("Purchases settings", null, "") +
     '<div class="ios-settings-list">' +
-    '<button type="button" data-jump="xero_to_xero"><strong>Network connections</strong><span>Connect with customers and suppliers who exchange invoices and bills directly</span></button>' +
+    '<button type="button" data-jump="network_connections"><strong>Network connections</strong><span>Connect with customers and suppliers who exchange invoices and bills directly</span></button>' +
     '<button type="button" data-jump="expense_settings"><strong>Expense settings</strong><span>Manage users, accounts for expense and mileage claims, and labels</span></button>' +
     '<button type="button" data-jump="import_bills"><strong>Import bills</strong><span>Bring bills in from a CSV file</span></button>' +
     '<button type="button" data-jump="financial_settings"><strong>Financial settings</strong><span>Year end, lock date and base currency</span></button>' +
@@ -1594,13 +1594,13 @@ async function renderSuppliersPurchases(client) {
   });
 }
 
-const _xeroHandleTabPurchases = typeof xeroHandleTab === "function" ? xeroHandleTab : null;
-xeroHandleTab = async function xeroHandleTab(client) {
+const _booksHandleTabPurchases = typeof booksHandleTab === "function" ? booksHandleTab : null;
+booksHandleTab = async function booksHandleTab(client) {
   const pageTitleEl = document.getElementById("pageTitle");
   if (pageTitleEl) { pageTitleEl.hidden = true; pageTitleEl.textContent = ""; }
   const purchaseTabs = new Set([
     "purchases_overview","bills","new_bill","new_repeating_bill","new_purchase_credit_note","new_purchase_order",
-    "purchase_orders","expenses","suppliers","purchases_settings","import_bills","expense_settings","xero_to_xero",
+    "purchase_orders","expenses","suppliers","purchases_settings","import_bills","expense_settings","network_connections",
     "repeating_bills","credit_notes_purchase"
   ]);
   const filters = document.querySelector(".page-filters");
@@ -1616,10 +1616,10 @@ xeroHandleTab = async function xeroHandleTab(client) {
   if (tab === "purchases_settings") return renderPurchasesSettings(client);
   if (tab === "import_bills") return renderImportBills(client);
   if (tab === "expense_settings") return renderExpenseSettings(client);
-  if (tab === "xero_to_xero") return renderNetworkConnections(client);
+  if (tab === "network_connections") return renderNetworkConnections(client);
   if (tab === "repeating_bills") return renderRepeatingBillsPurchases(client);
   if (tab === "suppliers" && activeSection === "purchases") return renderSuppliersPurchases(client);
-  if (_xeroHandleTabPurchases) return _xeroHandleTabPurchases(client);
+  if (_booksHandleTabPurchases) return _booksHandleTabPurchases(client);
   return false;
 };
 

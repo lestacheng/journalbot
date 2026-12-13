@@ -1,6 +1,6 @@
-// JournalBot Reporting — Xero report catalogue with iOS / iPad styling (theme accent)
+// JournalBot Reporting — JournalBot report catalogue with iOS / iPad styling (theme accent)
 // Formal accounting statement layout + comparison / columns / filter / print.
-// Loads after sales/purchases. Wraps xeroHandleTab and renderTopnav.
+// Loads after sales/purchases. Wraps booksHandleTab and renderTopnav.
 (function injectReportingIosCss() {
   if (document.getElementById("jb-reporting-ios-style")) return;
   const s = document.createElement("style");
@@ -2308,7 +2308,7 @@ async function renderReportCashFlowManager(client) {
   const body = '<div class="ios-tiles" style="padding:12px 18px">' +
     [['Cash in (month)', cash.totals?.cash_in || 0], ['Cash out (month)', cash.totals?.cash_out || 0], ['Receivables overdue', (short.money_in || {}).overdue || 0], ['Payables overdue', (short.money_out || {}).overdue || 0]]
       .map(([l, v]) => '<div class="ios-tile"><div class="lbl">' + esc(l) + "</div><strong>" + jbRptMoney(currency, v) + "</strong></div>").join("") +
-    "</div><p class=\"ios-note\" style=\"margin:0 18px 16px\">This is a simple cash board from JournalBot books. It is not the full Xero cash flow manager.</p>";
+    "</div><p class=\"ios-note\" style=\"margin:0 18px 16px\">This is a simple cash board from JournalBot books. Use the full Cash Flow Statement report for detailed period cash flows.</p>";
   document.getElementById("main").innerHTML = jbRptLayout("cash_flow_manager", "Cash flow manager", "As at " + jbRptPrettyDate(to), jbRptControlsHtml("asof"), body);
   jbRptWireCommon("cash_flow_manager");
 }
@@ -2694,8 +2694,8 @@ async function jbRptDispatch(client, id) {
   }
 }
 
-const _xeroHandleTabReporting = typeof xeroHandleTab === "function" ? xeroHandleTab : null;
-xeroHandleTab = async function xeroHandleTab(client) {
+const _booksHandleTabReporting = typeof booksHandleTab === "function" ? booksHandleTab : null;
+booksHandleTab = async function booksHandleTab(client) {
   const pageTitleEl = document.getElementById("pageTitle");
   if (pageTitleEl) { pageTitleEl.hidden = true; pageTitleEl.textContent = ""; }
   const filters = document.querySelector(".page-filters");
@@ -2704,7 +2704,7 @@ xeroHandleTab = async function xeroHandleTab(client) {
     const handled = await jbRptDispatch(client, tab);
     if (handled !== false) return true;
   }
-  if (_xeroHandleTabReporting) return _xeroHandleTabReporting(client);
+  if (_booksHandleTabReporting) return _booksHandleTabReporting(client);
   return false;
 };
 

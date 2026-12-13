@@ -675,10 +675,10 @@
   window.jbHandleContactsTab = jbHandleContactsTab;
 
   function installContactsWrapper() {
-    if (typeof xeroHandleTab !== "function") return false;
-    if (xeroHandleTab.__jbContactsWrapper) return true;
-    const prev = xeroHandleTab;
-    const wrapped = async function xeroHandleTabContacts(client) {
+    if (typeof booksHandleTab !== "function") return false;
+    if (booksHandleTab.__jbContactsWrapper) return true;
+    const prev = booksHandleTab;
+    const wrapped = async function booksHandleTabContacts(client) {
       try {
         const pageTitleEl = document.getElementById("pageTitle");
         if (pageTitleEl && CT_TABS.has(tab)) { pageTitleEl.hidden = true; pageTitleEl.textContent = ""; }
@@ -694,7 +694,7 @@
       return prev(client);
     };
     wrapped.__jbContactsWrapper = true;
-    xeroHandleTab = wrapped;
+    booksHandleTab = wrapped;
     return true;
   }
   const _waitCt = setInterval(() => {

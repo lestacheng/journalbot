@@ -78,7 +78,7 @@ export function ensureAccountingUpgrade(db, { dbFile } = {}) {
   }
 
 
-  // Ensure legacy xero tables exist before ALTER (openDb runs this before ensureXeroSchema)
+  // Ensure extended books tables exist before ALTER (openDb runs this before ensureBooksSchema)
   db.exec(`
     CREATE TABLE IF NOT EXISTS org_settings (
       client_id INTEGER PRIMARY KEY REFERENCES clients(id) ON DELETE CASCADE,
@@ -368,7 +368,7 @@ export function ensureAccountingUpgrade(db, { dbFile } = {}) {
   `);
   meta.tables_created.push("depreciation_runs", "depreciation_run_lines");
 
-  // ---- contacts: richer Xero-style fields (Contacts module) ----
+  // ---- contacts: richer Modern fields (Contacts module) ----
   for (const [col, def] of [
     ["account_number", "TEXT NOT NULL DEFAULT ''"],
     ["email", "TEXT NOT NULL DEFAULT ''"],

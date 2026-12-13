@@ -1,5 +1,5 @@
 
-// Extra create-menu and list actions for Xero-parity pages
+// Extra create-menu and list actions for JournalBot Books pages
 document.addEventListener("click", async (ev) => {
   const quoteStatus = ev.target.closest("[data-quote-status]");
   if (quoteStatus) {

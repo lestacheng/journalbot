@@ -1,4 +1,4 @@
-// JournalBot Sales — Xero page layouts with iOS / iPad styling (theme accent)
+// JournalBot Sales — JournalBot page layouts with iOS / iPad styling (theme accent)
 (function injectSalesIosCss() {
   if (document.getElementById("jb-sales-ios-style")) return;
   const s = document.createElement("style");
@@ -49,7 +49,7 @@ renderTopnav = function renderTopnav() {
   const mainIds = ["home","sales","purchases","reporting","accounting","tax","files","contacts","projects","clients","chat"];
   nav.innerHTML = sections.filter((s) => mainIds.includes(s.id)).map((section) => {
     const on = activeSection === section.id ? " on" : "";
-    // Sales dropdown mirrors Xero: seven items only. Other sales pages stay registered
+    // Sales dropdown standard menu: seven items only. Other sales pages stay registered
     // in sections (so selectTab still works) and are reached from the Invoices page.
     const sourceTabs = section.id === "sales" ? SALES_MENU_TABS : (section.tabs || []).filter(([id]) => !SALES_FORM_TABS.has(id));
     const tabs = sourceTabs.map(([id, label]) => {
@@ -1421,8 +1421,8 @@ async function renderRepeatingInvoicesSales(client) {
   }));
 }
 
-const _xeroHandleTabSales = typeof xeroHandleTab === "function" ? xeroHandleTab : null;
-xeroHandleTab = async function xeroHandleTab(client) {
+const _booksHandleTabSales = typeof booksHandleTab === "function" ? booksHandleTab : null;
+booksHandleTab = async function booksHandleTab(client) {
   const pageTitleEl = document.getElementById("pageTitle");
   if (pageTitleEl) { pageTitleEl.hidden = true; pageTitleEl.textContent = ""; }
   const salesTabs = new Set(["sales_overview","invoices","new_invoice","new_credit_note","new_quote","new_repeating_invoice","quotes","products","credit_notes_sales","customers","statements","online_payments","import_invoices","invoice_reminders","sales_preferences","repeating_invoices"]);
@@ -1448,7 +1448,7 @@ xeroHandleTab = async function xeroHandleTab(client) {
   if (tab === "invoice_reminders") return renderInvoiceReminders(client);
   if (tab === "sales_preferences") return renderSalesPreferences(client);
   if (tab === "repeating_invoices") return renderRepeatingInvoicesSales(client);
-  if (_xeroHandleTabSales) return _xeroHandleTabSales(client);
+  if (_booksHandleTabSales) return _booksHandleTabSales(client);
   return false;
 };
 

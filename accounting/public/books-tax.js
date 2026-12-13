@@ -688,10 +688,10 @@
   window.jbHandleTaxTab = jbHandleTaxTab;
 
   function installTaxWrapper() {
-    if (typeof xeroHandleTab !== "function") return false;
-    if (xeroHandleTab.__jbTaxWrapper) return true;
-    const prev = xeroHandleTab;
-    const wrapped = async function xeroHandleTabTax(client) {
+    if (typeof booksHandleTab !== "function") return false;
+    if (booksHandleTab.__jbTaxWrapper) return true;
+    const prev = booksHandleTab;
+    const wrapped = async function booksHandleTabTax(client) {
       try {
         const pageTitleEl = document.getElementById("pageTitle");
         if (pageTitleEl && TAX_TABS.has(tab)) { pageTitleEl.hidden = true; pageTitleEl.textContent = ""; }
@@ -708,7 +708,7 @@
     };
     wrapped.__jbTaxWrapper = true;
     if (prev.__jbContactsWrapper) wrapped.__jbContactsWrapper = true;
-    xeroHandleTab = wrapped;
+    booksHandleTab = wrapped;
     return true;
   }
   const _waitTx = setInterval(() => { if (installTaxWrapper()) clearInterval(_waitTx); }, 30);

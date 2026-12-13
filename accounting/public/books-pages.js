@@ -1,4 +1,4 @@
-// Xero-style pages and homepage for JournalBot Books
+// Modern pages and homepage for JournalBot Books
 function moneyText(currency, n) { return esc(currency || '') + ' ' + fmt(n); }
 function statusTiles(items) {
   return '<div class="status-tiles">' + items.map((it) =>
@@ -74,7 +74,7 @@ async function renderBusinessOverview(client) {
   };
   const order = (widgets?.length ? widgets : Object.keys(widgetMap).map((id) => ({ widget_id: id, visible: true }))).filter((w) => visible.has(w.widget_id));
   const grid = '<div class="widget-grid">' + order.map((w) => widgetMap[w.widget_id] || '').join('') + '</div>';
-  document.getElementById('main').innerHTML = '<div class="xero-home">' + setup +
+  document.getElementById('main').innerHTML = '<div class="books-home">' + setup +
     '<div class="bo-head"><h1>Business Overview</h1><button type="button" class="btn" id="editHomepageBtn">Edit homepage</button></div>' + grid + '</div>';
   document.getElementById('editHomepageBtn')?.addEventListener('click', () => openHomepageEditor(client, widgets));
 }
@@ -105,7 +105,7 @@ async function renderSalesOverview(client) {
   const qAcc = quotes.filter((q) => q.status === 'accepted');
   const qExp = quotes.filter((q) => q.status === 'expired');
   const sum = (rows, field='total') => rows.reduce((s, r) => s + Number(r[field] || r.outstanding || 0), 0);
-  document.getElementById('main').innerHTML = '<div class="xero-home"><h1 class="page-title" style="padding-left:0">Sales overview</h1>' +
+  document.getElementById('main').innerHTML = '<div class="books-home"><h1 class="page-title" style="padding-left:0">Sales overview</h1>' +
     statusTiles([
       { label:'Draft', count:draft.length, total:sum(draft), currency, jump:'invoices' },
       { label:'Awaiting approval', count:0, total:0, currency, jump:'invoices' },
@@ -134,7 +134,7 @@ async function renderPurchasesOverview(client) {
   const awaitPay = awaitingPayment(bills);
   const overdue = overdueOf(bills);
   const sum = (rows, field='total') => rows.reduce((s, r) => s + Number(r[field] || r.outstanding || 0), 0);
-  document.getElementById('main').innerHTML = '<div class="xero-home"><h1 class="page-title" style="padding-left:0">Purchases overview</h1>' +
+  document.getElementById('main').innerHTML = '<div class="books-home"><h1 class="page-title" style="padding-left:0">Purchases overview</h1>' +
     statusTiles([
       { label:'Draft', count:draft.length, total:sum(draft), currency, jump:'bills' },
       { label:'Awaiting approval', count:0, total:0, currency, jump:'bills' },
@@ -158,7 +158,7 @@ async function renderPurchasesOverview(client) {
 function simpleTablePage(title, columns, rows, actionsHtml='') {
   const head = columns.map((c) => '<th>' + esc(c) + '</th>').join('');
   const body = rows.length ? rows.map((r) => '<tr>' + r.map((c) => '<td>' + c + '</td>').join('') + '</tr>').join('') : '<tr><td colspan="' + columns.length + '"><p class="empty">There are no items to display.</p></td></tr>';
-  return '<div class="xero-home"><div class="bo-head"><h1>' + esc(title) + '</h1>' + actionsHtml + '</div><div class="card"><table><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div></div>';
+  return '<div class="books-home"><div class="bo-head"><h1>' + esc(title) + '</h1>' + actionsHtml + '</div><div class="card"><table><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div></div>';
 }
 async function renderQuotes(client) {
   const rows = await api('list_quotes', { client });
@@ -208,7 +208,7 @@ async function renderReportsHome() {
     ['Receivables and payables', [['ar','Aged Receivables','What customers still owe'],['ap','Aged Payables','What you still owe suppliers']]],
     ['Cash and insights', [['cash_summary','Cash Summary','Cash in and out by month'],['business_snapshot','Business snapshot','High-level totals'],['short_cash','Short-term cash flow','Due this week and beyond'],['sales_tax','Sales tax report','Tax rates and sales tax']]],
   ];
-  document.getElementById('main').innerHTML = '<div class="xero-home"><h1>Reports</h1>' + groups.map(([title, items]) =>
+  document.getElementById('main').innerHTML = '<div class="books-home"><h1>Reports</h1>' + groups.map(([title, items]) =>
     '<h2 style="margin:18px 0 10px;font-size:16px">' + title + '</h2><div class="reports-catalogue">' +
     items.map(([id, name, desc]) => '<button type="button" class="report-card" data-jump="' + id + '"><strong>' + esc(name) + '</strong><span>' + esc(desc) + '</span></button>').join('') +
     '</div>').join('') + '</div>';
@@ -276,11 +276,11 @@ async function renderGenericList(client, tab) {
   }
   if (tab === "sales_tax") {
     const data = await api("sales_tax_report", { client, ...range() });
-    main.innerHTML = "<div class=\"xero-home\"><h1>Sales tax report</h1><p class=\"hint\">" + esc(data.note) + "</p></div>";
+    main.innerHTML = "<div class=\"books-home\"><h1>Sales tax report</h1><p class=\"hint\">" + esc(data.note) + "</p></div>";
     return;
   }
   if (tab === "online_payments") {
-    main.innerHTML = "<div class=\"xero-home\"><h1>Online payments</h1><div class=\"widget\"><p>No payment provider is connected. Invoice payments are recorded manually against bank accounts.</p></div></div>";
+    main.innerHTML = "<div class=\"books-home\"><h1>Online payments</h1><div class=\"widget\"><p>No payment provider is connected. Invoice payments are recorded manually against bank accounts.</p></div></div>";
     return;
   }
   if (tab === "statements") {
@@ -295,7 +295,7 @@ async function renderGenericList(client, tab) {
   if (tab === "business_snapshot") {
     const data = await api("business_snapshot", { client, as_of: document.getElementById("to").value, from: document.getElementById("from").value });
     const cards = [["Income", data.income],["Expenses", data.expenses],["Net profit", data.net_profit],["Assets", data.total_assets],["Liabilities", data.total_liabilities],["Equity", data.equity]];
-    main.innerHTML = "<div class=\"xero-home\"><h1>Business snapshot</h1><div class=\"widget-grid\">" + cards.map(([l,v]) => "<article class=\"widget\"><h3>" + l + "</h3><strong style=\"font-size:24px\">" + moneyText(data.currency, v) + "</strong></article>").join("") + "</div></div>";
+    main.innerHTML = "<div class=\"books-home\"><h1>Business snapshot</h1><div class=\"widget-grid\">" + cards.map(([l,v]) => "<article class=\"widget\"><h3>" + l + "</h3><strong style=\"font-size:24px\">" + moneyText(data.currency, v) + "</strong></article>").join("") + "</div></div>";
     return;
   }
   if (tab === "cash_summary") {
@@ -305,7 +305,7 @@ async function renderGenericList(client, tab) {
   if (tab === "short_cash") {
     const data = await api("short_term_cash_flow", { client, as_of: document.getElementById("to").value });
     const buckets = ["overdue","this_week","next_week","in_2_weeks","later"];
-    main.innerHTML = "<div class=\"xero-home\"><h1>Short-term cash flow</h1><div class=\"widget-grid\"><article class=\"widget\"><h3>Money in</h3>" +
+    main.innerHTML = "<div class=\"books-home\"><h1>Short-term cash flow</h1><div class=\"widget-grid\"><article class=\"widget\"><h3>Money in</h3>" +
       buckets.map(b => "<div style=\"display:flex;justify-content:space-between;margin:6px 0\"><span>" + b + "</span><strong>" + moneyText(data.currency, data.money_in[b] || 0) + "</strong></div>").join("") +
       "</article><article class=\"widget\"><h3>Money out</h3>" +
       buckets.map(b => "<div style=\"display:flex;justify-content:space-between;margin:6px 0\"><span>" + b + "</span><strong>" + moneyText(data.currency, data.money_out[b] || 0) + "</strong></div>").join("") +
@@ -336,10 +336,10 @@ async function renderGenericList(client, tab) {
       "<button type=\"button\" class=\"btn primary\" data-crud=\"new-tracking\">Add category</button>");
   }
   if (tab === "conversion_balances") {
-    main.innerHTML = '<div class="xero-home"><h1>Conversion balances</h1><div class="widget"><p>Enter unpaid customer invoices and supplier bills individually with their original dates and outstanding amounts, so ageing reports show the correct contacts and due dates.</p><p>Post a balanced opening journal for the remaining trial balance. Include the entries already created by those invoices and bills when calculating the journal; posting their full control-account balances again would duplicate receivables or payables. Adjust the other opening accounts as needed so the complete ledger matches the previous system.</p><p>Compare the trial balance and both ageing reports with the previous system before posting new-period activity. Keep the prior-system reports as supporting records.</p><button type="button" class="btn primary" data-crud="new-journal">New manual journal</button></div></div>';
+    main.innerHTML = '<div class="books-home"><h1>Conversion balances</h1><div class="widget"><p>Enter unpaid customer invoices and supplier bills individually with their original dates and outstanding amounts, so ageing reports show the correct contacts and due dates.</p><p>Post a balanced opening journal for the remaining trial balance. Include the entries already created by those invoices and bills when calculating the journal; posting their full control-account balances again would duplicate receivables or payables. Adjust the other opening accounts as needed so the complete ledger matches the previous system.</p><p>Compare the trial balance and both ageing reports with the previous system before posting new-period activity. Keep the prior-system reports as supporting records.</p><button type="button" class="btn primary" data-crud="new-journal">New manual journal</button></div></div>';
     return;
   }
-  main.innerHTML = "<div class=\"xero-home\"><p class=\"empty\">This page is not available yet.</p></div>";
+  main.innerHTML = "<div class=\"books-home\"><p class=\"empty\">This page is not available yet.</p></div>";
 }
 async function renderOrgForm(client, kind) {
   const s = await api("get_org_settings", { client });
@@ -349,7 +349,7 @@ async function renderOrgForm(client, kind) {
     ? [["invoice_prefix","Invoice prefix"],["bill_prefix","Bill prefix"],["quote_prefix","Quote prefix"],["po_prefix","PO prefix"]]
     : [["financial_year_end","Financial year end (MM-DD)"],["lock_date","Lock date"],["base_currency","Base currency"]];
   const title = kind === "org" ? "Organisation details" : kind === "invoice" ? "Invoice settings" : "Financial settings";
-  document.getElementById("main").innerHTML = "<div class=\"xero-home\"><h1>" + title + "</h1><form id=\"orgSettingsForm\" class=\"card form-grid\" style=\"padding:18px\">" +
+  document.getElementById("main").innerHTML = "<div class=\"books-home\"><h1>" + title + "</h1><form id=\"orgSettingsForm\" class=\"card form-grid\" style=\"padding:18px\">" +
     fields.map(([k,l]) => "<label>" + l + "<input name=\"" + k + "\" value=\"" + esc(s[k] || "") + "\"></label>").join("") +
     "<div class=\"form-actions\"><button class=\"btn primary\" type=\"submit\">Save</button></div></form></div>";
   document.getElementById("orgSettingsForm").onsubmit = async (ev) => {
@@ -361,7 +361,7 @@ async function renderOrgForm(client, kind) {
     catch (e) { showNotice(e.message, false); }
   };
 }
-async function xeroHandleTab(client) {
+async function booksHandleTab(client) {
   if (tab === "dashboard") return renderBusinessOverview(client);
   if (tab === "sales_overview") return renderSalesOverview(client);
   if (tab === "purchases_overview") return renderPurchasesOverview(client);
@@ -380,7 +380,7 @@ async function xeroHandleTab(client) {
   if (extras.has(tab)) return renderGenericList(client, tab);
   return false;
 }
-function patchRenderForXero() {
+function patchRenderForBooks() {
   if (window.__jbRenderPatched || typeof render !== "function") return false;
   window.__jbRenderPatched = true;
   const original = render;
@@ -397,7 +397,7 @@ function patchRenderForXero() {
       if (typeof syncDateRangeLabel === "function") syncDateRangeLabel();
       if (typeof syncPageChrome === "function") syncPageChrome();
       if (client) {
-        const handled = await xeroHandleTab(client);
+        const handled = await booksHandleTab(client);
         if (handled !== false) {
           document.getElementById("main").hidden = false;
           if (typeof renderTopnav === "function") renderTopnav();
@@ -413,7 +413,7 @@ function patchRenderForXero() {
   return true;
 }
 const _waitRender = setInterval(() => {
-  if (!patchRenderForXero()) return;
+  if (!patchRenderForBooks()) return;
   clearInterval(_waitRender);
   if (typeof render === "function") render();
 }, 30);
