@@ -465,7 +465,7 @@ async function startDocumentAudit(files, title, action, onSuccess) {
     await fetch('/api/bots/'+encodeURIComponent(bot.id)+'/messages',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text,threadId,sendId:'audit-'+crypto.randomUUID()})}).then(readJson);if(onSuccess)onSuccess();selectTab('chat');$('chatFrame').src='/';showNotice('Analysis started. Return to Files and open Analysis reviews when it finishes.',true);
   } catch(e){showNotice(e.message||'Could not start analysis.',false);} finally {action.disabled=false;}
 }
-async function openDocumentReviews() {
+async function openDocumentReviews(bannerMsg = '') {
   const clientId = $('client').value;
   if (!clientId) return showNotice('Select a client first.', false);
   try {
@@ -473,16 +473,20 @@ async function openDocumentReviews() {
     document.getElementById('documentReviewOverlay')?.remove();
     const overlay = document.createElement('div'); overlay.id='documentReviewOverlay'; overlay.className='invoice-preview-overlay';
     const panel = document.createElement('aside'); panel.className='invoice-preview-panel file-preview'; panel.setAttribute('role','dialog'); panel.setAttribute('aria-modal','true'); panel.setAttribute('aria-label','Document analysis reviews');
-    panel.innerHTML='<div class="file-preview-toolbar"><strong>Document analysis reviews</strong><button type="button" class="btn" data-review-close>Close</button></div><div class="file-preview-body"><div data-review-list></div><div data-review-detail></div></div>';
+    panel.innerHTML='<div class="file-preview-toolbar"><strong>Document analysis reviews</strong><button type="button" class="btn small" data-review-close>Close</button></div><div class="file-preview-body">'+(bannerMsg?'<div class="review-banner" role="status">✓ '+esc(bannerMsg)+'</div>':'')+'<div class="review-list-wrap" data-review-list></div><div data-review-detail></div></div>';
     overlay.appendChild(panel); document.body.appendChild(overlay);
     requestAnimationFrame(() => { overlay.classList.add('open'); panel.classList.add('open'); });
     panel.querySelector('[data-review-close]').onclick=()=>overlay.remove();
     const list=panel.querySelector('[data-review-list]'), detail=panel.querySelector('[data-review-detail]');
     if (!reviews.length) list.textContent='No analyses for this client yet.';
     for (const item of reviews) {
-      const button=document.createElement('button'); button.type='button'; button.className='btn'; button.textContent=item.file_name+' · '+item.status; button.style.margin='0 8px 8px 0'; list.appendChild(button);
+      const button=document.createElement('button'); button.type='button'; button.className='review-chip';
+      button.innerHTML='<span>'+esc(item.file_name)+'</span><span class="review-status-pill '+esc(item.status)+'">'+esc(item.status)+'</span>';
+      list.appendChild(button);
       button.onclick=async()=>{
-        detail.innerHTML='<p>Loading analysis…</p>';
+        list.querySelectorAll('.review-chip').forEach(b=>b.classList.remove('active'));
+        button.classList.add('active');
+        detail.innerHTML='<p class="hint">Loading analysis…</p>';
         let text=item.analysis || '';
         if (!text && item.status==='pending') {
           try {
@@ -492,17 +496,18 @@ async function openDocumentReviews() {
             text=(page.messages||[]).filter(m=>(m.role==='assistant' || m.role==='bot') && typeof m.text==='string' && m.text.trim() && (!m.kind || m.kind==='text')).map(m=>m.text).join('\n\n');
           } catch(e) { detail.textContent=e.message; return; }
         }
-        detail.innerHTML='<p>Review the analysis against the source document. You can either <strong>create a new draft accounting record</strong> directly or link to an existing record.</p>' +
-          '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-bottom:12px">' +
+        detail.innerHTML=
+          '<div class="review-section"><h3>1. Classification &amp; Audit Reference</h3>' +
+          '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px">' +
           '<label>Category <select data-review-category><option value="">— Unclassified —</option><option value="01_STATUTORY">01_STATUTORY (法定文件)</option><option value="02_BANKING">02_BANKING (銀行與融資)</option><option value="03_REVENUE">03_REVENUE (收入證明)</option><option value="04_EXPENSE">04_EXPENSE (採購與開支)</option><option value="05_PAYROLL">05_PAYROLL (人工與強積金)</option><option value="06_FIXED_ASSET">06_FIXED_ASSET (固定資產)</option><option value="07_PRIOR_YEAR">07_PRIOR_YEAR (過往基準/報稅)</option></select></label>' +
           '<label>Ref ID <input data-review-ref-id placeholder="07_PRIOR_YEAR_20260331_..."></label>' +
-          '<label style="display:flex;align-items:center;gap:6px;padding-top:18px"><input type="checkbox" data-review-needs-review> Flag [NEEDS_REVIEW]</label></div>' +
-          '<label>Reviewed analysis<textarea data-review-text rows="10" style="width:100%;box-sizing:border-box"></textarea></label>' +
-          '<h3>Tax figures</h3><p>Record amounts exactly as shown and include the source page.</p><div data-tax-figures></div><button type="button" class="btn" data-add-figure>+ Tax figure</button>' +
-          '<h3>Exceptions</h3><div data-exceptions></div><button type="button" class="btn" data-add-exception>+ Exception</button>' +
-          '<h3>Accounting Record Action</h3>' +
-          '<div style="display:flex;gap:14px;margin-bottom:10px"><label><input type="radio" name="reviewActionMode" value="create" checked> Create new draft record</label><label><input type="radio" name="reviewActionMode" value="link"> Link to existing record</label></div>' +
-          '<div data-create-box style="border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px">' +
+          '<label style="display:flex;align-items:center;gap:6px;padding-top:20px;color:var(--ink)"><input type="checkbox" data-review-needs-review style="width:auto;margin:0"> Flag [NEEDS_REVIEW]</label></div>' +
+          '<label style="margin-top:10px">Reviewed analysis<textarea data-review-text rows="8"></textarea></label></div>' +
+          '<div class="review-section"><h3>2. Extracted Tax &amp; Audit Figures</h3><div data-tax-figures></div><button type="button" class="btn small" data-add-figure>+ Add figure</button></div>' +
+          '<div class="review-section"><h3>3. Exceptions &amp; Follow-ups</h3><div data-exceptions></div><button type="button" class="btn small" data-add-exception>+ Add exception</button></div>' +
+          '<div class="review-section"><h3>4. Accounting Record Action</h3>' +
+          '<div style="display:flex;gap:16px;margin-bottom:10px;font-size:13px"><label style="display:inline-flex;align-items:center;gap:6px;color:var(--ink)"><input type="radio" name="reviewActionMode" value="create" checked style="width:auto;margin:0"> Create new draft record</label><label style="display:inline-flex;align-items:center;gap:6px;color:var(--ink)"><input type="radio" name="reviewActionMode" value="link" style="width:auto;margin:0"> Link to existing record</label></div>' +
+          '<div data-create-box>' +
           '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:10px">' +
           '<label>Draft type <select data-draft-kind><option value="journal">Draft Manual Journal</option><option value="bill">Draft Bill (AP)</option><option value="invoice">Draft Invoice (AR)</option><option value="asset">Fixed Asset</option></select></label>' +
           '<label>Date <input type="date" data-draft-date value="'+esc(todayHK())+'"></label>' +
@@ -511,8 +516,8 @@ async function openDocumentReviews() {
           '<div data-draft-lines-wrap><div data-draft-lines></div><button type="button" class="btn small" data-add-draft-line>+ Add line</button></div>' +
           '<div data-draft-asset-wrap style="display:none"><label>Purchase price <input type="number" step="0.01" data-draft-price placeholder="0.00"></label></div>' +
           '</div>' +
-          '<div data-link-box style="display:none;margin-bottom:12px"><label>Record type <select data-review-kind><option value="journal">Journal number</option><option value="invoice">Invoice number</option><option value="bill">Bill number</option><option value="credit_note">Credit note number</option><option value="bank_line">Bank line ID</option><option value="asset">Asset ID</option></select></label> <label>Record number or ID <input data-review-record></label></div>' +
-          '<div class="ios-actions"><button class="btn" data-review-save>Save review</button><button class="btn primary" data-review-approve>Approve &amp; Create Draft</button></div><p data-review-message role="status"></p>';
+          '<div data-link-box style="display:none;grid-template-columns:1fr 1fr;gap:10px"><label>Record type <select data-review-kind><option value="journal">Journal number</option><option value="invoice">Invoice number</option><option value="bill">Bill number</option><option value="credit_note">Credit note number</option><option value="bank_line">Bank line ID</option><option value="asset">Asset ID</option></select></label><label>Record number or ID <input data-review-record></label></div></div>' +
+          '<div class="ios-actions" style="justify-content:flex-end"><button class="btn" data-review-save>Save review</button><button class="btn primary" data-review-approve>Approve &amp; Create Draft</button></div><p data-review-message role="status" class="hint"></p>';
         const textarea=detail.querySelector('[data-review-text]'); textarea.value=text;
         const fieldSets={figures:[['label','Figure'],['amount','Amount'],['currency','Currency'],['period','Period'],['source','Source and page']],exceptions:[['description','Exception'],['source','Source and page'],['resolution','Resolution or follow-up']]};
         const addRow=(container,fields,value={})=>{const row=document.createElement('div');row.className='review-structured-row';for(const [key,label] of fields){const wrapper=document.createElement('label');wrapper.textContent=label;const input=document.createElement('input');input.dataset.field=key;input.value=typeof value[key]==='string'?value[key]:(value[key]!=null?String(value[key]):'');wrapper.appendChild(input);row.appendChild(wrapper);}const remove=document.createElement('button');remove.type='button';remove.className='btn';remove.textContent='Remove';remove.onclick=()=>row.remove();row.appendChild(remove);container.appendChild(row);};
@@ -550,7 +555,7 @@ async function openDocumentReviews() {
         const syncMode=()=>{
           const mode=detail.querySelector('input[name="reviewActionMode"]:checked')?.value||'create';
           detail.querySelector('[data-create-box]').style.display=mode==='create'?'':'none';
-          detail.querySelector('[data-link-box]').style.display=mode==='link'?'':'none';
+          detail.querySelector('[data-link-box]').style.display=mode==='link'?'grid':'none';
           detail.querySelector('[data-review-approve]').textContent=mode==='create'?'Approve & Create Draft':'Approve & Link';
         };
         detail.querySelectorAll('input[name="reviewActionMode"]').forEach(r=>r.onchange=syncMode); syncMode();
@@ -566,9 +571,10 @@ async function openDocumentReviews() {
           else if (approve) { payload.kind=detail.querySelector('[data-review-kind]').value; payload.record=detail.querySelector('[data-review-record]').value; }
           try {
             const res = await fileRequest('document-analysis/'+encodeURIComponent(item.id),'PATCH',payload);
+            const msg = approve ? (res?.created ? `Approved & created draft ${res.created.kind} #${res.created.ref} with source PDF linked!` : 'Analysis approved and source linked.') : 'Review saved.';
             overlay.remove();
-            showNotice(approve ? (res?.created ? `Approved & created draft ${res.created.kind} #${res.created.ref} with source PDF linked!` : 'Analysis approved and source linked.') : 'Review saved.',true);
-            await openDocumentReviews();
+            showNotice(msg, true);
+            await openDocumentReviews(msg);
           } catch(e){detail.querySelector('[data-review-message]').textContent=e.message;}
         };
         detail.querySelector('[data-review-save]').onclick=()=>save(false);

@@ -298,12 +298,22 @@ async function openRecordFiles(kind, record) {
     const structured = f => {
       const read=value=>{try{const rows=JSON.parse(value || '[]');return Array.isArray(rows)?rows:[];}catch{return [];}};
       const figures=read(f.approved_tax_figures), exceptions=read(f.approved_exceptions);
-      const show=(rows,keys)=>'<ul>'+rows.map(row=>'<li>'+keys.map(key=>row?.[key] ? esc(row[key]) : '').filter(Boolean).join(' · ')+'</li>').join('')+'</ul>';
-      return (figures.length?'<strong>Tax figures</strong>'+show(figures,['label','amount','currency','period','source']):'')+(exceptions.length?'<strong>Exceptions</strong>'+show(exceptions,['description','source','resolution']):'');
+      const figHtml = figures.length
+        ? '<strong>Tax &amp; Audit Figures</strong><table class="approved-struct-table"><thead><tr><th>Item</th><th>Amount</th><th>Period</th><th>Source</th></tr></thead><tbody>' +
+          figures.map(r => '<tr><td>'+esc(r.label||'')+'</td><td>'+esc([r.currency,r.amount].filter(Boolean).join(' '))+'</td><td>'+esc(r.period||'')+'</td><td>'+esc(r.source||'')+'</td></tr>').join('') +
+          '</tbody></table>'
+        : '';
+      const excHtml = exceptions.length
+        ? '<strong>Exceptions &amp; Follow-ups</strong><table class="approved-struct-table"><thead><tr><th>Exception</th><th>Resolution</th></tr></thead><tbody>' +
+          exceptions.map(r => '<tr><td>'+esc(r.description||'')+(r.source?' <span class="hint">('+esc(r.source)+')</span>':'')+'</td><td>'+esc(r.resolution||'')+'</td></tr>').join('') +
+          '</tbody></table>'
+        : '';
+      return figHtml + excHtml;
     };
+    const cleanAnalysis = (txt) => String(txt || '').replace(/```(?:json)?[\s\S]*?```/gi, '').trim();
     openCrudDialog('Supporting files', '<p class="dialog-sub">Files must first be uploaded to this client in Files.</p>' +
-      (data.attached.length ? '<ul>' + data.attached.map(f => '<li><button type="button" class="btn" data-file-open="' + esc(f.id) + '" data-file-name="' + esc(f.name) + '" data-file-mime="' + esc(f.mime) + '">' + esc(f.name) + '</button> <button type="button" class="btn" data-unlink-record-file="' + esc(f.id) + '">Remove link</button>' + (f.approved_analysis ? '<details><summary>Approved analysis</summary><p style="white-space:pre-wrap">' + esc(f.approved_analysis) + '</p>'+structured(f)+'</details>' : '') + '</li>').join('') + '</ul>' : '<p>No supporting files linked.</p>') +
-      (options.length ? '<label>Link a file <select id="recordFileSelect">' + options.map(f => '<option value="' + esc(f.id) + '">' + esc(f.name) + '</option>').join('') + '</select></label><button type="button" class="btn primary" id="recordFileLink">Link file</button>' : ''), false);
+      (data.attached.length ? '<ul style="list-style:none;padding:0;margin:0">' + data.attached.map(f => '<li style="padding:10px 0;border-bottom:1px solid var(--line)"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button type="button" class="btn small" data-file-open="' + esc(f.id) + '" data-file-name="' + esc(f.name) + '" data-file-mime="' + esc(f.mime) + '">📄 ' + esc(f.name) + '</button> <button type="button" class="btn small danger" data-unlink-record-file="' + esc(f.id) + '">Remove link</button></div>' + (f.approved_analysis ? '<details open style="margin-top:10px"><summary style="cursor:pointer;font-weight:600;font-size:13px">Approved AI Analysis</summary><div class="approved-analysis-box">' + esc(cleanAnalysis(f.approved_analysis)) + '</div>'+structured(f)+'</details>' : '') + '</li>').join('') + '</ul>' : '<p>No supporting files linked.</p>') +
+      (options.length ? '<div style="margin-top:12px;display:flex;gap:8px;align-items:end;flex-wrap:wrap"><label style="flex:1">Link a file <select id="recordFileSelect">' + options.map(f => '<option value="' + esc(f.id) + '">' + esc(f.name) + '</option>').join('') + '</select></label><button type="button" class="btn primary small" id="recordFileLink">Link file</button></div>' : ''), true);
     const body = document.getElementById('booksDialogBody');
     body.querySelectorAll('[data-file-open]').forEach(button => button.addEventListener('click', () => openFilePreview(button)));
     body.querySelector('#recordFileLink')?.addEventListener('click', async () => {
