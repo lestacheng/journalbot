@@ -816,7 +816,7 @@ createServer(async (req, res) => {
       const maxPages = Math.min(10, Math.max(1, Number(url.searchParams.get("max") || 6)));
       const workDir = mkdtempSync(join(tmpdir(), "jb-pdf-pages-"));
       try {
-        execFileSync("pdftoppm", ["-jpeg", "-r", "110", "-gray", "-f", "1", "-l", String(maxPages), diskPath, join(workDir, "p")], { timeout: 30000, stdio: "pipe" });
+        execFileSync("pdftoppm", ["-jpeg", "-r", "160", "-gray", "-f", "1", "-l", String(maxPages), diskPath, join(workDir, "p")], { timeout: 30000, stdio: "pipe" });
         const imgs = readdirSync(workDir).filter((n) => n.endsWith(".jpg") || n.endsWith(".jpeg")).sort();
         const pages = imgs.map((img, i) => ({
           page: i + 1,

@@ -364,7 +364,13 @@
   .review-chip { display:inline-flex; align-items:center; gap:8px; padding:7px 12px; border:1px solid var(--line); border-radius:999px; background:var(--card); color:var(--ink); font:inherit; font-size:13px; cursor:pointer; }
   .review-chip:hover { border-color:var(--accent); }
   .review-chip.active { background:color-mix(in srgb,var(--accent) 12%,var(--card)); border-color:var(--accent); font-weight:600; }
-  .review-status-pill { font-size:11px; padding:2px 7px; border-radius:999px; text-transform:capitalize; background:#f3f4f6; color:#374151; }
+  .review-status-pill { font-size:11px; padding:2px 8px; border-radius:999px; text-transform:capitalize; background:#f3f4f6; color:#374151; white-space:nowrap; display:inline-block; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:12px; }
+  .kpi { border:1px solid var(--line); border-radius:12px; padding:12px 14px; background:var(--card); }
+  .kpi .label { font-size:12px; color:var(--muted); margin-bottom:4px; }
+  .kpi .val { font-size:20px; font-weight:700; color:var(--ink); font-variant-numeric:tabular-nums; }
+  .kpi .val.ok { color:#065f46; }
+  .kpi .val.bad { color:#b91c1c; }
   .review-status-pill.approved { background:#d1fae5; color:#065f46; }
   .review-status-pill.reviewed { background:#dbeafe; color:#1e40af; }
   .review-status-pill.pending { background:#fef3c7; color:#92400e; }

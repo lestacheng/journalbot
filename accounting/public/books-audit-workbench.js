@@ -34,32 +34,33 @@
       const approvedCount = docs.filter((d) => d.status === "approved").length;
       const needsReviewCount = docs.filter((d) => d.needs_review || d.status !== "approved").length;
 
+      const isTc = typeof language !== "undefined" && language === "tc";
       const draw = () => {
         main.innerHTML = `
           <div class="page-head">
             <div>
-              <h1>Document register &amp; Audit workbench</h1>
-              <p class="page-sub">Track AI-classified documents, review audit exceptions, run batch analysis, and manage client audit rules.</p>
+              <h1>${isTc ? "文件登記冊及審計工作台" : "Document register &amp; Audit workbench"}</h1>
+              <p class="page-sub">${isTc ? "追蹤 AI 分類文件、覆核審計異常、執行批量分析及管理客戶審計規則。" : "Track AI-classified documents, review audit exceptions, run batch analysis, and manage client audit rules."}</p>
             </div>
             <div class="page-actions">
-              <button type="button" class="btn" id="awOpenReviewsBtn">Analysis reviews</button>
-              <button type="button" class="btn" data-jump="files">Open Files</button>
+              <button type="button" class="btn" id="awOpenReviewsBtn">${isTc ? "AI 分析覆核" : "Analysis reviews"}</button>
+              <button type="button" class="btn" data-jump="files">${isTc ? "開啟檔案庫" : "Open Files"}</button>
             </div>
           </div>
 
           <div class="kpis" style="margin-bottom:14px">
-            <div class="kpi"><div class="label">Analysed Documents</div><div class="val">${docs.length}</div></div>
-            <div class="kpi"><div class="label">Approved &amp; Linked</div><div class="val ok">${approvedCount}</div></div>
-            <div class="kpi"><div class="label">Pending / Needs Review</div><div class="val">${needsReviewCount}</div></div>
-            <div class="kpi"><div class="label">Exceptions Logged</div><div class="val ${excs.length ? "bad" : ""}">${excs.length}</div></div>
-            <div class="kpi"><div class="label">Unanalysed Files</div><div class="val">${unanalysed.length}</div></div>
+            <div class="kpi"><div class="label">${isTc ? "已分析文件" : "Analysed Documents"}</div><div class="val">${docs.length}</div></div>
+            <div class="kpi"><div class="label">${isTc ? "已批核及關聯" : "Approved &amp; Linked"}</div><div class="val ok">${approvedCount}</div></div>
+            <div class="kpi"><div class="label">${isTc ? "待處理 / 需覆核" : "Pending / Needs Review"}</div><div class="val">${needsReviewCount}</div></div>
+            <div class="kpi"><div class="label">${isTc ? "異常項目" : "Exceptions Logged"}</div><div class="val ${excs.length ? "bad" : ""}">${excs.length}</div></div>
+            <div class="kpi"><div class="label">${isTc ? "未分析檔案" : "Unanalysed Files"}</div><div class="val">${unanalysed.length}</div></div>
           </div>
 
           <div class="ios-invoice-tabs" style="margin-bottom:14px">
-            <button type="button" class="ios-invoice-tab ${activeSubTab === "register" ? "active" : ""}" data-aw-tab="register">Document Register (${docs.length})</button>
-            <button type="button" class="ios-invoice-tab ${activeSubTab === "exceptions" ? "active" : ""}" data-aw-tab="exceptions">Exception List (${excs.length})</button>
-            <button type="button" class="ios-invoice-tab ${activeSubTab === "batch" ? "active" : ""}" data-aw-tab="batch">Batch AI Queue (${unanalysed.length})</button>
-            <button type="button" class="ios-invoice-tab ${activeSubTab === "rules" ? "active" : ""}" data-aw-tab="rules">Audit Rules</button>
+            <button type="button" class="ios-invoice-tab ${activeSubTab === "register" ? "active" : ""}" data-aw-tab="register">${isTc ? "文件登記冊" : "Document Register"} (${docs.length})</button>
+            <button type="button" class="ios-invoice-tab ${activeSubTab === "exceptions" ? "active" : ""}" data-aw-tab="exceptions">${isTc ? "異常與缺漏清單" : "Exception List"} (${excs.length})</button>
+            <button type="button" class="ios-invoice-tab ${activeSubTab === "batch" ? "active" : ""}" data-aw-tab="batch">${isTc ? "批量 AI 分析隊列" : "Batch AI Queue"} (${unanalysed.length})</button>
+            <button type="button" class="ios-invoice-tab ${activeSubTab === "rules" ? "active" : ""}" data-aw-tab="rules">${isTc ? "審計規則" : "Audit Rules"}</button>
           </div>
 
           <div id="awBody"></div>
@@ -302,11 +303,11 @@
         <p class="page-sub" style="margin-top:-4px">These rules are automatically injected into every AI document analysis for this client.</p>
         <div class="form-grid" style="margin-bottom:14px">
           <label class="field">
-            <span>Capitalization Threshold (${h(cur)})</span>
+            <span>${(typeof language !== "undefined" && language === "tc") ? `資本化門檻 (${h(cur)})` : `Capitalization Threshold (${h(cur)})`}</span>
             <input name="capitalization_threshold" type="number" min="0" step="100" value="${h(cap)}">
           </label>
           <label class="field" style="grid-column:1/-1">
-            <span>Directors &amp; Related-Party Watchlist (one name per line)</span>
+            <span>${(typeof language !== "undefined" && language === "tc") ? "董事及關聯方監察名單（每行一個名稱）" : "Directors &amp; Related-Party Watchlist (one name per line)"}</span>
             <textarea name="related_parties" rows="3" placeholder="e.g.&#10;TO MAN&#10;Grand Bridge Holdings Ltd">${h(rpText)}</textarea>
           </label>
         </div>
