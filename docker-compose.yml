@@ -50,9 +50,8 @@ services:
       OMB_TUNNEL_SOCKET: /run/openmausbot/http.sock
       OMB_WEBHOOK_SOCKET: /run/openmausbot/hooks.sock
       OMB_SERVER_NAME: JournalBot
-      OMB_PUBLIC_URL: http://localhost:${JOURNALBOT_HTTP_PORT:-8080}
+      OMB_PUBLIC_URL: ${OMB_PUBLIC_URL:-http://localhost:${JOURNALBOT_HTTP_PORT:-8080}}
       DATABASE_URL: ${DATABASE_URL:-postgres://journalbot:journalbot_dev_password@postgres:5432/journalbot}
-      JOURNALBOT_DB: /data/journalbot/accounting.db
 
   caddy:
     image: caddy:2
@@ -60,6 +59,8 @@ services:
     network_mode: "service:journalbot"
     depends_on:
       - journalbot
+    environment:
+      JOURNALBOT_SITE: ${JOURNALBOT_SITE:-:80}
     volumes:
       - ./branding/Caddyfile:/etc/caddy/Caddyfile:ro
       - edge:/run/openmausbot
