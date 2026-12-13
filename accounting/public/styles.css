@@ -356,6 +356,8 @@
   .files-main td a:hover { text-decoration:underline; }
   .files-main select { width:auto; max-width:170px; margin:0; }
   .files-status { grid-column:1 / -1; grid-row:3; border-top:1px solid var(--line); color:var(--muted); font-size:12px; padding:3px 12px; min-height:24px; line-height:18px; box-sizing:border-box; }
+  @keyframes jbSpin { to { transform:rotate(360deg); } }
+  .jb-ai-spinner { width:16px; height:16px; animation:jbSpin .75s linear infinite; display:inline-block; vertical-align:middle; }
   .file-preview { width:min(820px,95vw); background:var(--card); }
   .file-preview.review-drawer-wide { width:min(80vw,1400px); max-width:80vw; }
   @media(max-width:720px) { .file-preview.review-drawer-wide { width:96vw; max-width:96vw; } }
