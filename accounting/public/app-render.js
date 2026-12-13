@@ -469,8 +469,12 @@ async function startDocumentAudit(files, title, action, onSuccess, opts = {}) {
       let extracted=null;
       try { const tr=await fetch('/books/files/'+encodeURIComponent(file.id)+'/text'); if(tr.ok) extracted=await tr.json(); } catch {}
       if (extracted?.detected_category) detectedCats.push(extracted.detected_category);
+      if (extracted?.text) {
+        const modeTag = extracted.ocr_used ? 'OCR 300 DPI | ' : '';
+        extractedTexts.push(`=== SOURCE FILE: ${name} [${modeTag}Detected: ${extracted.detected_category || 'AUTO'}] (${extracted.pages || 1} page/sheet(s)) ===\n${extracted.text}\n=== END SOURCE FILE: ${name} ===`);
+      }
       if (extracted && !extracted.is_scanned && extracted.text) {
-        extractedTexts.push(`=== SOURCE FILE: ${name} [Detected: ${extracted.detected_category || 'AUTO'}] (${extracted.pages || 1} page/sheet(s)) ===\n${extracted.text}\n=== END SOURCE FILE: ${name} ===`);
+        // Text-based PDF/XLSX/CSV already fully extracted above; no image attachment needed.
       } else if (mime === 'application/pdf' || name.toLowerCase().endsWith('.pdf')) {
         let rendered = false;
         try {

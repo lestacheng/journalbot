@@ -20,7 +20,8 @@ const sections = [
     ["reports_home","All reports"],["pl","Profit and Loss"],["bs","Balance Sheet"],["tb","Trial Balance"],
     ["ledger","General Ledger"],["journal_report","Journal Report"],["ar","Aged Receivables"],["ap","Aged Payables"],
     ["cash_summary","Cash Summary"],["business_snapshot","Business snapshot"],["short_cash","Short-term cash flow"],
-    ["executive_summary","Executive Summary"],["sales_tax","Sales Tax Report"]
+    ["executive_summary","Executive Summary"],["sales_tax","Sales Tax Report"],
+    ["hk_statpack","HKSAR Statutory & BIR51 Pack"]
   ]},
   { id:"accounting", label:"Accounting", tabs:[
     ["bank_accounts","Bank accounts"],["bank_rules","Bank rules"],["bank","Bank reconciliation"],

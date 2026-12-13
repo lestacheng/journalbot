@@ -4,7 +4,7 @@ ARG BASE_IMAGE=ghcr.io/milind-soni/openmausbot@sha256:f2a636dedd5208cdbae64eeb2d
 FROM ${BASE_IMAGE}
 
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils postgresql-client python3-minimal && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-tra postgresql-client python3-minimal && rm -rf /var/lib/apt/lists/*
 ARG ENGINES="@anthropic-ai/claude-code @openai/codex"
 RUN if [ -n "$ENGINES" ]; then npm install -g $ENGINES; fi
 

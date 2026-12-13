@@ -18,7 +18,49 @@ import {
   DOC_CATEGORIES, VALID_DOC_CATEGORIES, DEFAULT_DOC_PROMPTS, DEFAULT_DOC_PROMPTS_TC, DEFAULT_AUDIT_RULES, classifyDocument, extractXlsxText,
 } from "./doc-prompts.mjs";
 import { buildInvoicePdf, buildStatementPdf, buildFinancialReportPdf } from "./pdf-generator.mjs";
+import { parseBankStatementText } from "./bank-pdf-parser.mjs";
+import { computeHkStatPack, saveHkStatPackMeta, buildHkStatPackPdf } from "./hk-statpack.mjs";
 import { sendEmail, sendTestEmail } from "./mailer.mjs";
+
+function runTesseractOcr(imgPath) {
+  for (const lang of ["eng+chi_tra", "eng"]) {
+    try {
+      return execFileSync("tesseract", [imgPath, "stdout", "-l", lang, "--psm", "6"], { encoding: "utf8", timeout: 25000, maxBuffer: 5 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] }).trim();
+    } catch {}
+  }
+  return "";
+}
+
+function extractPdfTextWithOcr(diskPath, maxOcrPages = 6) {
+  let pages = 0, text = "", isScanned = true, ocrUsed = false;
+  try {
+    const raw = execFileSync("pdftotext", ["-layout", diskPath, "-"], { encoding: "utf8", timeout: 15000, maxBuffer: 5 * 1024 * 1024 });
+    const p = raw.split("\f").map((x) => x.trim()).filter(Boolean);
+    pages = p.length;
+    text = p.map((x, i) => `--- Page ${i + 1} ---\n${x}`).join("\n\n").slice(0, 80000);
+    isScanned = text.replace(/\s+/g, "").length < 30;
+  } catch { isScanned = true; }
+  if (isScanned) {
+    const workDir = mkdtempSync(join(tmpdir(), "jb-pdf-ocr-"));
+    try {
+      execFileSync("pdftoppm", ["-png", "-r", "300", "-gray", "-f", "1", "-l", String(maxOcrPages), diskPath, join(workDir, "p")], { timeout: 45000, stdio: "pipe" });
+      const imgs = readdirSync(workDir).filter((n) => n.endsWith(".png")).sort();
+      const ocrPages = [];
+      for (let i = 0; i < imgs.length; i++) {
+        const out = runTesseractOcr(join(workDir, imgs[i]));
+        if (out) ocrPages.push(`--- Page ${i + 1} (OCR 300 DPI) ---\n${out}`);
+      }
+      if (ocrPages.length) {
+        pages = imgs.length;
+        text = ocrPages.join("\n\n").slice(0, 80000);
+        ocrUsed = true;
+      }
+    } catch {} finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  }
+  return { pages, text, isScanned, ocrUsed };
+}
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.JOURNALBOT_ACCOUNTING_PORT || 8810);
@@ -779,6 +821,96 @@ createServer(async (req, res) => {
       const unanalysed_files = allFiles.filter((f) => !analysedFileIds.has(f.id));
       return json(res, 200, { client_id: client.id, documents, exceptions, unanalysed_files });
     }
+    if (path === "/hk-statpack" && req.method === "GET") {
+      const client = await ledger.getClient(url.searchParams.get("client"));
+      await assertClientAllowed(req, client.id);
+      const pack = await computeHkStatPack(ledger, {
+        client: client.id,
+        from: url.searchParams.get("from") || undefined,
+        to: url.searchParams.get("to") || undefined,
+      });
+      return json(res, 200, pack);
+    }
+    if (path === "/hk-statpack/meta" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+      const meta = await saveHkStatPackMeta(ledger.db, client.id, body.meta || body);
+      await logActionAudit(client.id, "update_hk_statpack_meta", actor, `Updated HKSAR statutory & BIR51 settings for ${client.name}`);
+      return json(res, 200, { ok: true, meta });
+    }
+    if (path === "/hk-statpack/pdf" && req.method === "GET") {
+      const client = await ledger.getClient(url.searchParams.get("client"));
+      await assertClientAllowed(req, client.id);
+      const pack = await computeHkStatPack(ledger, {
+        client: client.id,
+        from: url.searchParams.get("from") || undefined,
+        to: url.searchParams.get("to") || undefined,
+      });
+      const pdf = await buildHkStatPackPdf(pack);
+      const safeName = String(client.name || "client").replace(/[^a-zA-Z0-9._-]+/g, "_");
+      res.writeHead(200, {
+        "content-type": "application/pdf",
+        "content-disposition": `attachment; filename="Draft_HK_StatPack_${safeName}_${pack.period.to}.pdf"`,
+        "cache-control": "no-store",
+      });
+      return res.end(pdf);
+    }
+    if (path === "/bank-statement/parse" && req.method === "POST") {
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+      let rawText = String(body.text || "");
+      let filename = String(body.filename || "statement.pdf");
+      let ocrUsed = false;
+      let pages = 1;
+      if (body.file_id) {
+        const f = await ledger.db.get("SELECT id,client_id,name,mime FROM client_files WHERE id=?", body.file_id);
+        if (!f) return json(res, 404, { error: "File not found" });
+        await assertFileAllowed(req, f);
+        if (Number(f.client_id) !== Number(client.id)) return json(res, 400, { error: "File belongs to a different client" });
+        filename = f.name;
+        const diskPath = join(fileDir, f.id);
+        const mime = String(f.mime || "").toLowerCase();
+        if (mime === "application/pdf" || filename.toLowerCase().endsWith(".pdf")) {
+          const ex = extractPdfTextWithOcr(diskPath, 10);
+          rawText = ex.text;
+          ocrUsed = ex.ocrUsed;
+          pages = ex.pages;
+        } else {
+          rawText = readFileSync(diskPath, "utf8").slice(0, 80000);
+        }
+      }
+      const parsed = parseBankStatementText(rawText, filename);
+      return json(res, 200, { ok: true, file_id: body.file_id || null, filename, pages, ocr_used: ocrUsed, ...parsed });
+    }
+    if (path === "/bank-statement/import" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+      const bankAccount = String(body.bank_account || "").trim();
+      if (!bankAccount) return json(res, 400, { error: "bank_account is required" });
+      const lines = Array.isArray(body.lines) ? body.lines : [];
+      if (!lines.length) return json(res, 400, { error: "No statement lines selected for import" });
+      const result = await callTool(ledger, "add_bank_statement_lines", {
+        client: client.id,
+        bank_account: bankAccount,
+        lines: lines.map((l) => ({
+          date: l.date,
+          description: l.description || "",
+          reference: l.reference || "",
+          money_in: Number(l.money_in || 0) || undefined,
+          money_out: Number(l.money_out || 0) || undefined,
+        })),
+        allow_duplicates: Boolean(body.allow_duplicates),
+      });
+      await logActionAudit(client.id, "import_bank_statement_pdf", actor, `Imported ${result.added} statement line(s) (${result.skipped_duplicates} skipped) into ${bankAccount}${body.filename ? ` from ${body.filename}` : ""}`);
+      return json(res, 200, { ok: true, ...result });
+    }
     if (path === "/doc-prompts" && req.method === "GET") {
       const lang = url.searchParams.get("lang") === "en" ? "en" : "tc";
       const defaults = lang === "en" ? DEFAULT_DOC_PROMPTS : DEFAULT_DOC_PROMPTS_TC;
@@ -840,15 +972,21 @@ createServer(async (req, res) => {
       const lowerName = String(f.name || "").toLowerCase();
       const isPdf = mime === "application/pdf" || lowerName.endsWith(".pdf");
       const isXlsx = mime.includes("spreadsheetml") || lowerName.endsWith(".xlsx");
-      let pages = 0, text = "", isScanned = true;
+      const isImg = mime.startsWith("image/") || /\.(png|jpe?g|webp|tiff?|bmp)$/i.test(lowerName);
+      let pages = 0, text = "", isScanned = true, ocrUsed = false;
       if (isPdf) {
-        try {
-          const raw = execFileSync("pdftotext", ["-layout", diskPath, "-"], { encoding: "utf8", timeout: 15000, maxBuffer: 5 * 1024 * 1024 });
-          const p = raw.split("\f").map((x) => x.trim()).filter(Boolean);
-          pages = p.length;
-          text = p.map((x, i) => `--- Page ${i + 1} ---\n${x}`).join("\n\n").slice(0, 40000);
-          isScanned = text.replace(/\s+/g, "").length < 30;
-        } catch { isScanned = true; }
+        const ex = extractPdfTextWithOcr(diskPath, 6);
+        pages = ex.pages;
+        text = ex.text.slice(0, 40000);
+        isScanned = ex.isScanned;
+        ocrUsed = ex.ocrUsed;
+      } else if (isImg) {
+        const out = runTesseractOcr(diskPath);
+        if (out) {
+          pages = 1;
+          text = `--- Image (OCR) ---\n${out}`.slice(0, 40000);
+          ocrUsed = true;
+        }
       } else if (isXlsx) {
         try {
           const x = extractXlsxText(diskPath, 40000);
@@ -863,7 +1001,7 @@ createServer(async (req, res) => {
       }
       const cls = classifyDocument({ filename: f.name, folderName: f.folder_name || "", text });
       return json(res, 200, {
-        id: f.id, name: f.name, pages, is_scanned: isScanned, text,
+        id: f.id, name: f.name, pages, is_scanned: isScanned, ocr_used: ocrUsed, text,
         detected_category: cls.category, detection_confidence: cls.confidence, detection_reason: cls.reason,
       });
     }

@@ -70,6 +70,8 @@
 
     // --- Accounting & Enterprise Sub-tabs ---
     "Bank accounts": "銀行賬戶",
+    "Import PDF statement": "匯入 PDF 對帳單",
+    "HKSAR Statutory & BIR51 Pack": "香港法定報表 & BIR51 稅表",
     "Bank rules": "銀行規則",
     "Bank reconciliation": "銀行對賬",
     "Chart of accounts": "會計科目表",
