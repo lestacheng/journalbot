@@ -1,6 +1,24 @@
 name: journalbot
 services:
+  postgres:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-journalbot}
+      POSTGRES_USER: ${POSTGRES_USER:-journalbot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-journalbot_dev_password}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-journalbot} -d ${POSTGRES_DB:-journalbot}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   journalbot:
+    depends_on:
+      postgres:
+        condition: service_healthy
     build:
       context: .
       args:
@@ -33,6 +51,7 @@ services:
       OMB_WEBHOOK_SOCKET: /run/openmausbot/hooks.sock
       OMB_SERVER_NAME: JournalBot
       OMB_PUBLIC_URL: http://localhost:${JOURNALBOT_HTTP_PORT:-8080}
+      DATABASE_URL: ${DATABASE_URL:-postgres://journalbot:journalbot_dev_password@postgres:5432/journalbot}
       JOURNALBOT_DB: /data/journalbot/accounting.db
 
   caddy:
@@ -48,6 +67,7 @@ services:
       - caddy_config:/config
 
 volumes:
+  pg_data:
   data:
   edge:
     driver_opts:

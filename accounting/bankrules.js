@@ -63,27 +63,30 @@ export class BankRules {
     this.bank = bankRec;
   }
 
-  #client(ref) { return this.ledger.getClient(ref); }
+  async #client(ref) { return this.ledger.getClient(ref); }
 
-  #loadRule(clientId, id) {
-    const r = this.db.prepare("SELECT * FROM bank_rules WHERE id=? AND client_id=?").get(Number(id), clientId);
+  async #loadRule(clientId, id) {
+    const r = await this.db.get("SELECT * FROM bank_rules WHERE id=? AND client_id=?", Number(id), clientId);
     if (!r) fail("Bank rule " + id + " not found");
-    const conditions = this.db.prepare("SELECT * FROM bank_rule_conditions WHERE rule_id=? ORDER BY id").all(r.id);
-    const lines = this.db.prepare(
-      "SELECT l.*, a.code AS account_code, a.name AS account_name FROM bank_rule_lines l JOIN accounts a ON a.id=l.account_id WHERE l.rule_id=? ORDER BY l.line_no"
-    ).all(r.id);
+    const conditions = await this.db.all("SELECT * FROM bank_rule_conditions WHERE rule_id=? ORDER BY id", r.id);
+    const lines = await this.db.all(
+      "SELECT l.*, a.code AS account_code, a.name AS account_name FROM bank_rule_lines l JOIN accounts a ON a.id=l.account_id WHERE l.rule_id=? ORDER BY l.line_no",
+      r.id
+    );
     return { ...r, conditions, lines };
   }
 
-  list(clientRef, { active_only = false } = {}) {
-    const c = this.#client(clientRef);
-    let rows = this.db.prepare("SELECT * FROM bank_rules WHERE client_id=? ORDER BY priority, id").all(c.id);
+  async list(clientRef, { active_only = false } = {}) {
+    const c = await this.#client(clientRef);
+    let rows = await this.db.all("SELECT * FROM bank_rules WHERE client_id=? ORDER BY priority, id", c.id);
     if (active_only) rows = rows.filter((r) => r.active);
-    return rows.map((r) => this.#loadRule(c.id, r.id));
+    const out = [];
+    for (const r of rows) out.push(await this.#loadRule(c.id, r.id));
+    return out;
   }
 
-  create(clientRef, rule = {}) {
-    const c = this.#client(clientRef);
+  async create(clientRef, rule = {}) {
+    const c = await this.#client(clientRef);
     const name = String(rule.name || "").trim();
     if (!name) fail("Rule name is required");
     const rule_type = rule.rule_type || (rule.direction === "money_in" ? "receive" : rule.direction === "money_out" ? "spend" : "spend");
@@ -92,21 +95,21 @@ export class BankRules {
     if (!["any", "all"].includes(match_mode)) fail("match_mode must be any or all");
     let bank_account_id = null;
     if (rule.bank_account) {
-      const a = this.ledger.getAccount(c.id, rule.bank_account);
+      const a = await this.ledger.getAccount(c.id, rule.bank_account);
       if (!isPaymentAccount(a)) fail(a.code + " is not a bank or credit card account");
       bank_account_id = a.id;
     }
     let transfer_account_id = null;
     if (rule_type === "transfer") {
       if (!rule.transfer_account) fail("transfer_account is required for transfer rules");
-      const t = this.ledger.getAccount(c.id, rule.transfer_account);
+      const t = await this.ledger.getAccount(c.id, rule.transfer_account);
       if (!isPaymentAccount(t)) fail("transfer_account must be a bank or credit card");
       transfer_account_id = t.id;
     }
     let contact_id = null;
     if (rule.contact_id) contact_id = Number(rule.contact_id);
     else if (rule.contact_name) {
-      const ct = this.db.prepare("SELECT id FROM contacts WHERE client_id=? AND lower(name)=lower(?)").get(c.id, String(rule.contact_name).trim());
+      const ct = await this.db.get("SELECT id FROM contacts WHERE client_id=? AND lower(name)=lower(?)", c.id, String(rule.contact_name).trim());
       if (ct) contact_id = ct.id;
     }
 
@@ -119,12 +122,11 @@ export class BankRules {
     if (!account_code && rule.lines?.[0]?.account) account_code = String(rule.lines[0].account);
     if (!account_code && rule_type !== "transfer") fail("account_code or lines[].account is required");
 
-    return this.ledger.transaction(() => {
-      const { lastInsertRowid } = this.db.prepare(
+    return this.ledger.transaction(async () => {
+      const { lastInsertRowid } = await this.db.insert(
         `INSERT INTO bank_rules (client_id, name, match_field, match_type, match_value, direction, account_code, contact_name, active,
           rule_type, match_mode, bank_account_id, priority, contact_id, reference_source, reference_value, transfer_account_id)
-         VALUES (?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,?)`
-      ).run(
+         VALUES (?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,?)`,
         c.id, name, match_field, match_type, match_value || "", direction, account_code || (rule.transfer_account || ""),
         rule.contact_name || "", rule_type, match_mode, bank_account_id, Number(rule.priority || 100),
         contact_id, rule.reference_source || "statement", rule.reference_value || "", transfer_account_id
@@ -134,8 +136,8 @@ export class BankRules {
         ? rule.conditions
         : (match_value ? [{ field: match_field === "amount" ? "amount" : match_field, operator: match_type === "equals" ? "equals" : match_type === "starts" ? "starts_with" : "contains", value: match_value }] : []);
       for (const cond of conditions) {
-        this.db.prepare("INSERT INTO bank_rule_conditions (rule_id, field, operator, value) VALUES (?,?,?,?)")
-          .run(id, cond.field, cond.operator, String(cond.value ?? ""));
+        await this.db.run("INSERT INTO bank_rule_conditions (rule_id, field, operator, value) VALUES (?,?,?,?)",
+          id, cond.field, cond.operator, String(cond.value ?? ""));
       }
       let lines = Array.isArray(rule.lines) ? rule.lines : null;
       if (!lines && account_code && rule_type !== "transfer") {
@@ -145,70 +147,71 @@ export class BankRules {
         if (!lines?.length) fail("Rule needs at least one allocation line");
         let i = 1;
         for (const line of lines) {
-          const acct = this.ledger.getAccount(c.id, line.account || line.account_code);
+          const acct = await this.ledger.getAccount(c.id, line.account || line.account_code);
           const kind = line.line_kind || (line.percent != null ? "percent" : line.amount != null ? "fixed" : "percent");
           let aob;
           if (kind === "percent") aob = line.amount_or_bps != null ? Number(line.amount_or_bps) : Math.round(Number(line.percent ?? 100) * 100);
           else aob = line.amount_or_bps != null ? Number(line.amount_or_bps) : toCents(line.amount);
-          this.db.prepare("INSERT INTO bank_rule_lines (rule_id, line_no, line_kind, description, account_id, amount_or_bps) VALUES (?,?,?,?,?,?)")
-            .run(id, i++, kind, String(line.description || ""), acct.id, aob);
+          await this.db.run("INSERT INTO bank_rule_lines (rule_id, line_no, line_kind, description, account_id, amount_or_bps) VALUES (?,?,?,?,?,?)",
+            id, i++, kind, String(line.description || ""), acct.id, aob);
         }
         // validate allocation shape with a dummy total
-        const loaded = this.#loadRule(c.id, id);
+        const loaded = await this.#loadRule(c.id, id);
         if (loaded.lines.some((l) => l.line_kind === "percent")) {
           allocateExactCents(10000, loaded.lines); // validates bps sum
         }
       }
-      this.ledger.addAuditNote(c.id, { entity_type: "bank_rule", entity_id: id, kind: "system", body: "Created bank rule " + name });
+      await this.ledger.addAuditNote(c.id, { entity_type: "bank_rule", entity_id: id, kind: "system", body: "Created bank rule " + name });
       return this.#loadRule(c.id, id);
     });
   }
 
-  update(clientRef, id, fields = {}) {
-    const c = this.#client(clientRef);
-    const existing = this.#loadRule(c.id, id);
+  async update(clientRef, id, fields = {}) {
+    const c = await this.#client(clientRef);
+    const existing = await this.#loadRule(c.id, id);
     // For simplicity: deactivate+recreate pattern not used; update scalar fields; replace conditions/lines if provided
-    return this.ledger.transaction(() => {
-      if (fields.name != null) this.db.prepare("UPDATE bank_rules SET name=? WHERE id=?").run(String(fields.name).trim(), existing.id);
-      if (fields.priority != null) this.db.prepare("UPDATE bank_rules SET priority=? WHERE id=?").run(Number(fields.priority), existing.id);
-      if (fields.match_mode != null) this.db.prepare("UPDATE bank_rules SET match_mode=? WHERE id=?").run(fields.match_mode, existing.id);
-      if (fields.active != null) this.db.prepare("UPDATE bank_rules SET active=? WHERE id=?").run(fields.active ? 1 : 0, existing.id);
+    return this.ledger.transaction(async () => {
+      if (fields.name != null) await this.db.run("UPDATE bank_rules SET name=? WHERE id=?", String(fields.name).trim(), existing.id);
+      if (fields.priority != null) await this.db.run("UPDATE bank_rules SET priority=? WHERE id=?", Number(fields.priority), existing.id);
+      if (fields.match_mode != null) await this.db.run("UPDATE bank_rules SET match_mode=? WHERE id=?", fields.match_mode, existing.id);
+      if (fields.active != null) await this.db.run("UPDATE bank_rules SET active=? WHERE id=?", fields.active ? 1 : 0, existing.id);
       if (Array.isArray(fields.conditions)) {
-        this.db.prepare("DELETE FROM bank_rule_conditions WHERE rule_id=?").run(existing.id);
+        await this.db.run("DELETE FROM bank_rule_conditions WHERE rule_id=?", existing.id);
         for (const cond of fields.conditions) {
-          this.db.prepare("INSERT INTO bank_rule_conditions (rule_id, field, operator, value) VALUES (?,?,?,?)")
-            .run(existing.id, cond.field, cond.operator, String(cond.value ?? ""));
+          await this.db.run("INSERT INTO bank_rule_conditions (rule_id, field, operator, value) VALUES (?,?,?,?)",
+            existing.id, cond.field, cond.operator, String(cond.value ?? ""));
         }
       }
       if (Array.isArray(fields.lines)) {
-        this.db.prepare("DELETE FROM bank_rule_lines WHERE rule_id=?").run(existing.id);
+        await this.db.run("DELETE FROM bank_rule_lines WHERE rule_id=?", existing.id);
         let i = 1;
         for (const line of fields.lines) {
-          const acct = this.ledger.getAccount(c.id, line.account || line.account_code);
+          const acct = await this.ledger.getAccount(c.id, line.account || line.account_code);
           const kind = line.line_kind || "percent";
           const aob = Number(line.amount_or_bps ?? (kind === "percent" ? 10000 : toCents(line.amount)));
-          this.db.prepare("INSERT INTO bank_rule_lines (rule_id, line_no, line_kind, description, account_id, amount_or_bps) VALUES (?,?,?,?,?,?)")
-            .run(existing.id, i++, kind, String(line.description || ""), acct.id, aob);
+          await this.db.run("INSERT INTO bank_rule_lines (rule_id, line_no, line_kind, description, account_id, amount_or_bps) VALUES (?,?,?,?,?,?)",
+            existing.id, i++, kind, String(line.description || ""), acct.id, aob);
         }
-        allocateExactCents(10000, this.#loadRule(c.id, existing.id).lines.filter((l) => true));
+        const reloaded = await this.#loadRule(c.id, existing.id);
+        allocateExactCents(10000, reloaded.lines.filter((l) => true));
       }
       return this.#loadRule(c.id, existing.id);
     });
   }
 
   /** Deactivate instead of delete. */
-  deactivate(clientRef, id) {
-    const c = this.#client(clientRef);
-    const r = this.#loadRule(c.id, id);
-    this.db.prepare("UPDATE bank_rules SET active=0 WHERE id=?").run(r.id);
-    this.ledger.addAuditNote(c.id, { entity_type: "bank_rule", entity_id: r.id, kind: "system", body: "Deactivated bank rule " + r.name });
+  async deactivate(clientRef, id) {
+    const c = await this.#client(clientRef);
+    const r = await this.#loadRule(c.id, id);
+    await this.db.run("UPDATE bank_rules SET active=0 WHERE id=?", r.id);
+    await this.ledger.addAuditNote(c.id, { entity_type: "bank_rule", entity_id: r.id, kind: "system", body: "Deactivated bank rule " + r.name });
     return { deactivated: true, id: r.id, name: r.name };
   }
 
-  activate(clientRef, id) {
-    const c = this.#client(clientRef);
-    const r = this.#loadRule(c.id, id);
-    this.db.prepare("UPDATE bank_rules SET active=1 WHERE id=?").run(r.id);
+  async activate(clientRef, id) {
+    const c = await this.#client(clientRef);
+    const r = await this.#loadRule(c.id, id);
+    await this.db.run("UPDATE bank_rules SET active=1 WHERE id=?", r.id);
     return this.#loadRule(c.id, r.id);
   }
 
@@ -269,19 +272,20 @@ export class BankRules {
     };
   }
 
-  preview(clientRef, { bank_account, from, to } = {}) {
-    const c = this.#client(clientRef);
-    const bank = this.bank.paymentAccount(c.id, bank_account);
-    const rules = this.list(c.id, { active_only: true });
-    let stmts = this.db.prepare(
-      "SELECT s.* FROM bank_statement_lines s WHERE s.client_id=? AND s.bank_account_id=? ORDER BY s.date, s.id"
-    ).all(c.id, bank.id);
+  async preview(clientRef, { bank_account, from, to } = {}) {
+    const c = await this.#client(clientRef);
+    const bank = await this.bank.paymentAccount(c.id, bank_account);
+    const rules = await this.list(c.id, { active_only: true });
+    let stmts = await this.db.all(
+      "SELECT s.* FROM bank_statement_lines s WHERE s.client_id=? AND s.bank_account_id=? ORDER BY s.date, s.id",
+      c.id, bank.id
+    );
     if (from) stmts = stmts.filter((s) => s.date >= checkDate(from));
     if (to) stmts = stmts.filter((s) => s.date <= checkDate(to));
     // only unmatched / partial
     const suggestions = [];
     for (const s of stmts) {
-      const allocated = this.bank.allocatedToStatement(s.id);
+      const allocated = await this.bank.allocatedToStatement(s.id);
       const total = s.money_in || s.money_out;
       if (allocated >= total) continue;
       for (const rule of rules) {
@@ -294,25 +298,25 @@ export class BankRules {
     return { client: c.name, bank_account: bank.code + " " + bank.name, suggestions };
   }
 
-  apply(clientRef, { bank_account, statement_lines } = {}) {
-    const c = this.#client(clientRef);
-    const bank = this.bank.paymentAccount(c.id, bank_account);
-    const preview = this.preview(c.id, { bank_account: bank.code });
+  async apply(clientRef, { bank_account, statement_lines } = {}) {
+    const c = await this.#client(clientRef);
+    const bank = await this.bank.paymentAccount(c.id, bank_account);
+    const preview = await this.preview(c.id, { bank_account: bank.code });
     let list = preview.suggestions;
     if (Array.isArray(statement_lines) && statement_lines.length) {
       const want = new Set(statement_lines.map(Number));
       list = list.filter((s) => want.has(Number(s.statement_line)));
     }
     const applied = [];
-    return this.ledger.transaction(() => {
+    return this.ledger.transaction(async () => {
       for (const sug of list) {
         if (sug.rule_type === "transfer") {
-          const rule = this.#loadRule(c.id, sug.rule_id);
-          const other = this.db.prepare("SELECT code FROM accounts WHERE id=?").get(rule.transfer_account_id);
-          const stmt = this.db.prepare("SELECT * FROM bank_statement_lines WHERE id=?").get(sug.statement_line);
+          const rule = await this.#loadRule(c.id, sug.rule_id);
+          const other = await this.db.get("SELECT code FROM accounts WHERE id=?", rule.transfer_account_id);
+          const stmt = await this.db.get("SELECT * FROM bank_statement_lines WHERE id=?", sug.statement_line);
           const fromCode = stmt.money_out > 0 ? bank.code : other.code;
           const toCode = stmt.money_out > 0 ? other.code : bank.code;
-          const result = this.bank.transferFunds(c.id, {
+          const result = await this.bank.transferFunds(c.id, {
             from_bank_account: fromCode,
             to_bank_account: toCode,
             date: stmt.date,
@@ -322,7 +326,7 @@ export class BankRules {
           });
           applied.push({ statement_line: stmt.id, method: "rule", result });
         } else {
-          const result = this.bank.createAndReconcile(c.id, {
+          const result = await this.bank.createAndReconcile(c.id, {
             bank_account: bank.code,
             statement_line: sug.statement_line,
             memo: "Bank rule: " + sug.rule_name,

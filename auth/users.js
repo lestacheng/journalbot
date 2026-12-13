@@ -1,8 +1,8 @@
-// JournalBot users: SQLite store, scrypt passwords, sessions, and login lockout.
-import { DatabaseSync } from "node:sqlite";
+// JournalBot users: PostgreSQL store, scrypt passwords, SHA-256 hashed sessions, login lockout, and per-client RBAC.
 import { randomBytes, scryptSync, timingSafeEqual, randomInt, createHash } from "node:crypto";
 import { mkdirSync, writeFileSync, chmodSync } from "node:fs";
 import { dirname } from "node:path";
+import { openPgDb } from "../accounting/pg-adapter.js";
 
 const SCRYPT_N = 16384;
 const SCRYPT_R = 8;
@@ -17,48 +17,12 @@ function hashToken(raw) {
   return createHash("sha256").update(String(raw)).digest("hex");
 }
 
-const SCHEMA = [
-  "CREATE TABLE IF NOT EXISTS users (",
-  "  id INTEGER PRIMARY KEY AUTOINCREMENT,",
-  "  username TEXT NOT NULL COLLATE NOCASE UNIQUE,",
-  "  display_name TEXT NOT NULL,",
-  "  password_hash BLOB NOT NULL,",
-  "  password_salt BLOB NOT NULL,",
-  "  role TEXT NOT NULL CHECK (role IN ('admin', 'staff')),",
-  "  active INTEGER NOT NULL DEFAULT 1,",
-  "  must_change_password INTEGER NOT NULL DEFAULT 0,",
-  "  created_at TEXT NOT NULL,",
-  "  last_sign_in TEXT",
-  ");",
-  "CREATE TABLE IF NOT EXISTS sessions (",
-  "  token TEXT PRIMARY KEY,",
-  "  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,",
-  "  created_at TEXT NOT NULL,",
-  "  expires_at TEXT NOT NULL,",
-  "  last_seen TEXT NOT NULL",
-  ");",
-  "CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);",
-  "CREATE TABLE IF NOT EXISTS login_attempts (",
-  "  attempt_key TEXT PRIMARY KEY,",
-  "  failures INTEGER NOT NULL DEFAULT 0,",
-  "  locked_until TEXT",
-  ");",
-  "CREATE TABLE IF NOT EXISTS user_clients (",
-  "  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,",
-  "  client_id INTEGER NOT NULL,",
-  "  PRIMARY KEY (user_id, client_id)",
-  ");",
-].join("\n");
-
-/** @param {string} dbPath */
-export function openUsersDb(dbPath) {
-  mkdirSync(dirname(dbPath), { recursive: true });
-  const db = new DatabaseSync(dbPath);
-  db.exec("PRAGMA journal_mode = WAL;");
-  db.exec("PRAGMA busy_timeout = 5000;");
-  db.exec("PRAGMA foreign_keys = ON;");
-  db.exec(SCHEMA);
-  return db;
+/** Open the PostgreSQL database for auth (optional { connectionString, schema } for tests). */
+export async function openUsersDb(opts = {}) {
+  const options = typeof opts === "string"
+    ? { connectionString: process.env.DATABASE_URL, schema: process.env.JOURNALBOT_PG_SCHEMA || null }
+    : { connectionString: opts.connectionString || process.env.DATABASE_URL, schema: opts.schema || process.env.JOURNALBOT_PG_SCHEMA || null };
+  return openPgDb(options);
 }
 
 function nowIso() { return new Date().toISOString(); }
@@ -86,17 +50,18 @@ export function randomPassword(length = 20) {
   return out;
 }
 
-export function ensureBootstrapAdmin(db, passwordFile) {
-  const row = db.prepare("SELECT COUNT(*) AS n FROM users").get();
-  if (row.n > 0) return { created: false };
+export async function ensureBootstrapAdmin(db, passwordFile) {
+  const row = await db.get("SELECT COUNT(*) AS n FROM users");
+  if (Number(row.n) > 0) return { created: false };
   const username = "admin";
   const password = randomPassword(20);
   const { salt, hash } = makePasswordHash(password);
   const created = nowIso();
-  db.prepare(
+  await db.insert(
     "INSERT INTO users (username, display_name, password_hash, password_salt, role, active, must_change_password, created_at) " +
     "VALUES (?, ?, ?, ?, 'admin', 1, 1, ?)",
-  ).run(username, "Admin", hash, salt, created);
+    username, "Admin", hash, salt, created,
+  );
   mkdirSync(dirname(passwordFile), { recursive: true });
   const body = [
     "JournalBot first admin sign-in",
@@ -113,32 +78,36 @@ export function ensureBootstrapAdmin(db, passwordFile) {
   return { created: true, username, passwordFile };
 }
 
-export function countActiveAdmins(db) {
-  return db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND active = 1").get().n;
+export async function countActiveAdmins(db) {
+  const row = await db.get("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND active = 1");
+  return Number(row.n);
 }
 
-export function listUsers(db) {
-  return db.prepare(
-    "SELECT id, username, display_name AS displayName, role, active, must_change_password AS mustChangePassword, " +
-    "created_at AS createdAt, last_sign_in AS lastSignIn FROM users ORDER BY username COLLATE NOCASE",
-  ).all().map((u) => ({ ...u, active: !!u.active, mustChangePassword: !!u.mustChangePassword }));
+export async function listUsers(db) {
+  const rows = await db.all(
+    'SELECT id, username, display_name AS "displayName", role, active, must_change_password AS "mustChangePassword", ' +
+    'created_at AS "createdAt", last_sign_in AS "lastSignIn" FROM users ORDER BY LOWER(username)',
+  );
+  return rows.map((u) => ({ ...u, active: !!u.active, mustChangePassword: !!u.mustChangePassword }));
 }
 
-export function getUserById(db, id) {
-  const u = db.prepare(
-    "SELECT id, username, display_name AS displayName, role, active, must_change_password AS mustChangePassword, " +
-    "created_at AS createdAt, last_sign_in AS lastSignIn FROM users WHERE id = ?",
-  ).get(id);
+export async function getUserById(db, id) {
+  const u = await db.get(
+    'SELECT id, username, display_name AS "displayName", role, active, must_change_password AS "mustChangePassword", ' +
+    'created_at AS "createdAt", last_sign_in AS "lastSignIn" FROM users WHERE id = ?',
+    id,
+  );
   if (!u) return null;
   return { ...u, active: !!u.active, mustChangePassword: !!u.mustChangePassword };
 }
 
-export function getUserByUsername(db, username) {
-  return db.prepare(
-    "SELECT id, username, display_name AS displayName, role, active, must_change_password AS mustChangePassword, " +
-    "password_hash AS passwordHash, password_salt AS passwordSalt, created_at AS createdAt, last_sign_in AS lastSignIn " +
-    "FROM users WHERE username = ? COLLATE NOCASE",
-  ).get(username);
+export async function getUserByUsername(db, username) {
+  return db.get(
+    'SELECT id, username, display_name AS "displayName", role, active, must_change_password AS "mustChangePassword", ' +
+    'password_hash AS "passwordHash", password_salt AS "passwordSalt", created_at AS "createdAt", last_sign_in AS "lastSignIn" ' +
+    "FROM users WHERE LOWER(username) = LOWER(?)",
+    username,
+  );
 }
 
 export function normalizeUsername(username) { return String(username || "").trim(); }
@@ -156,7 +125,7 @@ export function validatePassword(password) {
   return null;
 }
 
-export function addUser(db, { username, displayName, password, role }) {
+export async function addUser(db, { username, displayName, password, role }) {
   const errU = validateUsername(username);
   if (errU) throw new Error(errU);
   const errP = validatePassword(password);
@@ -164,52 +133,58 @@ export function addUser(db, { username, displayName, password, role }) {
   if (role !== "admin" && role !== "staff") throw new Error("Role must be admin or staff.");
   const name = String(displayName || username).trim() || username;
   if (name.length > 120) throw new Error("Display name is too long.");
-  if (getUserByUsername(db, username)) throw new Error("That username is already taken.");
+  if (await getUserByUsername(db, username)) throw new Error("That username is already taken.");
   const { salt, hash } = makePasswordHash(password);
-  const info = db.prepare(
+  const info = await db.insert(
     "INSERT INTO users (username, display_name, password_hash, password_salt, role, active, must_change_password, created_at) " +
     "VALUES (?, ?, ?, ?, ?, 1, 0, ?)",
-  ).run(normalizeUsername(username), name, hash, salt, role, nowIso());
+    normalizeUsername(username), name, hash, salt, role, nowIso(),
+  );
   return getUserById(db, Number(info.lastInsertRowid));
 }
 
-export function deleteUser(db, id) {
-  const user = getUserById(db, id);
+export async function deleteUser(db, id) {
+  const user = await getUserById(db, id);
   if (!user) throw new Error("User not found.");
-  if (user.role === "admin" && user.active && countActiveAdmins(db) <= 1) {
+  if (user.role === "admin" && user.active && (await countActiveAdmins(db)) <= 1) {
     throw new Error("You cannot delete the last active admin.");
   }
-  db.prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
-  db.prepare("DELETE FROM users WHERE id = ?").run(id);
+  await db.tx(async () => {
+    await db.run("DELETE FROM sessions WHERE user_id = ?", id);
+    await db.run("DELETE FROM users WHERE id = ?", id);
+  });
   return true;
 }
 
-export function setUserActive(db, id, active) {
-  const user = getUserById(db, id);
+export async function setUserActive(db, id, active) {
+  const user = await getUserById(db, id);
   if (!user) throw new Error("User not found.");
-  if (!active && user.role === "admin" && user.active && countActiveAdmins(db) <= 1) {
+  if (!active && user.role === "admin" && user.active && (await countActiveAdmins(db)) <= 1) {
     throw new Error("You cannot turn off the last active admin.");
   }
-  db.prepare("UPDATE users SET active = ? WHERE id = ?").run(active ? 1 : 0, id);
-  if (!active) db.prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
+  await db.run("UPDATE users SET active = ? WHERE id = ?", active ? 1 : 0, id);
+  if (!active) await db.run("DELETE FROM sessions WHERE user_id = ?", id);
   return getUserById(db, id);
 }
 
-export function resetUserPassword(db, id, newPassword) {
+export async function resetUserPassword(db, id, newPassword) {
   const errP = validatePassword(newPassword);
   if (errP) throw new Error(errP);
-  const user = getUserById(db, id);
+  const user = await getUserById(db, id);
   if (!user) throw new Error("User not found.");
   const { salt, hash } = makePasswordHash(newPassword);
-  db.prepare("UPDATE users SET password_hash = ?, password_salt = ?, must_change_password = 1 WHERE id = ?").run(hash, salt, id);
-  db.prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
+  await db.tx(async () => {
+    await db.run("UPDATE users SET password_hash = ?, password_salt = ?, must_change_password = 1 WHERE id = ?", hash, salt, id);
+    await db.run("DELETE FROM sessions WHERE user_id = ?", id);
+  });
   return true;
 }
 
-export function changeOwnPassword(db, userId, currentPassword, newPassword, keepToken = null) {
-  const row = db.prepare(
-    "SELECT password_hash AS passwordHash, password_salt AS passwordSalt FROM users WHERE id = ?",
-  ).get(userId);
+export async function changeOwnPassword(db, userId, currentPassword, newPassword, keepToken = null) {
+  const row = await db.get(
+    'SELECT password_hash AS "passwordHash", password_salt AS "passwordSalt" FROM users WHERE id = ?',
+    userId,
+  );
   if (!row) throw new Error("User not found.");
   if (!verifyPassword(currentPassword, row.passwordSalt, row.passwordHash)) {
     throw new Error("Current password is wrong.");
@@ -217,35 +192,32 @@ export function changeOwnPassword(db, userId, currentPassword, newPassword, keep
   const errP = validatePassword(newPassword);
   if (errP) throw new Error(errP);
   const { salt, hash } = makePasswordHash(newPassword);
-  db.prepare("UPDATE users SET password_hash = ?, password_salt = ?, must_change_password = 0 WHERE id = ?").run(hash, salt, userId);
+  await db.run("UPDATE users SET password_hash = ?, password_salt = ?, must_change_password = 0 WHERE id = ?", hash, salt, userId);
   if (keepToken) {
     const keepHash = hashToken(keepToken);
-    db.prepare("DELETE FROM sessions WHERE user_id = ? AND token != ? AND token != ?").run(userId, keepHash, keepToken);
+    await db.run("DELETE FROM sessions WHERE user_id = ? AND token != ? AND token != ?", userId, keepHash, keepToken);
   }
   return true;
 }
 
-export function getUserClients(db, userId) {
-  return db.prepare("SELECT client_id AS id FROM user_clients WHERE user_id = ? ORDER BY client_id").all(userId).map((r) => Number(r.id));
+export async function getUserClients(db, userId) {
+  const rows = await db.all("SELECT client_id AS id FROM user_clients WHERE user_id = ? ORDER BY client_id", userId);
+  return rows.map((r) => Number(r.id));
 }
 
-export function setUserClients(db, userId, clientIds) {
+export async function setUserClients(db, userId, clientIds) {
   const ids = [...new Set((Array.isArray(clientIds) ? clientIds : []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))];
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    db.prepare("DELETE FROM user_clients WHERE user_id = ?").run(userId);
-    const ins = db.prepare("INSERT INTO user_clients (user_id, client_id) VALUES (?, ?)");
-    for (const cid of ids) ins.run(userId, cid);
-    db.exec("COMMIT");
-  } catch (e) {
-    db.exec("ROLLBACK");
-    throw e;
-  }
+  await db.tx(async () => {
+    await db.run("DELETE FROM user_clients WHERE user_id = ?", userId);
+    for (const cid of ids) {
+      await db.run("INSERT INTO user_clients (user_id, client_id) VALUES (?, ?)", userId, cid);
+    }
+  });
   return ids;
 }
 
-function attemptLocked(db, key) {
-  const row = db.prepare("SELECT failures, locked_until AS lockedUntil FROM login_attempts WHERE attempt_key = ?").get(key);
+async function attemptLocked(db, key) {
+  const row = await db.get('SELECT failures, locked_until AS "lockedUntil" FROM login_attempts WHERE attempt_key = ?', key);
   if (!row) return null;
   if (row.lockedUntil && Date.parse(row.lockedUntil) > Date.now()) {
     return { locked: true, until: row.lockedUntil, failures: row.failures };
@@ -253,73 +225,82 @@ function attemptLocked(db, key) {
   return { locked: false, failures: row.failures };
 }
 
-function recordFailure(db, key) {
-  const row = attemptLocked(db, key) || { failures: 0 };
+async function recordFailure(db, key) {
+  const row = (await attemptLocked(db, key)) || { failures: 0 };
   const failures = (row.failures || 0) + 1;
   const lockedUntil = failures >= MAX_FAILURES ? new Date(Date.now() + LOCK_SECONDS * 1000).toISOString() : null;
-  db.prepare(
+  await db.run(
     "INSERT INTO login_attempts (attempt_key, failures, locked_until) VALUES (?, ?, ?) " +
     "ON CONFLICT(attempt_key) DO UPDATE SET failures = excluded.failures, locked_until = excluded.locked_until",
-  ).run(key, failures, lockedUntil);
+    key, failures, lockedUntil,
+  );
   return { failures, lockedUntil };
 }
 
-function clearAttempts(db, key) { db.prepare("DELETE FROM login_attempts WHERE attempt_key = ?").run(key); }
+async function clearAttempts(db, key) {
+  await db.run("DELETE FROM login_attempts WHERE attempt_key = ?", key);
+}
 
-export function signIn(db, username, password, sourceKey) {
+export async function signIn(db, username, password, sourceKey) {
   const uKey = "user:" + normalizeUsername(username).toLowerCase();
   const iKey = "ip:" + (sourceKey || "unknown");
   for (const key of [uKey, iKey]) {
-    const lock = attemptLocked(db, key);
+    const lock = await attemptLocked(db, key);
     if (lock?.locked) return { ok: false, error: "Too many wrong tries. Please wait a few minutes and try again." };
   }
-  const row = getUserByUsername(db, username);
-  const fail = () => {
-    recordFailure(db, uKey);
-    recordFailure(db, iKey);
+  const row = await getUserByUsername(db, username);
+  const fail = async () => {
+    await recordFailure(db, uKey);
+    await recordFailure(db, iKey);
     return { ok: false, error: "Wrong username or password." };
   };
   if (!row || !row.active) return fail();
   if (!verifyPassword(password, row.passwordSalt, row.passwordHash)) return fail();
-  clearAttempts(db, uKey);
-  clearAttempts(db, iKey);
+  await clearAttempts(db, uKey);
+  await clearAttempts(db, iKey);
   const token = randomBytes(32).toString("base64url");
   const tokenHash = hashToken(token);
   const created = nowIso();
   const expiresAt = addDaysIso(SESSION_DAYS);
-  db.prepare("INSERT INTO sessions (token, user_id, created_at, expires_at, last_seen) VALUES (?, ?, ?, ?, ?)").run(tokenHash, row.id, created, expiresAt, created);
-  db.prepare("UPDATE users SET last_sign_in = ? WHERE id = ?").run(created, row.id);
-  return { ok: true, user: getUserById(db, row.id), token, expiresAt };
+  await db.run(
+    "INSERT INTO sessions (token, user_id, created_at, expires_at, last_seen) VALUES (?, ?, ?, ?, ?)",
+    tokenHash, row.id, created, expiresAt, created,
+  );
+  await db.run("UPDATE users SET last_sign_in = ? WHERE id = ?", created, row.id);
+  return { ok: true, user: await getUserById(db, row.id), token, expiresAt };
 }
 
-export function destroySession(db, token) {
+export async function destroySession(db, token) {
   if (!token) return;
-  db.prepare("DELETE FROM sessions WHERE token = ? OR token = ?").run(hashToken(token), token);
+  await db.run("DELETE FROM sessions WHERE token = ? OR token = ?", hashToken(token), token);
 }
 
-export function destroyUserSessions(db, userId) { db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId); }
+export async function destroyUserSessions(db, userId) {
+  await db.run("DELETE FROM sessions WHERE user_id = ?", userId);
+}
 
-export function resolveSession(db, token) {
+export async function resolveSession(db, token) {
   if (!token || typeof token !== "string") return null;
   const hashed = hashToken(token);
-  const row = db.prepare(
-    "SELECT s.token, s.created_at AS createdAt, s.expires_at AS expiresAt, s.last_seen AS lastSeen, s.user_id AS userId, " +
-    "u.username, u.display_name AS displayName, u.role, u.active, u.must_change_password AS mustChangePassword " +
+  const row = await db.get(
+    'SELECT s.token, s.created_at AS "createdAt", s.expires_at AS "expiresAt", s.last_seen AS "lastSeen", s.user_id AS "userId", ' +
+    'u.username, u.display_name AS "displayName", u.role, u.active, u.must_change_password AS "mustChangePassword" ' +
     "FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? OR s.token = ?",
-  ).get(hashed, token);
+    hashed, token,
+  );
   if (!row) return null;
   if (!row.active) {
-    db.prepare("DELETE FROM sessions WHERE token = ?").run(row.token);
+    await db.run("DELETE FROM sessions WHERE token = ?", row.token);
     return null;
   }
   const maxAbsolute = Date.parse(row.createdAt) + MAX_SESSION_DAYS * 86400_000;
   if (Date.parse(row.expiresAt) <= Date.now() || (Number.isFinite(maxAbsolute) && maxAbsolute <= Date.now())) {
-    db.prepare("DELETE FROM sessions WHERE token = ?").run(row.token);
+    await db.run("DELETE FROM sessions WHERE token = ?", row.token);
     return null;
   }
   const newExpiry = addDaysIso(SESSION_DAYS);
   const seen = nowIso();
-  db.prepare("UPDATE sessions SET last_seen = ?, expires_at = ? WHERE token = ?").run(seen, newExpiry, row.token);
+  await db.run("UPDATE sessions SET last_seen = ?, expires_at = ? WHERE token = ?", seen, newExpiry, row.token);
   return {
     token,
     expiresAt: newExpiry,
@@ -331,7 +312,7 @@ export function resolveSession(db, token) {
       role: row.role,
       active: true,
       mustChangePassword: !!row.mustChangePassword,
-      allowedClients: getUserClients(db, row.userId),
+      allowedClients: await getUserClients(db, row.userId),
     },
   };
 }

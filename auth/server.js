@@ -26,12 +26,9 @@ const OMB_HOST = process.env.JOURNALBOT_OMB_HOST_HEADER || "127.0.0.1:8799";
 const BOOKS_HOST = process.env.JOURNALBOT_BOOKS_HOST_HEADER || "127.0.0.1:8810";
 const WHATSAPP_CONTROL = process.env.JOURNALBOT_WHATSAPP_CONTROL || "127.0.0.1:8821";
 
-const db = openUsersDb(DB_PATH);
-db.exec('CREATE TABLE IF NOT EXISTS ai_presets (id TEXT PRIMARY KEY, name TEXT NOT NULL, provider TEXT NOT NULL, base_url TEXT NOT NULL, model TEXT NOT NULL, secret TEXT NOT NULL, is_default INTEGER NOT NULL DEFAULT 0)');
-db.exec('CREATE TABLE IF NOT EXISTS ai_prompts (area TEXT PRIMARY KEY, prompt TEXT NOT NULL)');
-db.exec('CREATE TABLE IF NOT EXISTS site_settings (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)');
-const getSiteSettings = () => JSON.parse(db.prepare('SELECT value FROM site_settings WHERE id=1').get()?.value || '{"name":"JournalBot","logo":"","theme":"light"}');
-const boot = ensureBootstrapAdmin(db, PASSWORD_FILE);
+const db = await openUsersDb();
+const getSiteSettings = async () => JSON.parse((await db.get('SELECT value FROM site_settings WHERE id=1'))?.value || '{"name":"JournalBot","logo":"","theme":"light"}');
+const boot = await ensureBootstrapAdmin(db, PASSWORD_FILE);
 if (boot.created) {
   console.log("JournalBot: created first admin account '" + boot.username + "'. Password saved to the data volume (not printed here).");
 }
@@ -116,7 +113,7 @@ function safeNext(next) {
   return next;
 }
 
-function currentSession(req) {
+async function currentSession(req) {
   const token = parseCookies(req.headers.cookie).get(SESSION_COOKIE);
   return resolveSession(db, token);
 }
@@ -126,8 +123,8 @@ function wantsHtml(req) {
   return accept.includes("text/html") || req.method === "GET";
 }
 
-function requireUser(req, res) {
-  const session = currentSession(req);
+async function requireUser(req, res) {
+  const session = await currentSession(req);
   if (!session) {
     if (wantsHtml(req) && req.method === "GET") {
       const next = encodeURIComponent(req.url || "/");
@@ -154,34 +151,34 @@ function pathAndQuery(req) {
 async function handleLogin(req, res) {
   if (req.method === "GET") {
     const url = new URL(req.url || "/", "http://localhost");
-    const session = currentSession(req);
+    const session = await currentSession(req);
     if (session) {
       if (session.user.mustChangePassword) return redirect(res, "/change-password");
       const next = safeNext(url.searchParams.get("next"));
       return redirect(res, next);
     }
-    return sendHtml(res, 200, loginPage({ next: url.searchParams.get("next") || "/", site: getSiteSettings() }));
+    return sendHtml(res, 200, loginPage({ next: url.searchParams.get("next") || "/", site: await getSiteSettings() }));
   }
   if (req.method !== "POST") { res.writeHead(405, { allow: "GET, POST" }); return res.end(); }
   let form;
   try { form = parseForm(await readBody(req)); }
-  catch { return sendHtml(res, 400, loginPage({ error: "Could not read the form. Please try again.", site: getSiteSettings() })); }
-  const result = signIn(db, form.username || "", form.password || "", clientSource(req));
-  if (!result.ok) return sendHtml(res, 401, loginPage({ error: result.error, next: form.next, site: getSiteSettings() }));
+  catch { return sendHtml(res, 400, loginPage({ error: "Could not read the form. Please try again.", site: await getSiteSettings() })); }
+  const result = await signIn(db, form.username || "", form.password || "", clientSource(req));
+  if (!result.ok) return sendHtml(res, 401, loginPage({ error: result.error, next: form.next, site: await getSiteSettings() }));
   const headers = { "set-cookie": sessionCookieHeader(result.token, req) };
   if (result.user.mustChangePassword) return redirect(res, "/change-password", headers);
   const next = safeNext(form.next); // Successful sign-in opens chat (/) by default.
   return redirect(res, next, headers);
 }
 
-function handleLogout(req, res) {
+async function handleLogout(req, res) {
   const token = parseCookies(req.headers.cookie).get(SESSION_COOKIE);
-  destroySession(db, token);
+  await destroySession(db, token);
   redirect(res, "/login", { "set-cookie": clearSessionCookieHeader(req) });
 }
 
 async function handleChangePassword(req, res) {
-  const session = requireUser(req, res);
+  const session = await requireUser(req, res);
   if (!session) return;
   if (req.method === "GET") {
     return sendHtml(res, 200, changePasswordPage({ forced: session.user.mustChangePassword }));
@@ -194,7 +191,7 @@ async function handleChangePassword(req, res) {
     return sendHtml(res, 400, changePasswordPage({ error: "The two new passwords did not match.", forced: session.user.mustChangePassword }));
   }
   try {
-    changeOwnPassword(db, session.user.id, form.current || "", form.password || "");
+    await changeOwnPassword(db, session.user.id, form.current || "", form.password || "", session.token);
   } catch (e) {
     return sendHtml(res, 400, changePasswordPage({ error: e.message, forced: session.user.mustChangePassword }));
   }
@@ -202,7 +199,7 @@ async function handleChangePassword(req, res) {
 }
 
 async function handleUsers(req, res) {
-  const session = requireUser(req, res);
+  const session = await requireUser(req, res);
   if (!session) return;
   if (session.user.role !== "admin") {
     return send(res, 403, "Only admins can manage people.", { "content-type": "text/plain; charset=utf-8" });
@@ -215,7 +212,7 @@ async function handleUsers(req, res) {
   const flashErr = url.searchParams.get("error");
 
   if (path === "/users" && req.method === "GET") {
-    let html = usersPage({ user: session.user, users: listUsers(db), ok: flashOk, error: flashErr });
+    let html = usersPage({ user: session.user, users: await listUsers(db), ok: flashOk, error: flashErr });
     if (url.searchParams.get('embed') === '1') {
       html = html.replace('</style>', '.wrap.wide{max-width:none;margin:0;padding:0}.top nav{display:none}.top h1{display:none}body{background:#fff}.card{box-shadow:none}@media(min-width:721px){table{min-width:700px}}.card:has(table){overflow-x:auto;border-radius:22px}button,.btn{border-radius:999px}.inline-user-form input,.inline-user-form select{border-radius:999px}</style>').replace(/action="(\/users\/[^"]+)"/g, 'action="$1?embed=1"');
     }
@@ -233,7 +230,7 @@ async function handleUsers(req, res) {
 
   if (path === "/users/add") {
     try {
-      const created = addUser(db, {
+      const created = await addUser(db, {
         username: form.username,
         displayName: form.displayName,
         password: form.password,
@@ -248,8 +245,8 @@ async function handleUsers(req, res) {
     try {
       const id = Number(mDelete[1]);
       if (id === session.user.id) return go("You cannot delete your own account while signed in.", true);
-      const u = getUserById(db, id);
-      deleteUser(db, id);
+      const u = await getUserById(db, id);
+      await deleteUser(db, id);
       return go("Deleted " + (u?.username || "user") + ".", false);
     } catch (e) { return go(e.message, true); }
   }
@@ -259,8 +256,8 @@ async function handleUsers(req, res) {
     try {
       const id = Number(mToggle[1]);
       if (id === session.user.id) return go("You cannot turn off your own account.", true);
-      const u = getUserById(db, id);
-      const updated = setUserActive(db, id, !u.active);
+      const u = await getUserById(db, id);
+      const updated = await setUserActive(db, id, !u.active);
       return go((updated.active ? "Turned on " : "Turned off ") + updated.username + ".", false);
     } catch (e) { return go(e.message, true); }
   }
@@ -269,8 +266,8 @@ async function handleUsers(req, res) {
   if (mReset) {
     try {
       const id = Number(mReset[1]);
-      const u = getUserById(db, id);
-      resetUserPassword(db, id, form.password || "");
+      const u = await getUserById(db, id);
+      await resetUserPassword(db, id, form.password || "");
       return go("Password reset for " + (u?.username || "user") + ". They must sign in again.", false);
     } catch (e) { return go(e.message, true); }
   }
@@ -311,7 +308,7 @@ function offlineWhatsappState() {
 }
 
 async function handleWhatsapp(req, res) {
-  const session = requireUser(req, res);
+  const session = await requireUser(req, res);
   if (!session) return;
   if (session.user.role !== "admin") {
     return send(res, 403, "Only admins can manage WhatsApp.", { "content-type": "text/plain; charset=utf-8" });
@@ -417,7 +414,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (path === "/login") return await handleLogin(req, res);
-    if (path === "/logout") return handleLogout(req, res);
+    if (path === "/logout") return await handleLogout(req, res);
     if (path === "/change-password") return await handleChangePassword(req, res);
     if (path === "/users" || path.startsWith("/users/")) return await handleUsers(req, res);
     if (path === "/whatsapp" || path.startsWith("/whatsapp/")) return await handleWhatsapp(req, res);
@@ -425,7 +422,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, JSON.stringify({ ok: true, service: "journalbot-auth" }), { "content-type": "application/json" });
     }
 
-    const session = requireUser(req, res);
+    const session = await requireUser(req, res);
     if (!session) return;
     if (session.user.mustChangePassword && !path.startsWith("/change-password")) {
       return redirect(res, "/change-password");
@@ -437,24 +434,24 @@ const server = http.createServer(async (req, res) => {
       if (req.method === "GET") {
         const uid = Number(new URL(req.url || "/", "http://localhost").searchParams.get("userId") || 0);
         if (!uid) return reply(400, { error: "userId is required" });
-        return reply(200, { userId: uid, clientIds: getUserClients(db, uid) });
+        return reply(200, { userId: uid, clientIds: await getUserClients(db, uid) });
       }
       if (req.method === "POST") {
         let body; try { body = JSON.parse(await readBody(req) || "{}"); } catch { return reply(400, { error: "Invalid JSON" }); }
         const uid = Number(body.userId || 0);
         if (!uid) return reply(400, { error: "userId is required" });
-        return reply(200, { userId: uid, clientIds: setUserClients(db, uid, body.clientIds || []) });
+        return reply(200, { userId: uid, clientIds: await setUserClients(db, uid, body.clientIds || []) });
       }
       return reply(405, { error: "Method not allowed" });
     }
     if (path === '/auth/ai-prompts') {
       const reply=(status,value)=>send(res,status,JSON.stringify(value),{'content-type':'application/json','cache-control':'no-store'});
-      if (req.method === 'GET') return reply(200,Object.fromEntries(db.prepare('SELECT area,prompt FROM ai_prompts').all().map(r=>[r.area,r.prompt])));
+      if (req.method === 'GET') return reply(200,Object.fromEntries((await db.all('SELECT area,prompt FROM ai_prompts')).map(r=>[r.area,r.prompt])));
       if (req.method !== 'POST') return reply(405,{error:'Method not allowed'});
       if (session.user.role !== 'admin') return reply(403,{error:'Admin access required'});
       let data; try { data=JSON.parse(await readBody(req,100000)); } catch {return reply(400,{error:'Invalid request'});}
       if (!['accounting','crm'].includes(data.area) || typeof data.prompt !== 'string' || data.prompt.length>20000) return reply(400,{error:'Invalid prompt'});
-      db.prepare('INSERT INTO ai_prompts(area,prompt) VALUES(?,?) ON CONFLICT(area) DO UPDATE SET prompt=excluded.prompt').run(data.area,data.prompt);
+      await db.run('INSERT INTO ai_prompts(area,prompt) VALUES(?,?) ON CONFLICT(area) DO UPDATE SET prompt=excluded.prompt',data.area,data.prompt);
       return reply(200,{ok:true});
     }
     if (path.startsWith('/auth/ai-settings')) {
@@ -464,14 +461,14 @@ const server = http.createServer(async (req, res) => {
       const secretPath='/data/journalbot/ai-settings.key'; let encryptionKey; try { encryptionKey=readFileSync(secretPath); } catch(e) { if(e.code!=='ENOENT') throw e; const k=randomBytes(32); try {writeFileSync(secretPath,k,{mode:0o600,flag:'wx'});} catch(err){if(err.code!=='EEXIST') throw err;} encryptionKey=readFileSync(secretPath); }
       const encrypt=(value)=>{const iv=randomBytes(12), cipher=createCipheriv('aes-256-gcm',encryptionKey,iv), ciphertext=Buffer.concat([cipher.update(value,'utf8'),cipher.final()]); return Buffer.concat([iv,cipher.getAuthTag(),ciphertext]).toString('base64');};
       const decrypt=(value)=>{const data=Buffer.from(value,'base64'), decipher=createDecipheriv('aes-256-gcm',encryptionKey,data.subarray(0,12)); decipher.setAuthTag(data.subarray(12,28)); return Buffer.concat([decipher.update(data.subarray(28)),decipher.final()]).toString('utf8');};
-      if (path === '/auth/ai-settings' && req.method === 'GET') return reply(200,{providers,presets:db.prepare('SELECT id,name,provider,base_url AS baseUrl,model,is_default AS isDefault FROM ai_presets ORDER BY name').all()});
+      if (path === '/auth/ai-settings' && req.method === 'GET') return reply(200,{providers,presets:await db.all('SELECT id,name,provider,base_url AS "baseUrl",model,is_default AS "isDefault" FROM ai_presets ORDER BY name')});
       if (req.method !== 'POST') return reply(405,{error:'Method not allowed'});
       let data; try { data=JSON.parse(await readBody(req,100000)); } catch {return reply(400,{error:'Invalid request'});}
       const provider=String(data.provider||''), base=String(data.baseUrl||providers[provider]||'').replace(/\/+$/,'');
       const custom=['openai_compatible','anthropic_compatible'].includes(provider);
       if (!(provider in providers) || (!custom && base !== providers[provider])) return reply(400,{error:'Use the provider’s listed base URL.'});
       if (custom) { try { const u=new URL(base); if(u.protocol!=='https:' || u.username || u.password || u.search || u.hash || isIP(u.hostname) || u.hostname==='localhost') throw Error(); } catch {return reply(400,{error:'Enter a public HTTPS base URL.'});} }
-      const existing=data.id ? db.prepare('SELECT * FROM ai_presets WHERE id=?').get(String(data.id)) : null;
+      const existing=data.id ? await db.get('SELECT * FROM ai_presets WHERE id=?',String(data.id)) : null;
       let key=String(data.apiKey||'').trim(); if(!key && existing && existing.provider===provider && existing.base_url===base) key=decrypt(existing.secret);
       if (!key || key.length>4096) return reply(400,{error:'Enter an API key.'});
       if(path === '/auth/ai-settings/test') {
@@ -481,7 +478,7 @@ const server = http.createServer(async (req, res) => {
         else headers.authorization='Bearer '+key;
         try { let payload; if(custom) { const host=new URL(endpoint).hostname; const ips=await lookup(host,{all:true,family:4}); const safe=a=>{const [x,y]=a.split('.').map(Number);return x!==0&&x!==10&&x!==127&&x<224&&!(x===169&&y===254)&&!(x===172&&y>=16&&y<=31)&&!(x===192&&y===168)&&!(x===100&&y>=64&&y<=127);}; if(!ips.length||ips.some(i=>!safe(i.address))) return reply(400,{error:'Custom endpoint must resolve to a public address.'}); payload=await new Promise((resolve,reject)=>{const request=https.get(endpoint,{headers,autoSelectFamily:false,lookup:(_host,opts,cb)=>opts.all ? cb(null,[{address:ips[0].address,family:4}]) : cb(null,ips[0].address,4),timeout:15000},response=>{if(response.statusCode<200||response.statusCode>=300){response.resume();reject(new Error('Provider returned HTTP '+response.statusCode+'. Check the base URL and API key.'));return;} let chunks='',size=0; response.on('data',chunk=>{size+=chunk.length;if(size>2000000){request.destroy();return;}chunks+=chunk;});response.on('end',()=>{try{resolve(JSON.parse(chunks));}catch(e){reject(e);}});});request.on('timeout',()=>request.destroy());request.on('error',reject);}); } else {const response=await fetch(endpoint,{headers,redirect:'error',signal:AbortSignal.timeout(15000)}); if(!response.ok) return reply(400,{error:'Connection failed (HTTP '+response.status+'). Check the key and provider.'}); payload=await response.json();} const models=(payload.data||payload.models||[]).map(m=>String(m.id||m.name||'').replace(/^models\//,'')).filter(Boolean).slice(0,1000); return reply(200,{models}); } catch (error) { const message=/^Provider returned HTTP \d+/.test(error.message) ? error.message : 'Could not connect to the provider. Check the URL and network connection.'; return reply(400,{error:message}); }
       }
-      if(path === '/auth/ai-settings/save') {const name=String(data.name||'').trim().slice(0,100), model=String(data.model||'').trim().slice(0,200); if(!name||!model) return reply(400,{error:'Enter a preset name and select a model.'}); const id=existing?.id||randomUUID(); db.transaction(()=>{if(data.isDefault) db.prepare('UPDATE ai_presets SET is_default=0').run(); db.prepare('INSERT INTO ai_presets(id,name,provider,base_url,model,secret,is_default) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,provider=excluded.provider,base_url=excluded.base_url,model=excluded.model,secret=excluded.secret,is_default=excluded.is_default').run(id,name,provider,base,model,encrypt(key),data.isDefault?1:0);})(); return reply(200,{id}); }
+      if(path === '/auth/ai-settings/save') {const name=String(data.name||'').trim().slice(0,100), model=String(data.model||'').trim().slice(0,200); if(!name||!model) return reply(400,{error:'Enter a preset name and select a model.'}); const id=existing?.id||randomUUID(); await db.tx(async ()=>{if(data.isDefault) await db.run('UPDATE ai_presets SET is_default=0'); await db.run('INSERT INTO ai_presets(id,name,provider,base_url,model,secret,is_default) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,provider=excluded.provider,base_url=excluded.base_url,model=excluded.model,secret=excluded.secret,is_default=excluded.is_default',id,name,provider,base,model,encrypt(key),data.isDefault?1:0);}); return reply(200,{id}); }
       return reply(404,{error:'Not found'});
     }
     if (path === "/auth/session" && req.method === "GET") {
@@ -489,7 +486,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (path === '/auth/site-settings') {
       if (req.method === 'GET') {
-        const row = db.prepare('SELECT value FROM site_settings WHERE id=1').get();
+        const row = await db.get('SELECT value FROM site_settings WHERE id=1');
         return send(res, 200, row?.value || JSON.stringify({name:'JournalBot', logo:'', theme:'light'}), { 'content-type':'application/json', 'cache-control':'no-store' });
       }
       if (req.method === 'POST') {
@@ -498,7 +495,7 @@ const server = http.createServer(async (req, res) => {
         const name = String(value.name || '').trim(), logo = String(value.logo || ''), theme = value.theme;
         if (!name || name.length > 80 || !['light','dark'].includes(theme) || (logo && (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(logo) || logo.length > 700000))) return send(res, 400, 'Invalid site settings', { 'content-type':'text/plain' });
         const stored = JSON.stringify({ name, logo, theme });
-        db.prepare('INSERT INTO site_settings (id,value) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value').run(stored);
+        await db.run('INSERT INTO site_settings (id,value) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value',stored);
         return send(res, 200, stored, { 'content-type':'application/json', 'cache-control':'no-store' });
       }
       return send(res, 405, 'Method not allowed', { 'content-type':'text/plain' });
@@ -516,7 +513,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.on("upgrade", (req, socket, head) => {
+server.on("upgrade", async (req, socket, head) => {
   try {
     if (!isSameOriginSafe(req)) {
       socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
@@ -528,7 +525,7 @@ server.on("upgrade", (req, socket, head) => {
       socket.destroy();
       return;
     }
-    const session = currentSession(req);
+    const session = await currentSession(req);
     if (!session || session.user.mustChangePassword) {
       socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
       socket.destroy();
