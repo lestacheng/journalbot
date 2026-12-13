@@ -56,6 +56,33 @@
       .ov-widget-row input[type="checkbox"] { width:17px !important; height:17px !important; margin:0 !important; flex:0 0 auto; accent-color:var(--accent); cursor:pointer; }
       .ov-edit-btn { display:inline-flex !important; align-items:center; gap:6px; }
       .ov-edit-btn svg { width:14px; height:14px; flex:0 0 auto; }
+      .ov-chat-toggle-row { display:flex !important; align-items:center !important; justify-content:space-between !important; gap:12px; padding:12px 14px; margin-bottom:12px; border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line)); border-radius:12px; background:color-mix(in srgb,var(--accent) 6%,var(--card)); cursor:pointer; }
+      .ov-chat-toggle-row strong { display:block; font-size:14px; color:var(--ink); }
+      .ov-chat-toggle-row small { display:block; font-size:12px; color:var(--muted); margin-top:2px; }
+      .ov-switch { position:relative; width:42px; height:24px; flex:0 0 auto; }
+      .ov-switch input { opacity:0; width:0; height:0; position:absolute; }
+      .ov-switch-track { position:absolute; inset:0; border-radius:999px; background:#cbd5e1; transition:background .18s ease; }
+      .ov-switch-track::after { content:""; position:absolute; top:3px; left:3px; width:18px; height:18px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.22); transition:transform .18s ease; }
+      .ov-switch input:checked + .ov-switch-track { background:var(--accent,#0b72b9); }
+      .ov-switch input:checked + .ov-switch-track::after { transform:translateX(18px); }
+      .ov-chat-home { min-height:calc(100vh - 150px); display:flex; flex-direction:column; align-items:center; justify-content:center; padding:16px 20px 48px; }
+      .ov-chat-hero { text-align:center; margin-bottom:24px; max-width:680px; }
+      .ov-chat-logo { width:52px; height:52px; border-radius:16px; background:var(--accent,#0b72b9); color:#fff; display:inline-flex; align-items:center; justify-content:center; font-size:20px; font-weight:800; letter-spacing:-.03em; margin-bottom:14px; box-shadow:0 10px 24px color-mix(in srgb,var(--accent,#0b72b9) 28%,transparent); }
+      .ov-chat-hero h1 { margin:0; font-size:32px; font-weight:700; letter-spacing:-.03em; color:var(--ink); }
+      .ov-chat-hero p { margin:8px 0 0; font-size:14px; color:var(--muted); }
+      .ov-composer { width:min(720px,100%); background:var(--card,#fff); border:1px solid var(--line); border-radius:22px; padding:14px 16px 12px; box-shadow:0 12px 36px rgba(15,23,42,.08); transition:border-color .15s, box-shadow .15s; }
+      .ov-composer:focus-within { border-color:var(--accent,#0b72b9); box-shadow:0 12px 36px rgba(15,23,42,.1), 0 0 0 3px color-mix(in srgb,var(--accent,#0b72b9) 14%,transparent); }
+      .ov-composer textarea { width:100%; min-height:52px; max-height:200px; border:0; outline:0; resize:none; background:transparent; color:var(--ink); font:inherit; font-size:15px; line-height:1.5; padding:0; box-sizing:border-box; }
+      .ov-composer-foot { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:10px; padding-top:8px; border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent); }
+      .ov-composer-meta { display:inline-flex; align-items:center; gap:8px; font-size:12px; color:var(--muted); }
+      .ov-send-btn { width:36px; height:36px; border-radius:50%; border:0; background:var(--accent,#0b72b9); color:#fff; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; transition:opacity .15s, transform .1s; flex:0 0 auto; }
+      .ov-send-btn:hover:not(:disabled) { opacity:.9; }
+      .ov-send-btn:active:not(:disabled) { transform:scale(.95); }
+      .ov-send-btn:disabled { opacity:.45; cursor:default; }
+      .ov-send-btn svg { width:18px; height:18px; }
+      .ov-prompts { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-top:16px; max-width:720px; }
+      .ov-prompt-chip { border:1px solid var(--line); background:var(--card,#fff); color:var(--ink); border-radius:999px; padding:7px 14px; font:inherit; font-size:13px; cursor:pointer; transition:border-color .15s, background .15s; }
+      .ov-prompt-chip:hover { border-color:var(--accent,#0b72b9); background:color-mix(in srgb,var(--accent,#0b72b9) 5%,var(--card)); }
       .ov-tooltip { position:fixed; z-index:2000; pointer-events:none; background:#111827; color:#fff; padding:7px 10px; border-radius:8px; font-size:12px; line-height:1.45; box-shadow:0 8px 20px rgba(0,0,0,.22); opacity:0; transition:opacity .12s ease; white-space:nowrap; }
       .ov-tooltip.on { opacity:1; }
     `;
@@ -254,12 +281,120 @@
       </div>`).join("") + `</div>`;
   }
 
+  const EDIT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+  const SEND_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>';
+
+  function renderOverviewChatHome({ main, client, currency, onEditHomepage }) {
+    const clientObj = (typeof clientList !== "undefined" ? clientList : []).find((c) => String(c.id) === String(client));
+    const clientName = clientObj?.name || L("當前客戶", "Active client");
+    const hr = (typeof hkHour === "function") ? hkHour() : new Date().getHours();
+    const greeting = hr < 12 ? L("早安，有甚麼可以幫到你？", "Good morning, how can I help?")
+      : hr < 18 ? L("午安，有甚麼可以幫到你？", "Good afternoon, how can I help?")
+        : L("晚上好，有甚麼可以幫到你？", "Good evening, how can I help?");
+    const suggestions = isTc()
+      ? ["總結本年度損益表及主要開支", "檢查未對賬的銀行月結單項目", "列出待覆核的 AI 文件分析", "協助核對 BIR51 利得稅計算"]
+      : ["Summarize Profit & Loss for this period", "Check unreconciled bank statement lines", "List pending AI document reviews", "Review BIR51 Profits Tax computation"];
+
+    main.innerHTML = `
+      <div class="ios-sales ios-accounting">
+        <div class="ios-title-row" style="margin-bottom:0">
+          <div></div>
+          <div class="ios-actions"><div class="ios-actions ios-inv-title-actions">
+            <button type="button" class="btn ov-edit-btn" id="editHomepageBtn">${EDIT_ICON}<span>${esc(L("首頁", "Homepage"))}</span></button>
+          </div></div>
+        </div>
+        <div class="ov-chat-home">
+          <div class="ov-chat-hero">
+            <div class="ov-chat-logo">JB</div>
+            <h1>${esc(greeting)}</h1>
+            <p>${esc(L("JournalBot 會計與審計助理 · ", "JournalBot Accounting Assistant · "))}<strong>${esc(clientName)} (${esc(currency || "HKD")})</strong></p>
+          </div>
+          <form class="ov-composer" id="ovChatComposerForm">
+            <textarea id="ovChatInput" rows="2" placeholder="${esc(L(`向 JournalBot 查詢 ${clientName} 的賬目、單據或審計事宜…`, `Ask JournalBot about ${clientName}'s books, documents, or audit…`))}"></textarea>
+            <div class="ov-composer-foot">
+              <span class="ov-composer-meta">
+                <span class="ios-badge">JournalBot</span>
+                <span>${esc(L("Enter 發送 · Shift+Enter 換行", "Enter to send · Shift+Enter for new line"))}</span>
+              </span>
+              <button type="submit" class="ov-send-btn" id="ovChatSendBtn" aria-label="${esc(L("發送", "Send"))}">${SEND_ICON}</button>
+            </div>
+          </form>
+          <div class="ov-prompts">
+            ${suggestions.map((q) => `<button type="button" class="ov-prompt-chip" data-ov-prompt="${esc(q)}">${esc(q)}</button>`).join("")}
+          </div>
+        </div>
+      </div>`;
+
+    document.getElementById("editHomepageBtn")?.addEventListener("click", onEditHomepage);
+    const input = document.getElementById("ovChatInput");
+    const sendBtn = document.getElementById("ovChatSendBtn");
+    const form = document.getElementById("ovChatComposerForm");
+
+    const autoGrow = () => {
+      if (!input) return;
+      input.style.height = "auto";
+      input.style.height = Math.min(200, Math.max(52, input.scrollHeight)) + "px";
+    };
+    input?.addEventListener("input", autoGrow);
+    input?.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+        ev.preventDefault();
+        form?.requestSubmit();
+      }
+    });
+    main.querySelectorAll("[data-ov-prompt]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!input) return;
+        input.value = btn.dataset.ovPrompt || "";
+        autoGrow();
+        input.focus();
+      });
+    });
+
+    form?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const raw = String(input?.value || "").trim();
+      if (!raw) return;
+      if (sendBtn) sendBtn.disabled = true;
+      try {
+        const readJson = async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw Error(d.error || r.statusText); return d; };
+        const fleet = await fetch("/api/bots?messages=0").then(readJson);
+        const bots = fleet.bots || [];
+        const bot = bots.find((b) => /journalbot/i.test(String(b.name || ""))) || bots[0];
+        if (!bot?.id) throw Error(L("請先在對話頁面建立 JournalBot。", "Open Chat and create a JournalBot first."));
+        const title = raw.slice(0, 60);
+        const created = await fetch("/api/bots/" + encodeURIComponent(bot.id) + "/tasks", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ title, select: true }),
+        }).then(readJson);
+        const threadId = created.task?.threadId;
+        if (!threadId) throw Error(L("無法建立新對話。", "Could not create a new conversation."));
+        const contextPrefix = `[Active client: ${clientName} (client_id=${client}, currency=${currency || "HKD"})]\n\n`;
+        await fetch("/api/bots/" + encodeURIComponent(bot.id) + "/messages", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ text: contextPrefix + raw, threadId, sendId: "home-" + crypto.randomUUID() }),
+        }).then(readJson);
+        if (typeof selectTab === "function") selectTab("chat");
+        const frame = document.getElementById("chatFrame");
+        if (frame) frame.src = "/";
+      } catch (e) {
+        if (typeof showNotice === "function") showNotice(e.message || String(e), false);
+        if (sendBtn) sendBtn.disabled = false;
+      }
+    });
+  }
+
   function renderRichOverview({
     main, client, asOf, currency, pl, ar, ap, banks, cash,
     invAwait, invOver, billAwait, billOver, paidRecent, expenses, tasks, visible, onEditHomepage,
   }) {
     ensureOverviewChartStyles();
     if (typeof window.jbAcctEnsureStyles === "function") window.jbAcctEnsureStyles();
+    if (localStorage.getItem("jb_overview_chat_mode") === "1") {
+      return renderOverviewChatHome({ main, client, currency, onEditHomepage });
+    }
 
     const totalBank = (banks || []).reduce((s, b) => s + Number(b.recon?.balance_per_books || 0), 0);
     const inc = Number(pl.total_income || 0);
@@ -365,7 +500,6 @@
         </section>`);
     }
 
-    const EDIT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>';
     main.innerHTML = `
       <div class="ios-sales ios-accounting">
         <div class="ios-title-row">

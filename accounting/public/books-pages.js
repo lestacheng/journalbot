@@ -89,19 +89,41 @@ async function renderBusinessOverview(client) {
 }
 async function openHomepageEditor(client, widgets) {
   const list = widgets?.length ? widgets : await api('get_homepage_widgets', { client });
-  openCrudDialog('Show and hide widgets', '<form id="crudForm"><div class="ov-widget-list">' +
-    list.map((w) => '<label class="ov-widget-row"><input type="checkbox" name="w" value="' + esc(w.widget_id) + '"' + (w.visible ? ' checked' : '') + '><span>' + esc(w.label || w.widget_id) + '</span></label>').join('') +
-    '</div><div class="ios-actions" style="justify-content:flex-end"><button type="button" class="btn primary" data-crud-cancel="1">Done</button></div></form>');
+  const chatMode = localStorage.getItem('jb_overview_chat_mode') === '1';
+  const isTc = typeof language === 'undefined' || language !== 'en';
+  openCrudDialog(isTc ? '自訂首頁小工具' : 'Show and hide widgets',
+    '<form id="crudForm">' +
+      '<label class="ov-chat-toggle-row">' +
+        '<div><strong>' + esc(isTc ? '切換為對話主頁 (Convert to Chat)' : 'Convert to Chat') + '</strong>' +
+        '<small>' + esc(isTc ? '隱藏概覽圖表，改為顯示 JournalBot 對話輸入主頁' : 'Hide overview widgets and show a JournalBot chat home screen') + '</small></div>' +
+        '<span class="ov-switch"><input type="checkbox" id="jbConvertToChatToggle"' + (chatMode ? ' checked' : '') + '><span class="ov-switch-track"></span></span>' +
+      '</label>' +
+      '<div class="ov-widget-list" id="jbWidgetListWrap" style="' + (chatMode ? 'opacity:.45;pointer-events:none' : '') + '">' +
+        list.map((w) => '<label class="ov-widget-row"><input type="checkbox" name="w" value="' + esc(w.widget_id) + '"' + (w.visible ? ' checked' : '') + '><span>' + esc(w.label || w.widget_id) + '</span></label>').join('') +
+      '</div>' +
+      '<div class="ios-actions" style="justify-content:flex-end"><button type="button" class="btn primary" data-crud-cancel="1">' + esc(isTc ? '完成' : 'Done') + '</button></div>' +
+    '</form>');
   const form = document.getElementById('crudForm');
-  const syncWidgets = async () => {
+  const chatToggle = document.getElementById('jbConvertToChatToggle');
+  const listWrap = document.getElementById('jbWidgetListWrap');
+  chatToggle?.addEventListener('change', async () => {
+    const on = Boolean(chatToggle.checked);
+    localStorage.setItem('jb_overview_chat_mode', on ? '1' : '0');
+    if (listWrap) {
+      listWrap.style.opacity = on ? '.45' : '';
+      listWrap.style.pointerEvents = on ? 'none' : '';
+    }
+    await renderBusinessOverview(client);
+  });
+  form.addEventListener('change', async (ev) => {
+    if (ev.target === chatToggle) return;
     const checked = new Set([...form.querySelectorAll('input[name=w]:checked')].map((i) => i.value));
     const payload = list.map((w, i) => ({ widget_id: w.widget_id, visible: checked.has(w.widget_id), sort_order: (i + 1) * 10 }));
     try {
       await apiWrite('set_homepage_widgets', { client, widgets: payload });
       await renderBusinessOverview(client);
     } catch (e) { showNotice(e.message, false); }
-  };
-  form.addEventListener('change', syncWidgets);
+  });
   form.onsubmit = (ev) => { ev.preventDefault(); closeCrudDialog(); };
 }
 

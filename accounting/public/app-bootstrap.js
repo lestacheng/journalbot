@@ -512,7 +512,7 @@ function syncBreadcrumb() {
   const label = item ? (item[1].includes('.') ? t(item[1]) : item[1]) : section.label;
   breadcrumb.hidden = false;
   const isCrm = ['contacts','projects','clients'].includes(section.id);
-  const accountLink = isCrm ? '<button type="button" data-breadcrumb="contacts">CRM</button>' : '<button type="button" data-breadcrumb="home">Account</button>';
+  const accountLink = isCrm ? '<button type="button" data-breadcrumb="contacts">CRM</button>' : '<button type="button" data-breadcrumb="home">Accounting</button>';
   const sectionLink = '<button type="button" data-breadcrumb="' + esc(section.id) + '">' + esc(section.label) + '</button>';
   breadcrumb.innerHTML = section.id === 'home' ? accountLink + ' / <span>Overview</span>' : accountLink + ' / ' + (label !== section.label ? sectionLink + ' / <span>' + esc(label) + '</span>' : '<span>' + esc(section.label) + '</span>');
 }
