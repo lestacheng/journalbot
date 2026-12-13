@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DOC_CATEGORIES, DEFAULT_DOC_PROMPTS, classifyDocument, extractXlsxText } from "./doc-prompts.mjs";
+import { DOC_CATEGORIES, DEFAULT_DOC_PROMPTS, DEFAULT_AUDIT_RULES, formatAuditRulesForPrompt, classifyDocument, extractXlsxText } from "./doc-prompts.mjs";
 
 // 1. Every category has a non-empty default HK CPA prompt
 assert.equal(DOC_CATEGORIES.length, 8);
@@ -75,4 +75,14 @@ try {
   rmSync(tmp, { recursive: true, force: true });
 }
 
-console.log("Specialist doc prompts, auto-router, and pure-Node .xlsx extractor passed.");
+// 4. Client audit rules prompt formatter
+const formattedRules = formatAuditRulesForPrompt({
+  ...DEFAULT_AUDIT_RULES,
+  capitalization_threshold: 3000,
+  related_parties: ["TO MAN", "Grand Bridge Holdings Ltd"],
+}, "HKD");
+assert.ok(formattedRules.includes("HKD 3,000"));
+assert.ok(formattedRules.includes("TO MAN"));
+assert.ok(formattedRules.includes("CLP -> 5300"));
+
+console.log("Specialist doc prompts, auto-router, audit rules, and pure-Node .xlsx extractor passed.");

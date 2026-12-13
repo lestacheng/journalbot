@@ -25,7 +25,7 @@ const sections = [
   { id:"accounting", label:"Accounting", tabs:[
     ["bank_accounts","Bank accounts"],["bank_rules","Bank rules"],["bank","Bank reconciliation"],
     ["coa","Chart of accounts"],["fixed_assets","Fixed assets"],
-    ["journal","Manual journals"],["currencies","Currencies & FX"],
+    ["journal","Manual journals"],["document_register","Document register"],["currencies","Currencies & FX"],
     ["conversion_balances","Opening balances"],["year_end_close","Year-end close"],
     ["audit_log","Audit log"]
   ]},
@@ -356,7 +356,7 @@ function syncRailNav() {
 function sectionOwnsTab(section, id) {
   if (!section) return false;
   if (section.directTab === id || section.tabs.some(([tid]) => tid === id)) return true;
-  if (section.id === 'accounting' && ['settings_hub','financial_settings','org_details','invoice_settings','currencies','tracking','conversion_balances','year_end_close','audit_log'].includes(id)) return true;
+  if (section.id === 'accounting' && ['settings_hub','financial_settings','org_details','invoice_settings','currencies','tracking','conversion_balances','year_end_close','audit_log','document_register'].includes(id)) return true;
   // Contact detail is not a menu item; it belongs to whichever section opened the contact.
   return id === "contact_detail" && ["contacts", "sales", "purchases"].includes(section.id);
 }

@@ -15,7 +15,7 @@ import {
   getOpsSetting, saveOpsSetting,
 } from "./ops-scheduler.mjs";
 import {
-  DOC_CATEGORIES, VALID_DOC_CATEGORIES, DEFAULT_DOC_PROMPTS, classifyDocument, extractXlsxText,
+  DOC_CATEGORIES, VALID_DOC_CATEGORIES, DEFAULT_DOC_PROMPTS, DEFAULT_AUDIT_RULES, classifyDocument, extractXlsxText,
 } from "./doc-prompts.mjs";
 import { buildInvoicePdf, buildStatementPdf, buildFinancialReportPdf } from "./pdf-generator.mjs";
 import { sendEmail, sendTestEmail } from "./mailer.mjs";
@@ -701,6 +701,83 @@ createServer(async (req, res) => {
       await assertFileAllowed(req, file);
       res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`, "x-content-type-options": "nosniff", "cache-control": "no-store" });
       return res.end(readFileSync(join(fileDir, file.id)));
+    }
+    if (path === "/audit-rules" && req.method === "GET") {
+      const client = await ledger.getClient(url.searchParams.get("client"));
+      await assertClientAllowed(req, client.id);
+      const rules = await getOpsSetting(ledger.db, `audit_rules:${client.id}`, DEFAULT_AUDIT_RULES);
+      return json(res, 200, { client_id: client.id, currency: client.currency, rules });
+    }
+    if (path === "/audit-rules" && req.method === "POST") {
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+      const cap = Math.max(0, Number(body.capitalization_threshold ?? DEFAULT_AUDIT_RULES.capitalization_threshold) || 0);
+      const related_parties = (Array.isArray(body.related_parties) ? body.related_parties : [])
+        .map((x) => String(x || "").trim()).filter(Boolean).slice(0, 100);
+      const vendor_dictionary = (Array.isArray(body.vendor_dictionary) ? body.vendor_dictionary : [])
+        .map((v) => ({
+          keyword: String(v?.keyword || "").trim().slice(0, 80),
+          account: String(v?.account || "5300").trim().slice(0, 20),
+          category: VALID_DOC_CATEGORIES.has(String(v?.category || "")) ? String(v?.category || "") : "04_EXPENSE",
+          label: String(v?.label || "").trim().slice(0, 80),
+        }))
+        .filter((v) => v.keyword)
+        .slice(0, 200);
+      const saved = await saveOpsSetting(ledger.db, `audit_rules:${client.id}`, {
+        capitalization_threshold: cap,
+        related_parties,
+        vendor_dictionary,
+      });
+      await logActionAudit(client.id, "update_audit_rules", actorFromReq(req, "web"), `Updated audit rules (cap ${cap}, ${related_parties.length} related parties, ${vendor_dictionary.length} vendors)`);
+      return json(res, 200, { ok: true, client_id: client.id, rules: saved });
+    }
+    if (path === "/document-register" && req.method === "GET") {
+      const client = await ledger.getClient(url.searchParams.get("client"));
+      await assertClientAllowed(req, client.id);
+      const rows = await ledger.db.all(
+        "SELECT a.*, f.name AS file_name, f.mime AS file_mime, f.size AS file_size FROM document_analysis_reviews a JOIN client_files f ON f.id=a.file_id WHERE a.client_id=? ORDER BY a.created_at DESC",
+        client.id
+      );
+      const parseArr = (s) => { try { const v = JSON.parse(s || "[]"); return Array.isArray(v) ? v : []; } catch { return []; } };
+      const exceptions = [];
+      const documents = rows.map((r) => {
+        const figs = parseArr(r.tax_figures);
+        const excs = parseArr(r.exceptions);
+        for (const e of excs) {
+          exceptions.push({
+            review_id: r.id,
+            file_id: r.file_id,
+            file_name: r.file_name,
+            ref_id: r.ref_id || "",
+            category: r.category || "",
+            status: r.status,
+            description: e.description || "",
+            source: e.source || "",
+            resolution: e.resolution || "",
+          });
+        }
+        return {
+          id: r.id,
+          file_id: r.file_id,
+          file_name: r.file_name,
+          category: r.category || "",
+          ref_id: r.ref_id || "",
+          status: r.status,
+          needs_review: Boolean(r.needs_review),
+          figures_count: figs.length,
+          exceptions_count: excs.length,
+          record_kind: r.record_kind || "",
+          record_id: r.record_id || null,
+          reviewed_by: r.reviewed_by || "",
+          created_at: r.created_at,
+          updated_at: r.updated_at,
+        };
+      });
+      const analysedFileIds = new Set(rows.map((r) => r.file_id));
+      const allFiles = await ledger.db.all("SELECT id, name, mime, size, created_at FROM client_files WHERE client_id=? ORDER BY created_at DESC", client.id);
+      const unanalysed_files = allFiles.filter((f) => !analysedFileIds.has(f.id));
+      return json(res, 200, { client_id: client.id, documents, exceptions, unanalysed_files });
     }
     if (path === "/doc-prompts" && req.method === "GET") {
       const custom = await getOpsSetting(ledger.db, "doc_prompts", {});

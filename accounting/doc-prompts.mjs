@@ -15,6 +15,38 @@ export const DOC_CATEGORIES = [
 
 export const VALID_DOC_CATEGORIES = new Set(["", ...DOC_CATEGORIES.map((c) => c.id)]);
 
+export const DEFAULT_AUDIT_RULES = {
+  capitalization_threshold: 5000,
+  related_parties: [],
+  vendor_dictionary: [
+    { keyword: "CLP", account: "5300", category: "04_EXPENSE", label: "Electricity / Utilities" },
+    { keyword: "HK Electric", account: "5300", category: "04_EXPENSE", label: "Electricity / Utilities" },
+    { keyword: "HKT", account: "5300", category: "04_EXPENSE", label: "Telephone & Internet" },
+    { keyword: "PCCW", account: "5300", category: "04_EXPENSE", label: "Telephone & Internet" },
+    { keyword: "MTR", account: "5300", category: "04_EXPENSE", label: "Travelling" },
+    { keyword: "Uber", account: "5300", category: "04_EXPENSE", label: "Travelling" },
+    { keyword: "Inland Revenue", account: "2200", category: "07_PRIOR_YEAR", label: "IRD Tax" },
+    { keyword: "Companies Registry", account: "5300", category: "01_STATUTORY", label: "Statutory Filing Fee" },
+  ],
+};
+
+export function formatAuditRulesForPrompt(rules = DEFAULT_AUDIT_RULES, currency = "HKD") {
+  const r = { ...DEFAULT_AUDIT_RULES, ...(rules || {}) };
+  const parts = [];
+  if (Number(r.capitalization_threshold) > 0) {
+    parts.push(`- Capitalization Threshold: ${currency} ${Number(r.capitalization_threshold).toLocaleString("en-HK")} (single capital items at or above this amount -> 06_FIXED_ASSET; below -> expense).`);
+  }
+  const rp = Array.isArray(r.related_parties) ? r.related_parties.map((x) => String(x || "").trim()).filter(Boolean) : [];
+  if (rp.length) {
+    parts.push(`- Directors & Related-Party Watchlist: ${rp.join(", ")}. If ANY counterparty or payee matches this list, you MUST flag it in exceptions and set needs_review=true.`);
+  }
+  const vd = Array.isArray(r.vendor_dictionary) ? r.vendor_dictionary.filter((v) => v && v.keyword) : [];
+  if (vd.length) {
+    parts.push(`- HK Vendor Dictionary: ${vd.slice(0, 40).map((v) => `${v.keyword} -> ${v.account} ${v.label || ""}`.trim()).join("; ")}.`);
+  }
+  return parts.length ? `\n\nClient Audit Rules:\n${parts.join("\n")}` : "";
+}
+
 export const DEFAULT_DOC_PROMPTS = {
   "01_STATUTORY": [
     "You are a Hong Kong CPA audit senior reviewing a Statutory Document (BR, CI, NAR1, M&A, or Register of Directors/Members).",
