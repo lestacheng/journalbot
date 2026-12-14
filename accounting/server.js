@@ -23,7 +23,7 @@ import { buildInvoicePdf, buildStatementPdf, buildFinancialReportPdf } from "./p
 import { parseBankStatementText } from "./bank-pdf-parser.mjs";
 import { computeHkStatPack, saveHkStatPackMeta, buildHkStatPackPdf } from "./hk-statpack.mjs";
 import { buildPlaceholderMap, buildDefaultAuditReportDocx, injectDocxTemplate, SUPPORTED_PLACEHOLDERS } from "./docx-template.mjs";
-import { computePbcChecklist, updatePbcItem, resolveFyRange } from "./pbc-checker.mjs";
+import { computePbcChecklist, updatePbcItem, resolveFyRange, checkFileFyScope } from "./pbc-checker.mjs";
 import { BankRec } from "./bankrec.js";
 import { BankRules } from "./bankrules.js";
 import { previewBulkBankAutoPost, executeBulkBankAutoPost } from "./bank-autopost.mjs";
@@ -838,6 +838,10 @@ createServer(async (req, res) => {
         throw error;
       }
 
+      const orgRow = await ledger.db.get("SELECT financial_year_end FROM org_settings WHERE client_id=?", client.id);
+      const { fy_start, fy_end } = resolveFyRange("", orgRow?.financial_year_end || "03-31");
+      const fyScope = checkFileFyScope({ filename: name, fyStart: fy_start, fyEnd: fy_end, bucketKey });
+
       return json(res, 201, {
         ok: true,
         id,
@@ -849,6 +853,9 @@ createServer(async (req, res) => {
         folder_id: folderRow.id,
         folder_name: folderRow.name,
         reason,
+        out_of_fy: !fyScope.in_scope,
+        detected_ym: fyScope.detected_ym || "",
+        fy_scope_reason: fyScope.in_scope ? "" : fyScope.reason_tc,
       });
     }
     if (path === "/files/recategorize" && req.method === "POST") {

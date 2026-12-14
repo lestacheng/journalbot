@@ -200,11 +200,75 @@ export function inferStatementMonth(parsed, filename = "") {
 }
 
 /**
- * Scan a list of bank PDF files and return structured per-sub-account monthly scan records.
+ * Fast zero-OCR month extractor from a filename (e.g. "2024-10.pdf", "2025-4.pdf", "2025-04-30.pdf", "202504_HSBC.pdf", "Oct 2024.pdf").
+ * Returns "YYYY-MM" or "".
  */
-export async function scanBankStatementFiles(files, extractTextFn) {
+export function inferMonthFromFilename(filename = "") {
+  const fn = String(filename || "");
+  // 1. YYYY-MM or YYYY_MM or YYYY-M (e.g. 2024-10.pdf, 2025-4.pdf, 2025-12-18.pdf)
+  let m = fn.match(/(?:^|[^0-9])(20\d{2})[-_/](0?[1-9]|1[0-2])(?:[^0-9]|$)/);
+  if (m) return `${m[1]}-${pad2(m[2])}`;
+  // 2. Compact YYYYMM (e.g. 202410_statement.pdf)
+  m = fn.match(/(?:^|[^0-9])(20\d{2})(0[1-9]|1[0-2])(?:[^0-9]|$)/);
+  if (m) return `${m[1]}-${m[2]}`;
+  // 3. Month name + Year (e.g. "Oct 2024.pdf", "2024-Mar.pdf")
+  const monthsMap = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+  m = fn.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s._-]*(20\d{2})\b/i);
+  if (m) return `${m[2]}-${pad2(monthsMap[m[1].toLowerCase().slice(0, 3)])}`;
+  m = fn.match(/\b(20\d{2})[\s._-]*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i);
+  if (m) return `${m[1]}-${pad2(monthsMap[m[2].toLowerCase().slice(0, 3)])}`;
+  return "";
+}
+
+/**
+ * Check whether a file falls inside the active Financial Year audit scope (FY 12 months + 1st post-YE cut-off month).
+ * Prior-year audit/tax and statutory documents are always in-scope.
+ */
+export function checkFileFyScope({ filename = "", detectedYm = "", fyStart = "", fyEnd = "", bucketKey = "" }) {
+  const ym = detectedYm || inferMonthFromFilename(filename);
+  // Prior audit/tax & statutory company docs legitimately carry prior-year dates
+  if (bucketKey === "prior_audit_tax" || bucketKey === "statutory") {
+    return { in_scope: true, detected_ym: ym, reason_tc: "", reason_en: "" };
+  }
+  if (!ym || !fyStart || !fyEnd) {
+    return { in_scope: true, detected_ym: ym, reason_tc: "", reason_en: "" };
+  }
+  const expected = buildExpectedMonths(fyStart, fyEnd);
+  const minYm = expected[0]?.ym || fyStart.slice(0, 7);
+  const maxYm = expected[expected.length - 1]?.ym || fyEnd.slice(0, 7);
+  if (ym < minYm || ym > maxYm) {
+    return {
+      in_scope: false,
+      detected_ym: ym,
+      reason_tc: `非本財政年度 (${ym}，審計期 ${minYm}–${maxYm})，已自動略過`,
+      reason_en: `Outside active FY (${ym}; audit window ${minYm}–${maxYm}) — auto-skipped`,
+    };
+  }
+  return { in_scope: true, detected_ym: ym, reason_tc: "", reason_en: "" };
+}
+
+/**
+ * Scan a list of bank PDF files and return structured per-sub-account monthly scan records.
+ * Skips OCR completely for files whose filename clearly falls outside the active FY window.
+ */
+export async function scanBankStatementFiles(files, extractTextFn, fyRange = null) {
   const scans = [];
   for (const f of files) {
+    // Fast zero-OCR FY scope pre-check on filename
+    if (fyRange?.fy_start && fyRange?.fy_end) {
+      const preScope = checkFileFyScope({ filename: f.name, fyStart: fyRange.fy_start, fyEnd: fyRange.fy_end, bucketKey: "bank_cash" });
+      if (!preScope.in_scope) {
+        scans.push({
+          file_id: f.id,
+          file_name: f.name,
+          ym: preScope.detected_ym,
+          out_of_fy: true,
+          skipped_reason: preScope.reason_tc,
+          scanned_at: new Date().toISOString(),
+        });
+        continue;
+      }
+    }
     let pushedForFile = 0;
     try {
       const extracted = await extractTextFn(f);
@@ -212,6 +276,20 @@ export async function scanBankStatementFiles(files, extractTextFn) {
       if (rawText.trim()) {
         const parsed = parseBankStatementText(rawText, f.name);
         const ym = inferStatementMonth(parsed, f.name);
+        if (fyRange?.fy_start && fyRange?.fy_end && ym) {
+          const postScope = checkFileFyScope({ filename: f.name, detectedYm: ym, fyStart: fyRange.fy_start, fyEnd: fyRange.fy_end, bucketKey: "bank_cash" });
+          if (!postScope.in_scope) {
+            scans.push({
+              file_id: f.id,
+              file_name: f.name,
+              ym,
+              out_of_fy: true,
+              skipped_reason: postScope.reason_tc,
+              scanned_at: new Date().toISOString(),
+            });
+            continue;
+          }
+        }
         const sections = (parsed.sections && parsed.sections.length)
           ? parsed.sections
           : [{
@@ -268,10 +346,10 @@ export async function scanBankStatementFiles(files, extractTextFn) {
  */
 export function evaluateBankContinuity(expectedMonths, scans = [], importedMonthCounts = new Map()) {
   const expectedSet = new Set(expectedMonths.map((m) => m.ym));
-  // Group scans by account_key
+  // Group scans by account_key (ignore out-of-FY and unparsed sentinel records)
   const byAccount = new Map();
   for (const s of scans) {
-    if (!s.ym) continue;
+    if (!s.ym || s.out_of_fy || s.unparsed) continue;
     const key = s.account_key || "Main Bank Account";
     if (!byAccount.has(key)) byAccount.set(key, new Map());
     const map = byAccount.get(key);
@@ -496,7 +574,7 @@ export async function computePbcChecklist(ledger, { clientId, fyEndParam, forceR
   const toScan = forceRescan ? bankPdfCandidates : bankPdfCandidates.filter((f) => !scannedIds.has(f.id));
 
   if (extractTextFn && toScan.length) {
-    const fresh = await scanBankStatementFiles(toScan, extractTextFn);
+    const fresh = await scanBankStatementFiles(toScan, extractTextFn, { fy_start, fy_end });
     const keepOld = forceRescan ? [] : cachedScans.filter((s) => !toScan.some((f) => f.id === s.file_id));
     cachedScans = [...keepOld, ...fresh];
     await db.run(
@@ -518,7 +596,12 @@ export async function computePbcChecklist(ledger, { clientId, fyEndParam, forceR
 
   const bankContinuity = evaluateBankContinuity(expectedMonths, cachedScans, importedMonthCounts);
 
-  // Build 5 Document Buckets
+  const scanByFile = new Map();
+  for (const s of cachedScans) {
+    if (!scanByFile.has(s.file_id) || s.ym) scanByFile.set(s.file_id, s);
+  }
+
+  // Build 5 Document Buckets (tagging each file with in-FY vs out-of-FY scope)
   const buckets = PBC_BUCKETS.map((b) => {
     const matchedFiles = [];
     for (const f of files) {
@@ -527,6 +610,15 @@ export async function computePbcChecklist(ledger, { clientId, fyEndParam, forceR
       const folderBucket = f.folder_name ? inferBucketFromFilename(f.folder_name) : null;
       const inferred = revBucket || folderBucket || inferBucketFromFilename(f.name);
       if (inferred === b.key) {
+        const sc = scanByFile.get(f.id);
+        const scope = checkFileFyScope({
+          filename: f.name,
+          detectedYm: sc?.ym || "",
+          fyStart: fy_start,
+          fyEnd: fy_end,
+          bucketKey: b.key,
+        });
+        const outOfFy = Boolean(sc?.out_of_fy) || !scope.in_scope;
         matchedFiles.push({
           file_id: f.id,
           name: f.name,
@@ -535,25 +627,33 @@ export async function computePbcChecklist(ledger, { clientId, fyEndParam, forceR
           review_status: rev?.status || "unanalysed",
           needs_review: Boolean(rev?.needs_review),
           created_at: f.created_at,
+          detected_ym: sc?.ym || scope.detected_ym || "",
+          out_of_fy: outOfFy,
+          fy_scope_reason: outOfFy ? (sc?.skipped_reason || scope.reason_tc) : "",
         });
       }
     }
 
+    // Sort in-FY files first, out-of-FY files after
+    matchedFiles.sort((a, bFile) => Number(a.out_of_fy) - Number(bFile.out_of_fy));
+    const inFyFiles = matchedFiles.filter((f) => !f.out_of_fy);
+    const outOfFyCount = matchedFiles.length - inFyFiles.length;
+
     const manual = manualItems[b.key] || {};
-    const approvedFiles = matchedFiles.filter((f) => f.review_status === "approved" || f.review_status === "reviewed");
+    const approvedFiles = inFyFiles.filter((f) => f.review_status === "approved" || f.review_status === "reviewed");
     const hasLedgerData =
       (b.key === "revenue" && Number(invoicesCountRow?.cnt || 0) > 0) ||
       (b.key === "expenses_payroll" && Number(billsCountRow?.cnt || 0) > 0) ||
       (b.key === "bank_cash" && bankLines.length > 0);
 
-    // Determine auto status
+    // Determine auto status (based strictly on in-FY files)
     let autoStatus = "missing";
     if (b.key === "bank_cash") {
       if (bankContinuity.summary.all_continuous) autoStatus = "verified";
-      else if (matchedFiles.length > 0 || bankLines.length > 0) autoStatus = "partial";
+      else if (inFyFiles.length > 0 || bankLines.length > 0) autoStatus = "partial";
     } else if (approvedFiles.length > 0) {
       autoStatus = "verified";
-    } else if (matchedFiles.length > 0 || hasLedgerData) {
+    } else if (inFyFiles.length > 0 || hasLedgerData) {
       autoStatus = "uploaded";
     }
 
@@ -574,9 +674,11 @@ export async function computePbcChecklist(ledger, { clientId, fyEndParam, forceR
       manual_status: manual.status || "",
       status: effectiveStatus,
       note: manual.note || "",
-      file_count: matchedFiles.length,
+      file_count: inFyFiles.length,
+      total_file_count: matchedFiles.length,
+      out_of_fy_count: outOfFyCount,
       approved_count: approvedFiles.length,
-      files: matchedFiles.slice(0, 20),
+      files: matchedFiles.slice(0, 100),
     };
   });
 

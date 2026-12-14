@@ -206,19 +206,26 @@
               <div>
                 ${selectedMode !== "auto" ? (() => {
                   const existingList = bucketFiles[selectedMode] || [];
+                  const inFyCnt = existingList.filter((f) => !f.out_of_fy).length;
+                  const outFyCnt = existingList.length - inFyCnt;
+                  const countDesc = outFyCnt > 0
+                    ? L(`${existingList.length} 份 · 本年度 ${inFyCnt} 份 · 非本年度略過 ${outFyCnt} 份`, `${existingList.length} total · ${inFyCnt} in FY · ${outFyCnt} out-of-FY skipped`)
+                    : `${existingList.length}`;
                   return `
                     <div style="margin-bottom:14px;">
                       <div style="font-size:12.5px;font-weight:700;color:var(--fg,#0f172a);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;">
-                        <span>📁 ${esc(bucketLabel(selectedMode))} — ${esc(L("已存檔文件", "Files in this category"))} (${existingList.length})</span>
+                        <span>📁 ${esc(bucketLabel(selectedMode))} — ${esc(L("已存檔文件", "Files in this category"))} (${esc(countDesc)})</span>
                       </div>
                       <div class="jb-su-list">
                         ${existingList.length
                           ? existingList.map((f) => `
-                              <div class="jb-su-item clickable">
+                              <div class="jb-su-item clickable" style="${f.out_of_fy ? "opacity:.72;background:var(--bg-subtle,#f8fafc);" : ""}">
                                 <div class="jb-su-item-info">
-                                  <button type="button" class="jb-su-file-btn" data-su-preview-id="${esc(f.file_id)}" data-su-preview-name="${esc(f.name)}">${f.review_status === "approved" ? "✅ " : "📄 "}${esc(f.name)}</button>
+                                  <button type="button" class="jb-su-file-btn" data-su-preview-id="${esc(f.file_id)}" data-su-preview-name="${esc(f.name)}">${f.out_of_fy ? "⏭ " : f.review_status === "approved" ? "✅ " : "📄 "}${esc(f.name)}</button>
                                   <div class="jb-su-item-meta">
-                                    <span class="ios-badge" style="${f.review_status === "approved" ? "background:#dcfce7;color:#15803d;" : ""}">${esc(f.review_status === "approved" ? L("已批核", "Approved") : f.review_status === "reviewed" ? L("已覆核", "Reviewed") : L("已上載", "Uploaded"))}</span>
+                                    ${f.out_of_fy
+                                      ? `<span class="ios-badge" style="background:#f1f5f9;color:#475569;">${esc(L(`非本年度${f.detected_ym ? ` (${f.detected_ym})` : ""} · 不納入審計`, `Out of FY${f.detected_ym ? ` (${f.detected_ym})` : ""} · Skipped`))}</span>`
+                                      : `<span class="ios-badge" style="${f.review_status === "approved" ? "background:#dcfce7;color:#15803d;" : ""}">${esc(f.review_status === "approved" ? L("已批核", "Approved") : f.review_status === "reviewed" ? L("已覆核", "Reviewed") : L("已上載", "Uploaded"))}</span>`}
                                     ${f.category ? `<span>${esc(f.category)}</span>` : ""}
                                     <button type="button" class="jb-su-file-btn" style="font-size:11.5px;font-weight:500;color:var(--accent,#2563eb)" data-su-preview-id="${esc(f.file_id)}" data-su-preview-name="${esc(f.name)}">${esc(L("檢視檔案", "View"))}</button>
                                   </div>
@@ -253,7 +260,7 @@
                                 ? `<span>${esc(L("AI 正在讀取內容並識別文件類型…", "AI reading content & classifying…"))}</span>`
                                 : it.state === "error"
                                   ? `<span class="bad">${esc(it.error)}</span>`
-                                  : `<span class="ios-badge" style="${it.duplicate ? "background:#fef3c7;color:#b45309;" : "background:#dcfce7;color:#15803d;"}">${esc(it.reason || L("已分類", "Classified"))}</span><span>→ ${esc(it.folder_name || bucketLabel(it.bucket_key))}</span>`}
+                                  : `<span class="ios-badge" style="${it.out_of_fy ? "background:#f1f5f9;color:#475569;" : it.duplicate ? "background:#fef3c7;color:#b45309;" : "background:#dcfce7;color:#15803d;"}">${esc(it.out_of_fy ? L(`非本年度 (${it.detected_ym}) · 不納入審計`, `Out of FY (${it.detected_ym}) · Skipped`) : (it.reason || L("已分類", "Classified")))}</span><span>→ ${esc(it.folder_name || bucketLabel(it.bucket_key))}</span>`}
                             </div>
                           </div>
                           ${it.state === "done" ? `
@@ -317,14 +324,14 @@
               const before = (bucketFiles[k] || []).length;
               bucketFiles[k] = (bucketFiles[k] || []).filter((f) => String(f.file_id) !== String(fid));
               if (bucketFiles[k].length !== before) {
-                bucketCounts[k] = bucketFiles[k].length;
+                bucketCounts[k] = bucketFiles[k].filter((f) => !f.out_of_fy).length;
                 if (bucketCounts[k] === 0 && bucketStatuses[k] !== "verified" && bucketStatuses[k] !== "waived") {
                   bucketStatuses[k] = "missing";
                 }
               }
             }
             if (bKey && bucketFiles[bKey]) {
-              bucketCounts[bKey] = bucketFiles[bKey].length;
+              bucketCounts[bKey] = bucketFiles[bKey].filter((f) => !f.out_of_fy).length;
             }
             for (let i = uploadedItems.length - 1; i >= 0; i--) {
               if (String(uploadedItems[i].id) === String(fid)) uploadedItems.splice(i, 1);
@@ -363,15 +370,26 @@
             if (!r.ok) throw new Error(d.error || "Upload failed");
             slot.state = "done";
             slot.duplicate = Boolean(d.duplicate);
+            slot.out_of_fy = Boolean(d.out_of_fy);
+            slot.detected_ym = d.detected_ym || "";
             slot.id = d.id;
             slot.bucket_key = d.bucket_key;
             slot.reason = d.reason;
             slot.folder_name = d.folder_name;
             if (!d.duplicate) {
-              bucketCounts[d.bucket_key] = (bucketCounts[d.bucket_key] || 0) + 1;
+              if (!d.out_of_fy) {
+                bucketCounts[d.bucket_key] = (bucketCounts[d.bucket_key] || 0) + 1;
+              }
               if (!bucketFiles[d.bucket_key]) bucketFiles[d.bucket_key] = [];
-              bucketFiles[d.bucket_key].unshift({ file_id: d.id, name: d.name, category: d.doc_category || "", review_status: "unanalysed" });
-              if (!bucketStatuses[d.bucket_key] || bucketStatuses[d.bucket_key] === "missing") {
+              bucketFiles[d.bucket_key].unshift({
+                file_id: d.id,
+                name: d.name,
+                category: d.doc_category || "",
+                review_status: "unanalysed",
+                out_of_fy: Boolean(d.out_of_fy),
+                detected_ym: d.detected_ym || "",
+              });
+              if (!d.out_of_fy && (!bucketStatuses[d.bucket_key] || bucketStatuses[d.bucket_key] === "missing")) {
                 bucketStatuses[d.bucket_key] = "uploaded";
               }
             }

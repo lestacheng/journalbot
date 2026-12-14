@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { parseBankStatementText } from "./bank-pdf-parser.mjs";
 import { previewBulkBankAutoPost, executeBulkBankAutoPost } from "./bank-autopost.mjs";
-import { computePbcChecklist, isLikelyBankStatementFile } from "./pbc-checker.mjs";
+import { computePbcChecklist, isLikelyBankStatementFile, resolveFyRange, buildExpectedMonths, checkFileFyScope, inferStatementMonth } from "./pbc-checker.mjs";
 import { BankRec } from "./bankrec.js";
 import { BankRules } from "./bankrules.js";
 import { getOpsSetting } from "./ops-scheduler.mjs";
@@ -151,22 +151,44 @@ export class BatchQueue {
     await this.db.run("UPDATE ai_batch_jobs SET status='running', started_at=NOW(), current_label='正在準備檔案清單…' WHERE id=?", id);
 
     try {
-      const [files, reviews] = await Promise.all([
+      const [files, reviews, org] = await Promise.all([
         this.db.all("SELECT id, name, mime, size FROM client_files WHERE client_id=? ORDER BY created_at ASC", clientId),
         this.db.all("SELECT file_id, category FROM document_analysis_reviews WHERE client_id=?", clientId),
+        this.db.get("SELECT financial_year_end FROM org_settings WHERE client_id=?", clientId),
       ]);
+      const { fy_start, fy_end } = resolveFyRange("", org?.financial_year_end || "03-31");
+      const expectedMonths = buildExpectedMonths(fy_start, fy_end);
+      const maxYm = expectedMonths[expectedMonths.length - 1]?.ym || fy_end.slice(0, 7);
+      const postYeEnd = `${maxYm}-31`;
+
       const revByFile = new Map(reviews.map((r) => [r.file_id, r]));
-      const bankPdfs = files.filter((f) => isLikelyBankStatementFile(f, revByFile.get(f.id)));
+      const allBankPdfs = files.filter((f) => isLikelyBankStatementFile(f, revByFile.get(f.id)));
+      // Fast zero-OCR pre-filter: skip bank PDFs whose filename clearly falls outside active FY + 1st post-YE month
+      const bankPdfs = [];
+      const skippedOutOfFy = [];
+      for (const f of allBankPdfs) {
+        const preScope = checkFileFyScope({ filename: f.name, fyStart: fy_start, fyEnd: fy_end, bucketKey: "bank_cash" });
+        if (!preScope.in_scope) {
+          skippedOutOfFy.push({ name: f.name, ym: preScope.detected_ym });
+        } else {
+          bankPdfs.push(f);
+        }
+      }
+      progress.fy_start = fy_start;
+      progress.fy_end = fy_end;
       progress.bank_pdfs_total = bankPdfs.length;
+      progress.skipped_out_of_fy_count = skippedOutOfFy.length;
+      progress.skipped_out_of_fy_names = skippedOutOfFy.slice(0, 10).map((x) => x.name);
 
       const bankrec = new BankRec(this.ledger);
       const rulesEngine = new BankRules(this.ledger, bankrec);
-      const totalSteps = bankPdfs.length + 2; // N bank PDFs + 1 auto-post phase + 1 PBC refresh phase
+      const totalSteps = bankPdfs.length + 2; // N in-FY bank PDFs + 1 auto-post phase + 1 PBC refresh phase
       let completedSteps = 0;
 
-      await this.#update(id, { total_steps: totalSteps, completed_steps: 0, current_label: `找到 ${bankPdfs.length} 份銀行月結單 PDF…`, progress });
+      const skipNote = skippedOutOfFy.length ? `（已自動略過 ${skippedOutOfFy.length} 份非本財政年度檔案）` : "";
+      await this.#update(id, { total_steps: totalSteps, completed_steps: 0, current_label: `找到 ${bankPdfs.length} 份本年度銀行月結單${skipNote}…`, progress });
 
-      // Phase 1: Parse & import each bank PDF sequentially (1 at a time)
+      // Phase 1: Parse & import each in-FY bank PDF sequentially (1 at a time)
       for (let i = 0; i < bankPdfs.length; i++) {
         if (await this.#isCancelled(id)) return;
         const f = bankPdfs[i];
@@ -180,6 +202,19 @@ export class BatchQueue {
           const ex = await this.extractFileText(f);
           const rawText = typeof ex === "string" ? ex : String(ex?.text || "");
           const parsed = parseBankStatementText(rawText, f.name);
+          const detectedYm = inferStatementMonth(parsed, f.name);
+          if (detectedYm) {
+            const postScope = checkFileFyScope({ filename: f.name, detectedYm, fyStart: fy_start, fyEnd: fy_end, bucketKey: "bank_cash" });
+            if (!postScope.in_scope) {
+              progress.skipped_out_of_fy_count = (progress.skipped_out_of_fy_count || 0) + 1;
+              if ((progress.skipped_out_of_fy_names || []).length < 10) {
+                progress.skipped_out_of_fy_names = [...(progress.skipped_out_of_fy_names || []), f.name];
+              }
+              completedSteps++;
+              await this.#update(id, { completed_steps: completedSteps, progress });
+              continue;
+            }
+          }
           const secs = Array.isArray(parsed.sections) && parsed.sections.length ? parsed.sections : [{ name: "Main", lines: parsed.lines || [] }];
           let chosenLines = [];
           for (const sec of secs) {
@@ -188,6 +223,11 @@ export class BatchQueue {
             if (secFilter === "savings" && !/saving|儲蓄/.test(sname) && secs.length > 1) continue;
             chosenLines = chosenLines.concat(sec.lines || []);
           }
+          // Only import transactions falling within active FY + 1st post-YE cut-off window
+          chosenLines = chosenLines.filter((l) => {
+            const d = String(l.date || "").slice(0, 10);
+            return !d || (d >= fy_start && d <= postYeEnd);
+          });
           if (chosenLines.length) {
             const imp = await bankrec.addStatementLines(clientId, {
               bank_account: bankAccount,
@@ -222,7 +262,10 @@ export class BatchQueue {
         bankAccount,
         auditRules,
       });
-      const proposals = prev.proposals || [];
+      const proposals = (prev.proposals || []).filter((p) => {
+        const d = String(p.date || "").slice(0, 10);
+        return !d || (d >= fy_start && d <= fy_end);
+      });
       const CHUNK = 20;
       for (let i = 0; i < proposals.length; i += CHUNK) {
         if (await this.#isCancelled(id)) return;

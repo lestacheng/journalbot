@@ -235,6 +235,9 @@
       const renderProgress = (j) => {
         const pct = Number(j.progress_pct || 0);
         const p = j.progress || {};
+        const skipTxt = p.skipped_out_of_fy_count
+          ? L(` · 已自動略過 ${p.skipped_out_of_fy_count} 份非本年度檔案`, ` · Skipped ${p.skipped_out_of_fy_count} out-of-FY`)
+          : "";
         bubble.innerHTML = `
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
             <span><span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(j.current_label || L("後台排隊處理中…", "Processing in background…"))}</span>
@@ -242,7 +245,7 @@
           </div>
           <div class="jb-con-prog-track"><div class="jb-con-prog-fill" style="width:${pct}%"></div></div>
           <div style="font-size:12px;color:var(--muted,#64748b);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-            <span>${esc(L(`已解析 ${p.bank_pdfs_processed || 0}/${p.bank_pdfs_total || 0} 份月結單 · 新匯入 ${p.bank_lines_added || 0} 筆 · 已自動入賬 ${p.auto_posted_count || 0} 筆`, `Parsed ${p.bank_pdfs_processed || 0}/${p.bank_pdfs_total || 0} PDFs · Imported ${p.bank_lines_added || 0} · Auto-booked ${p.auto_posted_count || 0}`))}</span>
+            <span>${esc(L(`已解析 ${p.bank_pdfs_processed || 0}/${p.bank_pdfs_total || 0} 份本年度月結單 · 新匯入 ${p.bank_lines_added || 0} 筆 · 已自動入賬 ${p.auto_posted_count || 0} 筆${skipTxt}`, `Parsed ${p.bank_pdfs_processed || 0}/${p.bank_pdfs_total || 0} in-FY PDFs · Imported ${p.bank_lines_added || 0} · Auto-booked ${p.auto_posted_count || 0}${skipTxt}`))}</span>
             <button type="button" class="btn small" id="jbConCancelJobBtn">${esc(L("取消", "Cancel"))}</button>
           </div>
         `;
@@ -290,9 +293,12 @@
           const m = computeMetrics(state);
           paintHeaderAndStepper(m);
           const p = j.progress || {};
+          const skipDoneNote = p.skipped_out_of_fy_count
+            ? L(`（已自動識別並略過 ${p.skipped_out_of_fy_count} 份非本財政年度檔案，不納入本年度審計報告）`, ` (auto-skipped ${p.skipped_out_of_fy_count} out-of-FY file(s) from this audit report)`)
+            : "";
           const summaryLine = L(
-            `✅ 後台自動處理完成！我已解析 ${p.bank_pdfs_processed || 0} 份月結單、新匯入 ${p.bank_lines_added || 0} 筆銀行流水，並自動入賬及對賬了 ${p.auto_posted_count || 0} 筆交易${p.flagged_count ? `（其中 ${p.flagged_count} 筆已標記 [待核實]）` : ""}。`,
-            `✅ Background auto-processing complete! Parsed ${p.bank_pdfs_processed || 0} PDF(s), imported ${p.bank_lines_added || 0} bank line(s), and auto-booked ${p.auto_posted_count || 0} transaction(s)${p.flagged_count ? ` (${p.flagged_count} flagged [待核實])` : ""}.`
+            `✅ 後台自動處理完成！我已解析 ${p.bank_pdfs_processed || 0} 份本年度月結單、新匯入 ${p.bank_lines_added || 0} 筆銀行流水，並自動入賬及對賬了 ${p.auto_posted_count || 0} 筆交易${p.flagged_count ? `（其中 ${p.flagged_count} 筆已標記 [待核實]）` : ""}${skipDoneNote}。`,
+            `✅ Background auto-processing complete! Parsed ${p.bank_pdfs_processed || 0} in-FY PDF(s), imported ${p.bank_lines_added || 0} bank line(s), and auto-booked ${p.auto_posted_count || 0} transaction(s)${p.flagged_count ? ` (${p.flagged_count} flagged [待核實])` : ""}${skipDoneNote}.`
           );
           const nextLine = m.stage4Done
             ? L("🎉 資產負債表已借貸平衡且銀行結餘 0.00 差異！您可以直接下載初版審計報告：", "🎉 Balance Sheet is balanced & Bank tied out (0.00 variance)! Your Draft Audit Report is ready:")
