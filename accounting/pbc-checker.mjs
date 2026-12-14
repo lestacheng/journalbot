@@ -132,7 +132,7 @@ export function inferBucketFromFilename(name = "") {
   if (/(bir51|tax\s*comp|audit\s*report|audited|prior|opening|試算表|審計報告|利得稅|評稅)/i.test(s)) {
     return "prior_audit_tax";
   }
-  if (/(nar1|nnc1|\bbr\b|business\s*reg|\bci\b|incorporation|director|shareholder|statutory|商業登記|周年申報|註冊證書)/i.test(s)) {
+  if (/(\b(nar|nnc|nsc|nr)[\s_-]?[12]\b|\bnd[\s_-]?2[ab]?\b|\bbr\b|business\s*reg|\bci\b|incorporation|annual\s*return|companies\s*registry|director|shareholder|statutory|商業登記|周年申報|週年申報|註冊證書|公司註冊處)/i.test(s)) {
     return "statutory";
   }
   if (/(ir56|mpf|payroll|salary|wages|rent|utility|clp|hkt|pccw|bill|receipt|expense|強積金|薪酬|租金|開支|發票報銷)/i.test(s)) {

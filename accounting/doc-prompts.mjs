@@ -206,9 +206,9 @@ export function classifyDocument({ filename = "", folderName = "", text = "" } =
     return { category: "07_PRIOR_YEAR", confidence: "high", reason: "Matched Tax Computation / Audit / FS pattern" };
   }
 
-  // 5. Statutory Documents
-  if (/\b(br|ci|nar1|nnc1|m&a)\b|business\s*reg|certificate\s*of\s*incorporation|annual\s*return|商業登記|註冊證書|章程/i.test(combined) ||
-      /certificate of incorporation|business registration certificate|annual return \(nar1\)/i.test(head)) {
+  // 5. Statutory Documents (HK Companies Registry & IRD BR forms)
+  if (/\b(br|ci|m&a)\b|\b(nar|nnc|nsc|nr)[\s_-]?[12]\b|\bnd[\s_-]?2[ab]?\b|business\s*reg|certificate\s*of\s*incorporation|annual\s*return|companies\s*registry|商業登記|註冊證書|周年申報|週年申報|公司註冊處|章程/i.test(combined) ||
+      /certificate of incorporation|business registration certificate|form\s+nar\s*1|form\s+nnc\s*1|annual return|companies registry|周年申報表|公司註冊處/i.test(head)) {
     return { category: "01_STATUTORY", confidence: "high", reason: "Matched Statutory Document pattern" };
   }
 
