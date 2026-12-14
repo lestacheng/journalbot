@@ -41,6 +41,8 @@
       .jb-con-chip.warn { background: #fef3c7; color: #b45309; }
       .jb-con-chip.bad { background: #fee2e2; color: #b91c1c; }
       .jb-con-acts { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; margin-top: 10px; }
+      .jb-con-prog-track { width: 100%; height: 7px; border-radius: 999px; background: rgba(15,23,42,.1); overflow: hidden; margin: 8px 0 6px; }
+      .jb-con-prog-fill { height: 100%; border-radius: 999px; background: var(--accent, #168351); transition: width .25s ease; }
       .jb-con-dots span { display: inline-block; width: 6px; height: 6px; border-radius: 999px; background: currentColor; margin-right: 4px; animation: jbDotPulse 1.1s infinite; }
       .jb-con-dots span:nth-child(2) { animation-delay: .18s; }
       .jb-con-dots span:nth-child(3) { animation-delay: .36s; }
@@ -175,73 +177,101 @@
       });
     };
 
-    const runAutoProcessFlow = async () => {
-      appendTurn("user", esc(L("請幫我一鍵自動處理並生成報表", "Please run one-click auto-processing")));
-      const aiTurn = appendTurn("ai", `<span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(L("好的！步驟 1/3：正在掃描並匯入銀行月結單 PDF…", "On it! Step 1/3: Scanning & importing bank statement PDFs…"))}`);
+    const watchBatchJob = (job, aiTurn) => {
       const bubble = aiTurn.querySelector(".jb-con-bubble");
+      let cancelledByUnmount = false;
 
-      try {
-        const filesRes = await fetch("/books/files?client=" + encodeURIComponent(client)).then((r) => r.json());
-        const allFiles = Array.isArray(filesRes) ? filesRes : (filesRes.files || []);
-        const bankPdfs = allFiles.filter((f) => /\.pdf$/i.test(f.name || "") && /(hsbc|hang\s*seng|bochk|scb|dbs|airwallex|bank|statement|月結單|對帳單|^\d{4}[-_](0?[1-9]|1[0-2])\b)/i.test(f.name || ""));
-        let addedLines = 0;
-        if (bankPdfs.length) {
-          const imp = await fetch("/books/bank-statement/batch-import", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ client, bank_account: "1010", file_ids: bankPdfs.map((f) => f.id), section_filter: "current" }),
-          }).then((r) => r.json());
-          addedLines = Number(imp.total_added || 0);
-        }
-
-        bubble.innerHTML = `<span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(L("步驟 2/3：正在套用銀行規則、供應商詞典及預設規則自動入賬…", "Step 2/3: Running bulk auto-bookkeeping…"))}`;
-        const prev = await fetch("/books/bank-statement/auto-post/preview", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ client, bank_account: "1010" }),
-        }).then((r) => r.json());
-        let postedCount = 0;
-        let flaggedCount = 0;
-        if (prev.proposals && prev.proposals.length) {
-          const ex = await fetch("/books/bank-statement/auto-post/execute", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ client, bank_account: "1010", items: prev.proposals }),
-          }).then((r) => r.json());
-          postedCount = Number(ex.posted_count || 0);
-          flaggedCount = Number(ex.flagged_count || 0);
-        }
-
-        bubble.innerHTML = `<span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(L("步驟 3/3：正在核對資產負債表、銀行結餘及 BIR51 利得稅…", "Step 3/3: Verifying Balance Sheet, bank tie-out & BIR51 tax…"))}`;
-        await fetch("/books/pbc-checklist?client=" + encodeURIComponent(client) + "&rescan=1");
-        state = await fetchConciergeState(client);
-        const m = computeMetrics(state);
-        paintHeaderAndStepper(m, state.pbc);
-
-        const summaryLine = L(
-          `✅ 自動處理完成！我已新匯入 ${addedLines} 筆銀行流水，並自動入賬及對賬了 ${postedCount} 筆交易${flaggedCount ? `（其中 ${flaggedCount} 筆已標記 [待核實]）` : ""}。`,
-          `✅ Auto-processing complete! Imported ${addedLines} new bank line(s) and auto-booked ${postedCount} transaction(s)${flaggedCount ? ` (${flaggedCount} flagged [待核實])` : ""}.`
-        );
-        const nextLine = m.stage4Done
-          ? L("🎉 資產負債表已借貸平衡且銀行結餘 0.00 差異！您可以直接下載初版審計報告：", "🎉 Balance Sheet is balanced & Bank tied out (0.00 variance)! Your Draft Audit Report is ready:")
-          : m.openQueries > 0
-            ? L(`目前還有 ${m.openQueries} 項待確認查詢，您可以點擊「💬 在對話中確認查詢」逐項回覆我，或先下載初版審計報告預覽：`, `There are ${m.openQueries} item(s) to clarify in chat, or you can preview the draft audit report below:`)
-            : L("您可以繼續補交其餘檔案，或立即下載目前的初版審計報告：", "You can upload any remaining files or download the current draft audit report:");
-
+      const renderProgress = (j) => {
+        const pct = Number(j.progress_pct || 0);
+        const p = j.progress || {};
         bubble.innerHTML = `
-          <div>${esc(summaryLine)}</div>
-          <div style="margin-top:6px">${esc(nextLine)}</div>
-          <div class="jb-con-acts">
-            <a class="btn small primary" href="${esc(m.docxHref)}" download>${esc(L("📄 下載初版審計報告 (.docx)", "📄 Draft Audit (.docx)"))}</a>
-            <a class="btn small" href="${esc(m.pdfHref)}" target="_blank" rel="noopener">${esc(L("📑 法定報表 & BIR51 (.pdf)", "📑 StatPack (.pdf)"))}</a>
-            ${m.openQueries > 0 ? `<button type="button" class="btn small" data-con-action="ask-ai">${esc(L(`💬 在對話中確認查詢 (${m.openQueries})`, `💬 Resolve Queries (${m.openQueries})`))}</button>` : ""}
-            ${m.openQueries > 0 ? `<a class="btn small" href="${esc(m.xlsxHref)}" download>${esc(L("📊 查詢清單 (.xlsx)", "📊 Queries (.xlsx)"))}</a>` : ""}
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <span><span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(j.current_label || L("後台排隊處理中…", "Processing in background…"))}</span>
+            <strong style="font-size:12px;">${pct}% (${j.completed_steps}/${j.total_steps})</strong>
+          </div>
+          <div class="jb-con-prog-track"><div class="jb-con-prog-fill" style="width:${pct}%"></div></div>
+          <div style="font-size:12px;color:var(--muted,#64748b);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <span>${esc(L(`已解析 ${p.bank_pdfs_processed || 0}/${p.bank_pdfs_total || 0} 份月結單 · 新匯入 ${p.bank_lines_added || 0} 筆 · 已自動入賬 ${p.auto_posted_count || 0} 筆`, `Parsed ${p.bank_pdfs_processed || 0}/${p.bank_pdfs_total || 0} PDFs · Imported ${p.bank_lines_added || 0} · Auto-booked ${p.auto_posted_count || 0}`))}</span>
+            <button type="button" class="btn small" id="jbConCancelJobBtn">${esc(L("取消", "Cancel"))}</button>
           </div>
         `;
-        wireFeedActions(aiTurn);
-        if (typeof showNotice === "function") showNotice(summaryLine, true);
+        bubble.querySelector("#jbConCancelJobBtn")?.addEventListener("click", async () => {
+          await fetch("/books/batch-jobs/" + encodeURIComponent(j.id) + "/cancel", { method: "POST" }).catch(() => {});
+        });
+      };
+
+      renderProgress(job);
+
+      const poll = async () => {
+        if (cancelledByUnmount || !document.body.contains(aiTurn)) return;
+        try {
+          const r = await fetch("/books/batch-jobs/" + encodeURIComponent(job.id));
+          const d = await r.json();
+          if (!r.ok || !d.job) throw new Error(d.error || "Failed to check job status");
+          const j = d.job;
+          if (j.status === "queued" || j.status === "running") {
+            renderProgress(j);
+            setTimeout(poll, 900);
+            return;
+          }
+          if (j.status === "cancelled") {
+            bubble.innerHTML = `<div>${esc(L("⏹ 已取消後台批量處理。您可以隨時再次點擊「🚀 一鍵自動處理」。", "⏹ Background batch processing cancelled. You can restart anytime."))}</div><div class="jb-con-acts"><button type="button" class="btn small primary" data-con-action="auto-run">${esc(L("🚀 重新處理", "🚀 Restart"))}</button></div>`;
+            wireFeedActions(aiTurn);
+            return;
+          }
+          if (j.status === "failed") {
+            bubble.innerHTML = `<div class="bad">${esc(L("處理失敗：", "Processing failed: "))}${esc(j.error || "Unknown error")}</div>`;
+            return;
+          }
+          // Completed! Refresh concierge state & show results
+          state = await fetchConciergeState(client);
+          const m = computeMetrics(state);
+          paintHeaderAndStepper(m);
+          const p = j.progress || {};
+          const summaryLine = L(
+            `✅ 後台自動處理完成！我已解析 ${p.bank_pdfs_processed || 0} 份月結單、新匯入 ${p.bank_lines_added || 0} 筆銀行流水，並自動入賬及對賬了 ${p.auto_posted_count || 0} 筆交易${p.flagged_count ? `（其中 ${p.flagged_count} 筆已標記 [待核實]）` : ""}。`,
+            `✅ Background auto-processing complete! Parsed ${p.bank_pdfs_processed || 0} PDF(s), imported ${p.bank_lines_added || 0} bank line(s), and auto-booked ${p.auto_posted_count || 0} transaction(s)${p.flagged_count ? ` (${p.flagged_count} flagged [待核實])` : ""}.`
+          );
+          const nextLine = m.stage4Done
+            ? L("🎉 資產負債表已借貸平衡且銀行結餘 0.00 差異！您可以直接下載初版審計報告：", "🎉 Balance Sheet is balanced & Bank tied out (0.00 variance)! Your Draft Audit Report is ready:")
+            : m.openQueries > 0
+              ? L(`目前還有 ${m.openQueries} 項待確認查詢，您可以點擊「💬 在對話中確認查詢」逐項回覆我，或先下載初版審計報告預覽：`, `There are ${m.openQueries} item(s) to clarify in chat, or you can preview the draft audit report below:`)
+              : L("您可以繼續補交其餘檔案，或立即下載目前的初版審計報告：", "You can upload any remaining files or download the current draft audit report:");
+
+          bubble.innerHTML = `
+            <div>${esc(summaryLine)}</div>
+            <div style="margin-top:6px">${esc(nextLine)}</div>
+            <div class="jb-con-acts">
+              <a class="btn small primary" href="${esc(m.docxHref)}" download>${esc(L("📄 下載初版審計報告 (.docx)", "📄 Draft Audit (.docx)"))}</a>
+              <a class="btn small" href="${esc(m.pdfHref)}" target="_blank" rel="noopener">${esc(L("📑 法定報表 & BIR51 (.pdf)", "📑 StatPack (.pdf)"))}</a>
+              ${m.openQueries > 0 ? `<button type="button" class="btn small" data-con-action="ask-ai">${esc(L(`💬 在對話中確認查詢 (${m.openQueries})`, `💬 Resolve Queries (${m.openQueries})`))}</button>` : ""}
+              ${m.openQueries > 0 ? `<a class="btn small" href="${esc(m.xlsxHref)}" download>${esc(L("📊 查詢清單 (.xlsx)", "📊 Queries (.xlsx)"))}</a>` : ""}
+            </div>
+          `;
+          wireFeedActions(aiTurn);
+          if (typeof showNotice === "function") showNotice(summaryLine, true);
+        } catch (e) {
+          bubble.innerHTML = `<span class="bad">${esc(e.message || String(e))}</span>`;
+        }
+      };
+
+      setTimeout(poll, 500);
+    };
+
+    const runAutoProcessFlow = async () => {
+      appendTurn("user", esc(L("請幫我一鍵自動處理並生成報表", "Please run one-click auto-processing")));
+      const aiTurn = appendTurn("ai", `<span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(L("好的！正在建立後台批量處理任務…", "Starting background batch job…"))}`);
+      try {
+        const r = await fetch("/books/batch-jobs", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ client, bank_account: "1010", section_filter: "current" }),
+        });
+        const d = await r.json();
+        if (!r.ok || !d.job) throw new Error(d.error || "Could not queue background job");
+        watchBatchJob(d.job, aiTurn);
       } catch (e) {
-        bubble.innerHTML = `<span class="bad">${esc(e.message || String(e))}</span>`;
+        aiTurn.querySelector(".jb-con-bubble").innerHTML = `<span class="bad">${esc(e.message || String(e))}</span>`;
       }
     };
 
@@ -321,6 +351,16 @@
 
     const firstTurn = appendTurn("ai", firstTurnHtml);
     wireFeedActions(firstTurn);
+
+    // Auto-resume any currently running background batch job for this client
+    try {
+      const jr = await fetch("/books/batch-jobs?client=" + encodeURIComponent(client) + "&limit=3").then((r) => r.json());
+      const activeJob = (jr.jobs || []).find((j) => j.status === "queued" || j.status === "running");
+      if (activeJob) {
+        const resumeTurn = appendTurn("ai", "");
+        watchBatchJob(activeJob, resumeTurn);
+      }
+    } catch {}
   }
 
   window.jbMountAuditConcierge = mountAuditConcierge;

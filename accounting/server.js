@@ -1,7 +1,7 @@
 // JournalBot accounting server: MCP endpoint for the bots (/books/mcp) and the Books web page (/books/).
 import { createServer } from "node:http";
 import { readFileSync, mkdirSync, writeFileSync, unlinkSync, mkdtempSync, readdirSync, lstatSync, rmSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { join, dirname, extname, basename } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
@@ -26,6 +26,7 @@ import { BankRec } from "./bankrec.js";
 import { BankRules } from "./bankrules.js";
 import { previewBulkBankAutoPost, executeBulkBankAutoPost } from "./bank-autopost.mjs";
 import { buildClientQueryList, buildQueryListXlsx } from "./client-queries.mjs";
+import { BatchQueue } from "./batch-queue.mjs";
 import { sendEmail, sendTestEmail } from "./mailer.mjs";
 
 function runTesseractOcr(imgPath) {
@@ -74,6 +75,17 @@ const ledger = new Ledger(await openDb());
 const fileDir = process.env.JOURNALBOT_FILES_DIR || "/data/journalbot/client-files";
 mkdirSync(fileDir, { recursive: true });
 startOpsScheduler(ledger);
+const batchQueue = new BatchQueue({
+  ledger,
+  extractFileText: (f) => {
+    const diskPath = join(fileDir, f.id);
+    const mime = String(f.mime || "").toLowerCase();
+    if (mime === "application/pdf" || String(f.name || "").toLowerCase().endsWith(".pdf")) {
+      return extractPdfTextWithOcr(diskPath, 8);
+    }
+    return { text: readFileSync(diskPath, "utf8").slice(0, 80000) };
+  },
+});
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -662,13 +674,19 @@ createServer(async (req, res) => {
       const chunks = []; let size = 0;
       for await (const chunk of req) { size += chunk.length; if (size > 20 * 1024 * 1024) return json(res, 413, { error: "File exceeds 20 MB" }); chunks.push(chunk); }
       if (!size) return json(res, 400, { error: "File is empty" });
+      const buf = Buffer.concat(chunks);
+      const sha256 = createHash("sha256").update(buf).digest("hex");
+      if (clientId !== null) {
+        const dup = await ledger.db.get("SELECT id, name, size, folder_id FROM client_files WHERE client_id=? AND sha256=? LIMIT 1", clientId, sha256);
+        if (dup) return json(res, 200, { id: dup.id, name: dup.name, size: dup.size, client_id: clientId, source: "portal", duplicate: true });
+      }
       const id = randomUUID(), mime = String(req.headers["content-type"] || "application/octet-stream").slice(0, 100), source = url.searchParams.get("source") === "whatsapp" ? "whatsapp" : "portal";
       const contactId = source === "whatsapp" ? url.searchParams.get("contact") : null;
       if (contactId && !(await ledger.db.get("SELECT id FROM whatsapp_contacts WHERE id=?", contactId))) return json(res, 400, { error: "Unknown contact" });
-      writeFileSync(join(fileDir, id), Buffer.concat(chunks), { mode: 0o600 });
-      try { await ledger.db.run("INSERT INTO client_files(id,client_id,name,mime,size,source,contact_id,folder_id) VALUES(?,?,?,?,?,?,?,?)", id, clientId, name, mime, size, source, contactId || null, folderId); }
+      writeFileSync(join(fileDir, id), buf, { mode: 0o600 });
+      try { await ledger.db.run("INSERT INTO client_files(id,client_id,name,mime,size,source,contact_id,folder_id,sha256) VALUES(?,?,?,?,?,?,?,?,?)", id, clientId, name, mime, size, source, contactId || null, folderId, sha256); }
       catch (error) { unlinkSync(join(fileDir, id)); throw error; }
-      return json(res, 201, { id, name, size, client_id: clientId, source });
+      return json(res, 201, { id, name, size, client_id: clientId, source, sha256 });
     }
     if (path === "/files/smart-upload" && req.method === "POST") {
       const client = await ledger.getClient(url.searchParams.get("client"));
@@ -678,10 +696,37 @@ createServer(async (req, res) => {
       const chunks = []; let size = 0;
       for await (const chunk of req) { size += chunk.length; if (size > 20 * 1024 * 1024) return json(res, 413, { error: "File exceeds 20 MB" }); chunks.push(chunk); }
       if (!size) return json(res, 400, { error: "File is empty" });
+      const buf = Buffer.concat(chunks);
+      const sha256 = createHash("sha256").update(buf).digest("hex");
+
+      // SHA-256 Duplicate File Detection: skip duplicate disk/DB writes & duplicate OCR/LLM work
+      const existingDup = await ledger.db.get(
+        `SELECT f.id, f.name, f.size, f.folder_id, ff.name AS folder_name
+         FROM client_files f LEFT JOIN file_folders ff ON ff.id = f.folder_id
+         WHERE f.client_id=? AND f.sha256=? LIMIT 1`,
+        client.id, sha256
+      );
+      if (existingDup) {
+        const fn = String(existingDup.folder_name || "");
+        const guessBucket = /法定|statutory/i.test(fn) ? "statutory" : /銀行|bank/i.test(fn) ? "bank_cash" : /收入|revenue/i.test(fn) ? "revenue" : /上年度|prior/i.test(fn) ? "prior_audit_tax" : "expenses_payroll";
+        return json(res, 200, {
+          ok: true,
+          duplicate: true,
+          id: existingDup.id,
+          name: existingDup.name,
+          size: existingDup.size,
+          client_id: client.id,
+          bucket_key: guessBucket,
+          folder_id: existingDup.folder_id,
+          folder_name: existingDup.folder_name || "",
+          reason: "已存在相同檔案（自動略過重複）",
+        });
+      }
+
       const id = randomUUID();
       const mime = String(req.headers["content-type"] || "application/octet-stream").slice(0, 100);
       const diskPath = join(fileDir, id);
-      writeFileSync(diskPath, Buffer.concat(chunks), { mode: 0o600 });
+      writeFileSync(diskPath, buf, { mode: 0o600 });
 
       const BUCKET_FOLDERS = {
         bank_cash: { folder: "02_銀行及現金 (Bank & Cash)", doc_cat: "02_BANKING" },
@@ -744,8 +789,8 @@ createServer(async (req, res) => {
 
       try {
         await ledger.db.run(
-          "INSERT INTO client_files(id,client_id,name,mime,size,source,contact_id,folder_id) VALUES(?,?,?,?,?,'portal',NULL,?)",
-          id, client.id, name, mime, size, folderRow.id
+          "INSERT INTO client_files(id,client_id,name,mime,size,source,contact_id,folder_id,sha256) VALUES(?,?,?,?,?,'portal',NULL,?,?)",
+          id, client.id, name, mime, size, folderRow.id, sha256
         );
       } catch (error) {
         unlinkSync(diskPath);
@@ -1017,6 +1062,43 @@ createServer(async (req, res) => {
       await updatePbcItem(ledger.db, { clientId: client.id, fyStart: fy_start, fyEnd: fy_end, itemKey, status, note });
       await logActionAudit(client.id, "update_pbc_item", actor, `Updated PBC item ${itemKey} (FY ${fy_end}) -> ${status || "auto"}`);
       return json(res, 200, { ok: true, fy_start, fy_end, item_key: itemKey });
+    }
+    if (path === "/batch-jobs" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+      const { job, reused } = await batchQueue.enqueue({
+        clientId: client.id,
+        kind: String(body.kind || "audit_auto_process"),
+        bankAccount: String(body.bank_account || "1010"),
+        sectionFilter: String(body.section_filter || "current"),
+        actorName: actor.actorName || "",
+      });
+      if (!reused) await logActionAudit(client.id, "enqueue_batch_job", actor, `Queued background batch job ${job.id} (${job.kind})`);
+      return json(res, 202, { ok: true, reused, job });
+    }
+    if (path === "/batch-jobs" && req.method === "GET") {
+      const client = await ledger.getClient(url.searchParams.get("client"));
+      await assertClientAllowed(req, client.id);
+      const jobs = await batchQueue.listJobs(client.id, url.searchParams.get("limit") || 10);
+      return json(res, 200, { client_id: client.id, jobs });
+    }
+    const batchJobCancelMatch = path.match(/^\/batch-jobs\/([a-f0-9-]{36})\/cancel$/);
+    if (batchJobCancelMatch && req.method === "POST") {
+      const job = await batchQueue.getJob(batchJobCancelMatch[1]);
+      if (!job) return json(res, 404, { error: "Batch job not found" });
+      await assertClientAllowed(req, job.client_id);
+      const updated = await batchQueue.cancelJob(job.id);
+      return json(res, 200, { ok: true, job: updated });
+    }
+    const batchJobMatch = path.match(/^\/batch-jobs\/([a-f0-9-]{36})$/);
+    if (batchJobMatch && req.method === "GET") {
+      const job = await batchQueue.getJob(batchJobMatch[1]);
+      if (!job) return json(res, 404, { error: "Batch job not found" });
+      await assertClientAllowed(req, job.client_id);
+      return json(res, 200, { ok: true, job });
     }
     if (path === "/client-queries" && req.method === "GET") {
       const client = await ledger.getClient(url.searchParams.get("client"));

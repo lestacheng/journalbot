@@ -897,6 +897,8 @@ CREATE TABLE IF NOT EXISTS client_files (
   contact_id TEXT REFERENCES whatsapp_contacts(id),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE client_files ADD COLUMN IF NOT EXISTS sha256 TEXT;
+CREATE INDEX IF NOT EXISTS idx_client_files_sha256 ON client_files(client_id, sha256) WHERE sha256 IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS record_file_links (
   client_id BIGINT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
@@ -950,3 +952,20 @@ CREATE TABLE IF NOT EXISTS pbc_engagements (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (client_id, fy_end)
 );
+
+CREATE TABLE IF NOT EXISTS ai_batch_jobs (
+  id TEXT PRIMARY KEY,
+  client_id BIGINT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'audit_auto_process',
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','completed','failed','cancelled')),
+  total_steps INTEGER NOT NULL DEFAULT 0,
+  completed_steps INTEGER NOT NULL DEFAULT 0,
+  current_label TEXT NOT NULL DEFAULT '',
+  progress_json TEXT NOT NULL DEFAULT '{}',
+  error TEXT,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  started_at TIMESTAMPTZ,
+  finished_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_ai_batch_jobs_client ON ai_batch_jobs(client_id, created_at DESC);

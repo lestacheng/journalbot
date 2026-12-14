@@ -236,14 +236,14 @@
                         <div class="jb-su-item ${it.state === "done" ? "clickable" : ""}">
                           <div class="jb-su-item-info">
                             ${it.state === "done"
-                              ? `<button type="button" class="jb-su-file-btn" data-su-preview-id="${esc(it.id)}" data-su-preview-name="${esc(it.name)}">✅ ${esc(it.name)}</button>`
+                              ? `<button type="button" class="jb-su-file-btn" data-su-preview-id="${esc(it.id)}" data-su-preview-name="${esc(it.name)}">${it.duplicate ? "♻️ " : "✅ "}${esc(it.name)}</button>`
                               : `<div class="jb-su-item-name">${it.state === "uploading" ? "⏳ " : "❌ "}${esc(it.name)}</div>`}
                             <div class="jb-su-item-meta">
                               ${it.state === "uploading"
                                 ? `<span>${esc(L("AI 正在讀取內容並識別文件類型…", "AI reading content & classifying…"))}</span>`
                                 : it.state === "error"
                                   ? `<span class="bad">${esc(it.error)}</span>`
-                                  : `<span class="ios-badge" style="background:#dcfce7;color:#15803d;">${esc(it.reason || L("已分類", "Classified"))}</span><span>→ ${esc(it.folder_name || bucketLabel(it.bucket_key))}</span>`}
+                                  : `<span class="ios-badge" style="${it.duplicate ? "background:#fef3c7;color:#b45309;" : "background:#dcfce7;color:#15803d;"}">${esc(it.reason || L("已分類", "Classified"))}</span><span>→ ${esc(it.folder_name || bucketLabel(it.bucket_key))}</span>`}
                             </div>
                           </div>
                           ${it.state === "done" ? `
@@ -312,15 +312,18 @@
             const d = await r.json();
             if (!r.ok) throw new Error(d.error || "Upload failed");
             slot.state = "done";
+            slot.duplicate = Boolean(d.duplicate);
             slot.id = d.id;
             slot.bucket_key = d.bucket_key;
             slot.reason = d.reason;
             slot.folder_name = d.folder_name;
-            bucketCounts[d.bucket_key] = (bucketCounts[d.bucket_key] || 0) + 1;
-            if (!bucketFiles[d.bucket_key]) bucketFiles[d.bucket_key] = [];
-            bucketFiles[d.bucket_key].unshift({ file_id: d.id, name: d.name, category: d.doc_category || "", review_status: "unanalysed" });
-            if (!bucketStatuses[d.bucket_key] || bucketStatuses[d.bucket_key] === "missing") {
-              bucketStatuses[d.bucket_key] = "uploaded";
+            if (!d.duplicate) {
+              bucketCounts[d.bucket_key] = (bucketCounts[d.bucket_key] || 0) + 1;
+              if (!bucketFiles[d.bucket_key]) bucketFiles[d.bucket_key] = [];
+              bucketFiles[d.bucket_key].unshift({ file_id: d.id, name: d.name, category: d.doc_category || "", review_status: "unanalysed" });
+              if (!bucketStatuses[d.bucket_key] || bucketStatuses[d.bucket_key] === "missing") {
+                bucketStatuses[d.bucket_key] = "uploaded";
+              }
             }
           } catch (e) {
             slot.state = "error";
