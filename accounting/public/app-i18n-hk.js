@@ -93,6 +93,7 @@
     "Chart of accounts": "會計科目表",
     "Fixed assets": "固定資產",
     "Payroll & IR56B": "薪酬及 IR56B",
+    "Statutory Docs": "法定公司文件",
     "Manual journals": "手工日記賬",
     "Document register": "文件登記冊",
     "Document register & Audit workbench": "文件登記冊及審計工作台",

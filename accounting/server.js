@@ -30,6 +30,7 @@ import { previewBulkBankAutoPost, executeBulkBankAutoPost } from "./bank-autopos
 import { buildClientQueryList, buildQueryListXlsx } from "./client-queries.mjs";
 import { BatchQueue, extractQuickAuditSummary } from "./batch-queue.mjs";
 import { getPayrollIr56b, savePayrollIr56b, parseEmployeesFromIr56bExtraction } from "./payroll-ir56b.mjs";
+import { getStatutoryDocs, saveStatutoryDocs, parseStatutoryFromOcrTexts } from "./statutory-docs.mjs";
 import { getOcrSettings, saveOcrSettings, extractDocumentTextSmart } from "./vision-ocr.mjs";
 import { sendEmail, sendTestEmail } from "./mailer.mjs";
 
@@ -1288,6 +1289,57 @@ createServer(async (req, res) => {
       });
       await logActionAudit(client.id, "post_payroll_ir56b_journal", actor, `Created ${body.post_immediately ? "posted" : "draft"} IR56B payroll journal #${entry.number} (${diff})`);
       return json(res, 200, { ok: true, journal: entry, data: await getPayrollIr56b(ledger, client.id) });
+    }
+    if (path === "/statutory-docs" && req.method === "GET") {
+      const client = await ledger.getClient(url.searchParams.get("client"));
+      await assertClientAllowed(req, client.id);
+      const data = await getStatutoryDocs(ledger, client.id);
+      return json(res, 200, data);
+    }
+    if (path === "/statutory-docs" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+      const saved = await saveStatutoryDocs(ledger, client.id, body);
+      await logActionAudit(client.id, "save_statutory_docs", actor, `Saved statutory company docs (CR: ${saved.cr_number || "-"}, BR: ${saved.br_number || "-"})`);
+      return json(res, 200, { ok: true, data: saved });
+    }
+    if (path === "/statutory-docs/extract" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+      const cur = await getStatutoryDocs(ledger, client.id);
+      const targetFiles = (cur.statutory_files || []).slice(0, 8);
+      if (!targetFiles.length) return json(res, 404, { error: "未找到已上載的 BR / CI / NAR1 法定公司文件，請先上載。" });
+      const extracted = [];
+      for (const f of targetFiles) {
+        const diskPath = join(fileDir, f.id);
+        const ex = await extractDocumentTextSmart(ledger.db, {
+          diskPath,
+          filename: f.name,
+          mime: f.mime,
+          maxPages: 6,
+          forceVision: true,
+          disableTesseract: true,
+        });
+        extracted.push({
+          id: f.id,
+          name: f.name,
+          text: typeof ex === "string" ? ex : String(ex?.text || ""),
+          structured: typeof ex === "object" && ex?.structured ? ex.structured : null,
+        });
+      }
+      const patch = parseStatutoryFromOcrTexts(extracted);
+      const saved = await saveStatutoryDocs(ledger, client.id, {
+        ...patch,
+        source_files: targetFiles.map((f) => ({ id: f.id, name: f.name })),
+      });
+      await logActionAudit(client.id, "extract_statutory_docs", actor, `Extracted statutory company details from ${targetFiles.length} file(s)`);
+      return json(res, 200, { ok: true, files_processed: targetFiles.length, data: saved });
     }
     if (path === "/document-register" && req.method === "GET") {
       const client = await ledger.getClient(url.searchParams.get("client"));

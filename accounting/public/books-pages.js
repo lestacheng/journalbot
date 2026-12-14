@@ -372,6 +372,7 @@ async function renderGenericList(client, tab) {
   if (tab === "document_register") return renderDocumentRegisterPage(client);
   if (tab === "pbc_checklist") return renderPbcChecklistPage(client);
   if (tab === "payroll_ir56b") return typeof window.renderPayrollIr56bPage === "function" ? window.renderPayrollIr56bPage(client) : null;
+  if (tab === "statutory_docs") return typeof window.renderStatutoryDocsPage === "function" ? window.renderStatutoryDocsPage(client) : null;
   if (tab === "hk_statpack") return renderHkStatPackPage(client);
   main.innerHTML = "<div class=\"books-home\"><p class=\"empty\">This page is not available yet.</p></div>";
 }
@@ -410,7 +411,7 @@ async function booksHandleTab(client) {
   if (tab === "contacts_archived") return renderContactsPage(client, "archived");
   if (tab === "reports_home") return renderReportsHome();
   if (tab === "settings_hub") return renderSettingsHub();
-  const extras = new Set(["bank_accounts","bank_rules","fixed_assets","projects","time_entries","staff_time","project_settings","expenses","tax_rates","tax_settings","sales_tax","sales_tax_audit","tax_returns","profits_tax","repeating_invoices","repeating_bills","repeating_journals","online_payments","statements","contact_groups","business_snapshot","cash_summary","short_cash","journal_report","org_details","financial_settings","invoice_settings","currencies","tracking","conversion_balances","year_end_close","audit_log","document_register","pbc_checklist","payroll_ir56b","hk_statpack"]);
+  const extras = new Set(["bank_accounts","bank_rules","fixed_assets","projects","time_entries","staff_time","project_settings","expenses","tax_rates","tax_settings","sales_tax","sales_tax_audit","tax_returns","profits_tax","repeating_invoices","repeating_bills","repeating_journals","online_payments","statements","contact_groups","business_snapshot","cash_summary","short_cash","journal_report","org_details","financial_settings","invoice_settings","currencies","tracking","conversion_balances","year_end_close","audit_log","document_register","pbc_checklist","payroll_ir56b","statutory_docs","hk_statpack"]);
   if (extras.has(tab)) return renderGenericList(client, tab);
   return false;
 }

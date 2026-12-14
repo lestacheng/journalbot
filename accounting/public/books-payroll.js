@@ -9,14 +9,14 @@
   const fmtMoney = (n) => Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   async function renderPayrollIr56bPage(client) {
-    const view = document.getElementById("view");
+    const view = document.getElementById("main");
     if (!view) return;
     if (!client) {
-      view.innerHTML = `<div class="ios-card"><div class="ios-empty"><strong>${esc(L("請先選擇客戶", "Select a client first"))}</strong></div></div>`;
+      view.innerHTML = `<div class="books-home"><div class="ios-card"><div class="ios-empty"><strong>${esc(L("請先選擇客戶", "Select a client first"))}</strong></div></div></div>`;
       return;
     }
 
-    view.innerHTML = `<div class="ios-card"><p class="hint">${esc(L("正在載入薪酬及 IR56B 核對表…", "Loading Payroll & IR56B schedule…"))}</p></div>`;
+    view.innerHTML = `<div class="books-home"><div class="ios-card"><p class="hint">${esc(L("正在載入薪酬及 IR56B 核對表…", "Loading Payroll & IR56B schedule…"))}</p></div></div>`;
 
     let data;
     try {
@@ -51,7 +51,7 @@
           ? `<span class="ios-badge draft">${esc(L(`待入賬 / 應計 HK$${fmtMoney(s.variance)}`, `Unbooked HK$${fmtMoney(s.variance)}`))}</span>`
           : `<span class="ios-badge">${esc(L(`差異 HK$${fmtMoney(s.variance)}`, `Diff HK$${fmtMoney(s.variance)}`))}</span>`;
 
-      view.innerHTML = `
+      view.innerHTML = `<div class="books-home">
         <div class="ios-page-head" style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
           <div>
             <h1 style="margin:0">${esc(L("薪酬及 IR56B 核對", "Payroll & IR56B Reconciliation"))}</h1>
@@ -148,7 +148,7 @@
             </div>
           </div>
         ` : ""}
-      `;
+      </div>`;
 
       const syncFromInputs = () => {
         const empNoEl = view.querySelector("#jbPrEmpFileNo");
