@@ -207,7 +207,7 @@ export function classifyDocument({ filename = "", folderName = "", text = "" } =
   }
 
   // 5. Statutory Documents (HK Companies Registry & IRD BR forms)
-  if (/\b(br|ci|m&a)\b|\b(nar|nnc|nsc|nr)[\s_-]?[12]\b|\bnd[\s_-]?2[ab]?\b|business\s*reg|certificate\s*of\s*incorporation|annual\s*return|companies\s*registry|商業登記|註冊證書|周年申報|週年申報|公司註冊處|章程/i.test(combined) ||
+  if (/\b(br|ci|m&a)\b|(?:^|[^a-z0-9])(nar|nnc|nsc|nr)[\s_-]?[12](?:[^a-z0-9]|$)|(?:^|[^a-z0-9])nd[\s_-]?2[ab]?(?:[^a-z0-9]|$)|business\s*reg|certificate\s*of\s*incorporation|annual\s*return|companies\s*registry|商業登記|註冊證書|周年申報|週年申報|公司註冊處|章程/i.test(combined) ||
       /certificate of incorporation|business registration certificate|form\s+nar\s*1|form\s+nnc\s*1|annual return|companies registry|周年申報表|公司註冊處/i.test(head)) {
     return { category: "01_STATUTORY", confidence: "high", reason: "Matched Statutory Document pattern" };
   }

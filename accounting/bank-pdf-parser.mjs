@@ -151,6 +151,7 @@ function makeSection(name, currency) {
     runningBalance: null,
     debitCol: null,
     creditCol: null,
+    lastDate: null,
     lines: [],
     warnings: [],
     closed: false,
@@ -232,7 +233,7 @@ export function parseBankStatementText(text, filename = "") {
 
       if (!money_in && !money_out) {
         lineBalance = candidateBal;
-        const absCol = restOffset + txnAmt.index;
+        const absCol = restOffset + txnAmt.index + txnAmt.raw.length;
         if (sec.debitCol !== null && sec.creditCol !== null) {
           if (Math.abs(absCol - sec.creditCol) < Math.abs(absCol - sec.debitCol)) money_in = absAmt;
           else money_out = absAmt;
@@ -249,7 +250,7 @@ export function parseBankStatementText(text, filename = "") {
     } else {
       const txnAmt = amts[0];
       const absAmt = Math.abs(txnAmt.val);
-      const absCol = restOffset + txnAmt.index;
+      const absCol = restOffset + txnAmt.index + txnAmt.raw.length;
       if (txnAmt.val < 0) {
         money_out = absAmt;
       } else if (sec.debitCol !== null && sec.creditCol !== null) {
@@ -301,8 +302,8 @@ export function parseBankStatementText(text, filename = "") {
       current = makeSection(secName, secCur);
       const dm = line.match(/(withdrawal|debit|paid out|money out|提取)/i);
       const cm = line.match(/(deposit|credit|paid in|money in|存入)/i);
-      if (dm) current.debitCol = dm.index;
-      if (cm) current.creditCol = cm.index;
+      if (dm) current.debitCol = dm.index + dm[0].length;
+      if (cm) current.creditCol = cm.index + cm[0].length;
       sections.push(current);
       continue;
     }
@@ -369,11 +370,39 @@ export function parseBankStatementText(text, filename = "") {
         }
         continue;
       }
-      // Case B: Continuation memo line for the previous completed transaction (only if section is open)
-      if (current && !current.closed && current.lines.length && !amountsAll.length && trimmed.length <= 90 && !/^[-=_*]{4,}$/.test(trimmed)) {
-        const prev = current.lines[current.lines.length - 1];
-        if ((prev.description || "").length < 160 && !/(current|savings|account|special privileges)/i.test(trimmed)) {
-          prev.description = `${prev.description} ${trimmed}`.trim();
+      // Case B: Same-date additional transaction without repeated date prefix (HSBC Business Direct style!)
+      if (current && !current.closed && current.lastDate && (current.opening_balance !== null || current.debitCol !== null || current.creditCol !== null)) {
+        if (amountsAll.length) {
+          const descSameDate = line.slice(0, amountsAll[0].index).replace(/\s+/g, " ").trim();
+          if (descSameDate && !BF_RE.test(descSameDate) && !CF_RE.test(descSameDate) && !STOP_SECTION_RE.test(descSameDate)) {
+            emitTransaction(current, current.lastDate, descSameDate, amountsAll, line, 0);
+            continue;
+          }
+        } else if (trimmed.length <= 90 && !/^[-=_*]{4,}$/.test(trimmed) && !/(current|savings|account|special privileges)/i.test(trimmed)) {
+          // Look ahead 1–2 lines: if an upcoming undated line has amounts before the next dated/stop line,
+          // this line starts a NEW multi-line transaction on the SAME date (e.g. "004484301924165" -> "LOAN INTEREST 12,932.89")!
+          let startsNewSameDateTxn = false;
+          for (let j = i + 1; j <= Math.min(i + 2, rawLines.length - 1); j++) {
+            const nxt = rawLines[j];
+            const nxtTrim = nxt.trim();
+            if (!nxtTrim) continue;
+            if (STOP_SECTION_RE.test(nxtTrim) || parseLeadingDate(nxt, stmtDate)) break;
+            if (extractTrailingAmounts(nxt).length) {
+              startsNewSameDateTxn = true;
+              break;
+            }
+          }
+          if (startsNewSameDateTxn) {
+            pendingTxn = { date: current.lastDate, description: trimmed };
+            continue;
+          }
+          // Otherwise append as continuation memo for the previous completed transaction
+          if (current.lines.length) {
+            const prev = current.lines[current.lines.length - 1];
+            if ((prev.description || "").length < 160) {
+              prev.description = `${prev.description} ${trimmed}`.trim();
+            }
+          }
         }
       }
       continue;
@@ -390,6 +419,7 @@ export function parseBankStatementText(text, filename = "") {
       sections.push(current);
     }
     const activeSec = current;
+    activeSec.lastDate = lead.date;
 
     const amts = extractTrailingAmounts(lead.rest);
     if (!amts.length) {

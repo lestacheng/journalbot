@@ -299,21 +299,25 @@ export class BatchQueue {
             }
           }
           const secs = Array.isArray(parsed.sections) && parsed.sections.length ? parsed.sections : [{ name: "Main", lines: parsed.lines || [] }];
-          let chosenLines = [];
+          const hasSavingsAcct = Boolean(await this.db.get("SELECT id FROM accounts WHERE client_id=? AND code='1020'", clientId));
+          const byTargetAcct = new Map();
           for (const sec of secs) {
             const sname = String(sec.name || "").toLowerCase();
-            if (secFilter === "current" && !/current|cheque|checking|往來/.test(sname) && secs.length > 1) continue;
-            if (secFilter === "savings" && !/saving|儲蓄/.test(sname) && secs.length > 1) continue;
-            chosenLines = chosenLines.concat(sec.lines || []);
+            const isSavings = /saving|儲蓄/.test(sname);
+            if (secFilter === "current" && isSavings && secs.length > 1 && !hasSavingsAcct) continue;
+            if (secFilter === "savings" && !isSavings && secs.length > 1) continue;
+            const targetAcct = (isSavings && hasSavingsAcct) ? "1020" : bankAccount;
+            const filteredLines = (sec.lines || []).filter((l) => {
+              const d = String(l.date || "").slice(0, 10);
+              return !d || (d >= fy_start && d <= postYeEnd);
+            });
+            if (filteredLines.length) {
+              byTargetAcct.set(targetAcct, (byTargetAcct.get(targetAcct) || []).concat(filteredLines));
+            }
           }
-          // Only import transactions falling within active FY + 1st post-YE cut-off window
-          chosenLines = chosenLines.filter((l) => {
-            const d = String(l.date || "").slice(0, 10);
-            return !d || (d >= fy_start && d <= postYeEnd);
-          });
-          if (chosenLines.length) {
+          for (const [targetAcct, chosenLines] of byTargetAcct.entries()) {
             const imp = await bankrec.addStatementLines(clientId, {
-              bank_account: bankAccount,
+              bank_account: targetAcct,
               lines: chosenLines.map((l) => ({
                 date: l.date,
                 description: l.description || "",
@@ -336,31 +340,38 @@ export class BatchQueue {
 
       if (await this.#isCancelled(id)) return;
 
-      // Phase 2: Chunked Bulk Auto-Bookkeeping (chunks of 20 lines so DB stays responsive)
+      // Phase 2: Chunked Bulk Auto-Bookkeeping across both Current (1010) and Savings (1020)
       await this.#update(id, { completed_steps: completedSteps, current_label: "正在套用銀行規則及預設規則自動入賬…", progress });
       await yieldLoop();
       const auditRules = await getOpsSetting(this.db, `audit_rules:${clientId}`, DEFAULT_AUDIT_RULES);
-      const prev = await previewBulkBankAutoPost(this.ledger, bankrec, rulesEngine, {
-        clientId,
-        bankAccount,
-        auditRules,
-      });
-      const proposals = (prev.proposals || []).filter((p) => {
-        const d = String(p.date || "").slice(0, 10);
-        return !d || (d >= fy_start && d <= fy_end);
-      });
-      const CHUNK = 20;
-      for (let i = 0; i < proposals.length; i += CHUNK) {
+      const bankAcctsToPost = [bankAccount];
+      if (bankAccount !== "1020" && (await this.db.get("SELECT id FROM accounts WHERE client_id=? AND code='1020'", clientId))) {
+        bankAcctsToPost.push("1020");
+      }
+      for (const acctCode of bankAcctsToPost) {
         if (await this.#isCancelled(id)) return;
-        const slice = proposals.slice(i, i + CHUNK);
-        await this.#update(id, {
-          current_label: `正在自動入賬及對賬 (${Math.min(i + slice.length, proposals.length)}/${proposals.length} 筆)…`,
-          progress,
+        const prev = await previewBulkBankAutoPost(this.ledger, bankrec, rulesEngine, {
+          clientId,
+          bankAccount: acctCode,
+          auditRules,
         });
-        const ex = await executeBulkBankAutoPost(this.ledger, bankrec, { clientId, bankAccount, items: slice });
-        progress.auto_posted_count = (progress.auto_posted_count || 0) + Number(ex.posted_count || 0);
-        progress.flagged_count = (progress.flagged_count || 0) + Number(ex.flagged_count || 0);
-        await yieldLoop();
+        const proposals = (prev.proposals || []).filter((p) => {
+          const d = String(p.date || "").slice(0, 10);
+          return !d || (d >= fy_start && d <= fy_end);
+        });
+        const CHUNK = 20;
+        for (let i = 0; i < proposals.length; i += CHUNK) {
+          if (await this.#isCancelled(id)) return;
+          const slice = proposals.slice(i, i + CHUNK);
+          await this.#update(id, {
+            current_label: `正在自動入賬及對賬 [${acctCode}] (${Math.min(i + slice.length, proposals.length)}/${proposals.length} 筆)…`,
+            progress,
+          });
+          const ex = await executeBulkBankAutoPost(this.ledger, bankrec, { clientId, bankAccount: acctCode, items: slice });
+          progress.auto_posted_count = (progress.auto_posted_count || 0) + Number(ex.posted_count || 0);
+          progress.flagged_count = (progress.flagged_count || 0) + Number(ex.flagged_count || 0);
+          await yieldLoop();
+        }
       }
       completedSteps++;
       await this.#update(id, { completed_steps: completedSteps, progress });

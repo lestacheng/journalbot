@@ -4,6 +4,8 @@
 import { fromCents } from "./ledger.js";
 
 const BUILTIN_HK_PATTERNS = [
+  { re: /\b(cr\s+to\s+\d{3}-\d{6}-\d{3}|from\s+\d{3}-\d{6}-\d{3}|internal\s*transfer|inter-?account\s*transfer)\b|內部轉賬/i, dir: "both", preferred: ["1010", "1020"], label: "Internal bank transfer" },
+  { re: /\b(loan\s*repayment|principal\s*repayment)\b|償還貸款/i, dir: "out", preferred: ["2400", "2200", "2000"], label: "Bank loan repayment" },
   { re: /\b(bank\s*charge|service\s*fee|monthly\s*fee|account\s*fee|handling\s*fee|remittance\s*fee|autopay\s*fee|cheque\s*book|sc\s*fee|loan\s*interest|finance\s*charge|overdraft\s*interest)\b|手續費|月費|銀行收費|貸款利息/i, dir: "out", preferred: ["5500", "5300"], label: "Bank charges & loan interest" },
   { re: /\b(credit\s*interest|interest\s*paid|deposit\s*interest|savings\s*interest)\b|存款利息|銀行利息/i, dir: "in", preferred: ["4900", "4000"], label: "Bank interest [TAX_EXEMPT]", taxTag: "[TAX_EXEMPT]" },
   { re: /\b(mpf|aia\s*mpf|manulife\s*mpf|sun\s*life|bct\s*mpf|hsbc\s*mpf)\b|強積金/i, dir: "out", preferred: ["5010", "5000", "5300"], label: "MPF contributions" },
@@ -95,7 +97,7 @@ export function classifyBankLine(line, {
 
   // 3. Built-in HK Bank Heuristics
   for (const pat of BUILTIN_HK_PATTERNS) {
-    if ((pat.dir === "in") !== isIn) continue;
+    if (pat.dir !== "both" && (pat.dir === "in") !== isIn) continue;
     if (pat.re.test(haystack)) {
       const account = pickAccount(pat.preferred, accountMap, isIn ? defaultInAccount : defaultOutAccount);
       const tags = [];
