@@ -643,9 +643,12 @@ export class BatchQueue {
           const rawText = typeof ex === "string" ? ex : String(ex?.text || "");
           const engine = typeof ex === "object" && ex?.engine ? String(ex.engine) : "";
           const structured = typeof ex === "object" && ex?.structured ? ex.structured : null;
-          // Respect the explicit bucket category so date-named invoices in Revenue aren't misclassified as 02_BANKING
+          // Respect the explicit bucket category so date-named invoices in Revenue aren't misclassified as 02_BANKING,
+          // while allowing 05_PAYROLL (IR56B / MPF / Payroll) inside the expenses_payroll bucket.
           const det = classifyDocument({ filename: fileRow.name, text: rawText });
-          const cat = bMeta.default_cat || det?.category || "04_EXPENSE";
+          const cat = (bucketKey === "expenses_payroll" && det?.category === "05_PAYROLL")
+            ? "05_PAYROLL"
+            : (bMeta.default_cat || det?.category || "04_EXPENSE");
           const { analysis, needsReview, exceptions, taxFigures, statMetaPatch } = extractQuickAuditSummary(fileRow.name, rawText, cat, bucketKey, structured);
           if (statMetaPatch && Object.keys(statMetaPatch).length) {
             await saveHkStatPackMeta(this.db, clientId, statMetaPatch).catch(() => {});

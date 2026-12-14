@@ -28,7 +28,8 @@ const VISION_OCR_PROMPT = [
   "Transcribe ALL visible text, dates, vendor/company names, invoice/receipt/credit-note/cheque/BR/CR numbers, currencies, amounts, and tables from this image accurately.",
   "Preserve multi-column tables in clean Markdown table format and keep Traditional Chinese (繁體中文) and English text exactly as shown.",
   "Never guess or invent missing digits; if a word or number is illegible, write [illegible].",
-  'At the very end of your response, add one final line starting with AUDIT_JSON: followed by a valid single-line JSON object summarizing the key audit figures: {"doc_type":"","counterparty":"","doc_no":"","doc_date":"YYYY-MM-DD","currency":"HKD","total_amount":0,"figures":[{"label":"","amount":0,"currency":"HKD"}]} (use numeric values without commas; include total_amount and any key line amounts in figures).',
+  "SPECIAL RULE FOR HONG KONG IRD FORM IR56B / BIR56A: Section 11 amount grids have thin vertical box dividers '|' between single digits and two crossed-out '0|0' cents boxes on the far right (不計「角、分」). NEVER read vertical box borders '|' as the digit '1', NEVER include the two crossed-out cents boxes, NEVER put form counts (like 'No. of IR56B = 2') into monetary figures, label each employee's total with their name and role (e.g. 'Director Salary - LAM TO MAN' or 'Staff Salary - CHEN NGA FAN'), and do not duplicate both line (a) and 總額 when they are identical.",
+  'At the very end of your response, add one final line starting with AUDIT_JSON: followed by a valid single-line JSON object summarizing the key audit figures: {"doc_type":"","counterparty":"","doc_no":"","doc_date":"YYYY-MM-DD","currency":"HKD","total_amount":0,"figures":[{"label":"","amount":0,"currency":"HKD"}]} (use numeric values without commas; include total_amount and key monetary figures only).',
 ].join(" ");
 
 function parseAuditJsonFromVisionText(raw) {

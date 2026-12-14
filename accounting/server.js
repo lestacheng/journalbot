@@ -1173,14 +1173,17 @@ createServer(async (req, res) => {
         "05_PAYROLL": "expenses_payroll",
         "07_PRIOR_YEAR": "prior_audit_tax",
       };
-      const cat = rev.category || "03_REVENUE";
+      const det = classifyDocument({ filename: rev.file_name, text: rawText });
+      const cat = (det?.category === "05_PAYROLL" && (!rev.category || rev.category === "04_EXPENSE" || rev.category === "05_PAYROLL"))
+        ? "05_PAYROLL"
+        : (rev.category || det?.category || "03_REVENUE");
       const bucketKey = catToBucket[cat] || "revenue";
       const { analysis, needsReview, exceptions, taxFigures } = extractQuickAuditSummary(rev.file_name, rawText, cat, bucketKey, structured);
       await ledger.db.run(
         `UPDATE document_analysis_reviews
-         SET analysis=?, needs_review=?, tax_figures=?, exceptions=?, updated_at=NOW()
+         SET analysis=?, category=?, needs_review=?, tax_figures=?, exceptions=?, updated_at=NOW()
          WHERE id=? AND client_id=?`,
-        analysis, needsReview, JSON.stringify(taxFigures), JSON.stringify(exceptions), rev.id, rev.client_id
+        analysis, cat, needsReview, JSON.stringify(taxFigures), JSON.stringify(exceptions), rev.id, rev.client_id
       );
       const updated = await ledger.db.get(
         "SELECT a.*, f.name AS file_name, f.mime AS file_mime, f.size AS file_size FROM document_analysis_reviews a JOIN client_files f ON f.id=a.file_id WHERE a.id=?",
