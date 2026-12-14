@@ -1,6 +1,9 @@
 (() => {
   let settings = null, currentId = '', models = [], activeTab = 'provider';
-  const tabs = () => `<div class="ios-invoice-tabs" style="margin-top:20px">${[['provider','Provider'],['accounting','Accounting'],['crm','CRM'],['doc_prompts','Doc Prompts']].map(([id,label])=>`<button type="button" class="ios-invoice-tab ${activeTab===id?'active':''}" data-ai-section="${id}">${label}</button>`).join('')}</div>`;
+  const tabs = () => {
+    const isTc = typeof language !== 'undefined' && language === 'tc';
+    return `<div class="ios-invoice-tabs" style="margin-top:20px">${[['provider',isTc?'供應商':'Provider'],['ocr',isTc?'OCR 識別引擎':'OCR Engine'],['accounting',isTc?'會計':'Accounting'],['crm','CRM'],['doc_prompts',isTc?'專屬文件指令':'Doc Prompts']].map(([id,label])=>`<button type="button" class="ios-invoice-tab ${activeTab===id?'active':''}" data-ai-section="${id}">${label}</button>`).join('')}</div>`;
+  };
   const body = document.getElementById('booksDialogBody');
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   async function request(path, data) {
@@ -63,6 +66,73 @@
       draw();
     } catch(e){ mount.innerHTML='<p class="bad">'+escape(e.message)+'</p>'; }
   }
-  body.addEventListener('click', e=>{const b=e.target.closest('[data-ai-section]');if(!b)return;activeTab=b.dataset.aiSection;if(activeTab==='provider') display(settings.presets.find(p=>p.id===currentId));else if(activeTab==='doc_prompts') displayDocPrompts();else displayPrompt();});
+  async function displayOcrSettings() {
+    const content = body.querySelector('.admin-content'); if (!content) return;
+    const isTc = typeof language !== 'undefined' && language === 'tc';
+    const L = (tc, en) => (isTc ? tc : en);
+    content.innerHTML = `<h3>AI</h3>${tabs()}<div class="admin-section-title">${L('三層混合文件識別與 Vision LLM OCR 設定', '3-Tier Hybrid Document Extraction & Vision LLM OCR')}</div><p class="admin-settings-help" style="margin:4px 0 12px">${L('非 .pdf / .xlsx / .docx 格式（如 WhatsApp 單據相片 JPG/PNG/WEBP）會優先使用 Vision LLM 精準識別；您亦可自由開關 Tier 1 原生提取，決定是否交由 LLM 處理全部 PDF。', 'All non-.pdf/.xlsx/.docx files (e.g. WhatsApp receipt photos JPG/PNG/WEBP) automatically use Vision LLM OCR. You can also toggle Tier 1 off if you want the Vision LLM to handle all PDFs too.')}</p><div id="aiOcrMount"><p class="hint">${L('載入中…', 'Loading…')}</p></div>`;
+    const mount = content.querySelector('#aiOcrMount');
+    try {
+      const r = await fetch('/books/ocr-settings');
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'Unable to load OCR settings');
+      const s = d.settings || {};
+      const presets = d.presets || [];
+      mount.innerHTML = `
+        <div class="admin-settings-group">
+          <label class="admin-settings-row">
+            <span class="admin-settings-label">${L('Tier 1 — 原生數碼文字提取（.pdf / .xlsx / .docx）', 'Tier 1 — Native Digital Extraction (.pdf / .xlsx / .docx)')}<span class="admin-settings-help">${L('開啟：數碼 PDF、Excel 及 Word 直接提取原生文字（100% 準確、免 Token）；關閉：所有 PDF 均轉為圖片交由 Vision LLM 識別。', 'On: clean digital PDFs, Excel & Word extract natively (100% exact, 0 tokens). Off: all PDFs are rendered and sent to Vision LLM OCR.')}</span></span>
+            <input id="ocrTier1" type="checkbox" ${s.enable_tier1_native !== false ? 'checked' : ''}>
+          </label>
+          <label class="admin-settings-row">
+            <span class="admin-settings-label">${L('Tier 2 — Vision LLM 智能 OCR（圖片及掃描 PDF）', 'Tier 2 — Vision LLM OCR (Images & Scanned PDFs)')}<span class="admin-settings-help">${L('所有非 .pdf / .xlsx / .docx 圖片格式（JPG/PNG/WEBP）及掃描 PDF 自動使用多模態 Vision LLM 辨識繁中、英文及表格。', 'All non-.pdf/.xlsx/.docx images (JPG/PNG/WEBP) and scanned PDFs use Vision LLM for high-accuracy Traditional Chinese, English & tables.')}</span></span>
+            <input id="ocrVision" type="checkbox" ${s.enable_vision_llm !== false ? 'checked' : ''}>
+          </label>
+          <label class="admin-settings-row">
+            <span class="admin-settings-label">${L('Tier 3 — 本地 Tesseract 備援 OCR', 'Tier 3 — Local Tesseract Fallback OCR')}<span class="admin-settings-help">${L('當 Vision LLM 未設定、關閉或連線逾時時自動備援，避免後台批量任務中斷。', 'Fallback when Vision LLM is disabled, unconfigured, or times out so background jobs never stall.')}</span></span>
+            <input id="ocrTesseract" type="checkbox" ${s.enable_tesseract_fallback !== false ? 'checked' : ''}>
+          </label>
+          <label class="admin-settings-row">
+            <span class="admin-settings-label">${L('Vision LLM 模型預設', 'Vision LLM Preset')}<span class="admin-settings-help">${L('留空則自動使用系統預設 AI 模型。', 'Leave default to use your active Default AI preset.')}</span></span>
+            <select id="ocrPreset">
+              <option value="">${L('跟隨系統預設 AI 模型', 'Use Default AI Preset')}</option>
+              ${presets.map(p => `<option value="${escape(p.id)}" ${p.id === (s.preset_id || '') ? 'selected' : ''}>${escape(p.name)} (${escape(p.model)})${p.isDefault ? L(' · 預設', ' · Default') : ''}</option>`).join('')}
+            </select>
+          </label>
+          <label class="admin-settings-row">
+            <span class="admin-settings-label">${L('掃描 PDF 最多識別頁數', 'Max Scanned PDF Pages per File')}<span class="admin-settings-help">${L('每份掃描 PDF 最多轉交 Vision LLM 的頁數（1–20）。', 'Max pages per scanned PDF sent to Vision LLM (1–20).')}</span></span>
+            <input id="ocrMaxPages" type="number" min="1" max="20" value="${Number(s.max_pdf_pages || 6)}" style="width:90px">
+          </label>
+        </div>
+        <div class="admin-settings-actions"><button type="button" class="btn primary" id="ocrSaveBtn">${L('儲存 OCR 設定', 'Save OCR Settings')}</button></div>
+        <p id="ocrStatus" role="status" class="admin-settings-help"></p>
+      `;
+      const saveBtn = mount.querySelector('#ocrSaveBtn');
+      const st = mount.querySelector('#ocrStatus');
+      saveBtn.onclick = async () => {
+        saveBtn.disabled = true;
+        try {
+          const payload = {
+            enable_tier1_native: mount.querySelector('#ocrTier1').checked,
+            enable_vision_llm: mount.querySelector('#ocrVision').checked,
+            enable_tesseract_fallback: mount.querySelector('#ocrTesseract').checked,
+            preset_id: mount.querySelector('#ocrPreset').value,
+            max_pdf_pages: Number(mount.querySelector('#ocrMaxPages').value) || 6,
+          };
+          const res = await fetch('/books/ocr-settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+          const out = await res.json();
+          if (!res.ok) throw new Error(out.error || 'Save failed');
+          st.textContent = L('✅ 已儲存 OCR 引擎設定。', '✅ OCR settings saved.');
+        } catch (err) {
+          st.textContent = err.message || String(err);
+        } finally {
+          saveBtn.disabled = false;
+        }
+      };
+    } catch (e) {
+      mount.innerHTML = '<p class="bad">' + escape(e.message) + '</p>';
+    }
+  }
+  body.addEventListener('click', e=>{const b=e.target.closest('[data-ai-section]');if(!b)return;activeTab=b.dataset.aiSection;if(activeTab==='provider') display(settings.presets.find(p=>p.id===currentId));else if(activeTab==='ocr') displayOcrSettings();else if(activeTab==='doc_prompts') displayDocPrompts();else displayPrompt();});
   body.addEventListener('click', async e => { if (!e.target.closest('[data-admin-tab="AI"]')) return; currentId=''; models=[]; activeTab='provider'; try {settings=await request(''); if(body.querySelector('[data-admin-tab="AI"][aria-selected="true"]')) display();}catch(err){const el=body.querySelector('.admin-content');if(el)el.insertAdjacentHTML('beforeend','<p class="bad">'+escape(err.message)+'</p>');} });
 })();

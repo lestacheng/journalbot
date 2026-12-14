@@ -29,6 +29,7 @@ import { BankRules } from "./bankrules.js";
 import { previewBulkBankAutoPost, executeBulkBankAutoPost } from "./bank-autopost.mjs";
 import { buildClientQueryList, buildQueryListXlsx } from "./client-queries.mjs";
 import { BatchQueue } from "./batch-queue.mjs";
+import { getOcrSettings, saveOcrSettings, extractDocumentTextSmart } from "./vision-ocr.mjs";
 import { sendEmail, sendTestEmail } from "./mailer.mjs";
 
 async function runTesseractOcrAsync(imgPath) {
@@ -120,18 +121,7 @@ const batchQueue = new BatchQueue({
   ledger,
   extractFileText: async (f) => {
     const diskPath = join(fileDir, f.id);
-    const mime = String(f.mime || "").toLowerCase();
-    const lower = String(f.name || "").toLowerCase();
-    if (mime === "application/pdf" || lower.endsWith(".pdf")) {
-      return extractPdfTextWithOcrAsync(diskPath, 6);
-    }
-    if (mime.startsWith("image/") || /\.(png|jpe?g|webp|bmp|tiff?)$/i.test(lower)) {
-      return { text: (await runTesseractOcrAsync(diskPath)) || "" };
-    }
-    if (lower.endsWith(".xlsx")) {
-      return extractXlsxText(diskPath, 40000);
-    }
-    return { text: readFileSync(diskPath, "utf8").slice(0, 80000) };
+    return extractDocumentTextSmart(ledger.db, { diskPath, filename: f.name, mime: f.mime, maxPages: 6 });
   },
 });
 
@@ -840,16 +830,8 @@ createServer(async (req, res) => {
       if (!bucketKey) {
         let extractedText = "";
         try {
-          const lower = name.toLowerCase();
-          if (mime === "application/pdf" || lower.endsWith(".pdf")) {
-            extractedText = (await extractPdfTextWithOcrAsync(diskPath, 2)).text || "";
-          } else if (mime.startsWith("image/") || /\.(png|jpe?g|webp|bmp|tiff?)$/i.test(lower)) {
-            extractedText = (await runTesseractOcrAsync(diskPath)) || "";
-          } else if (lower.endsWith(".xlsx")) {
-            extractedText = extractXlsxText(diskPath, 8000).text || "";
-          } else if (/\.(csv|txt)$/i.test(lower)) {
-            extractedText = readFileSync(diskPath, "utf8").slice(0, 8000);
-          }
+          const ex = await extractDocumentTextSmart(ledger.db, { diskPath, filename: name, mime, maxPages: 2 });
+          extractedText = (ex.text || "").slice(0, 8000);
         } catch {}
 
         const det = classifyDocument({ filename: name, text: extractedText });
@@ -1533,6 +1515,20 @@ createServer(async (req, res) => {
       await logActionAudit(client.id, "bulk_bank_auto_post", actor, `Auto-posted ${result.posted_count} bank line(s) (${result.flagged_count} flagged [待核實], ${result.skipped_count} skipped) on ${bankAccount}`);
       return json(res, 200, result);
     }
+    if (path === "/ocr-settings" && req.method === "GET") {
+      const settings = await getOcrSettings(ledger.db);
+      const presets = await ledger.db.all(
+        'SELECT id, name, provider, model, is_default AS "isDefault" FROM ai_presets ORDER BY is_default DESC, name ASC'
+      );
+      return json(res, 200, { settings, presets });
+    }
+    if (path === "/ocr-settings" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole !== "admin") return json(res, 403, { error: "Admin access required" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const settings = await saveOcrSettings(ledger.db, body);
+      return json(res, 200, { ok: true, settings });
+    }
     if (path === "/doc-prompts" && req.method === "GET") {
       const lang = url.searchParams.get("lang") === "en" ? "en" : "tc";
       const defaults = lang === "en" ? DEFAULT_DOC_PROMPTS : DEFAULT_DOC_PROMPTS_TC;
@@ -1590,40 +1586,14 @@ createServer(async (req, res) => {
       if (!f) return json(res, 404, { error: "File not found" });
       await assertFileAllowed(req, f);
       const diskPath = join(fileDir, f.id);
-      const mime = String(f.mime || "").toLowerCase();
-      const lowerName = String(f.name || "").toLowerCase();
-      const isPdf = mime === "application/pdf" || lowerName.endsWith(".pdf");
-      const isXlsx = mime.includes("spreadsheetml") || lowerName.endsWith(".xlsx");
-      const isImg = mime.startsWith("image/") || /\.(png|jpe?g|webp|tiff?|bmp)$/i.test(lowerName);
-      let pages = 0, text = "", isScanned = true, ocrUsed = false;
-      if (isPdf) {
-        const ex = await extractPdfTextWithOcrAsync(diskPath, 6);
-        pages = ex.pages;
-        text = ex.text.slice(0, 40000);
-        isScanned = ex.isScanned;
-        ocrUsed = ex.ocrUsed;
-      } else if (isImg) {
-        const out = await runTesseractOcrAsync(diskPath);
-        if (out) {
-          pages = 1;
-          text = `--- Image (OCR) ---\n${out}`.slice(0, 40000);
-          ocrUsed = true;
-        }
-      } else if (isXlsx) {
-        try {
-          const x = extractXlsxText(diskPath, 40000);
-          pages = x.pages;
-          text = x.text;
-          isScanned = text.replace(/\s+/g, "").length < 10;
-        } catch { isScanned = true; }
-      } else if (mime.startsWith("text/") || mime === "application/csv" || lowerName.endsWith(".csv")) {
-        text = readFileSync(diskPath, "utf8").slice(0, 40000);
-        pages = 1;
-        isScanned = false;
-      }
+      const ex = await extractDocumentTextSmart(ledger.db, { diskPath, filename: f.name, mime: f.mime, maxPages: 6 });
+      const pages = ex.pages || 0;
+      const text = String(ex.text || "").slice(0, 40000);
+      const isScanned = Boolean(ex.isScanned);
+      const ocrUsed = Boolean(ex.ocrUsed);
       const cls = classifyDocument({ filename: f.name, folderName: f.folder_name || "", text });
       return json(res, 200, {
-        id: f.id, name: f.name, pages, is_scanned: isScanned, ocr_used: ocrUsed, text,
+        id: f.id, name: f.name, pages, is_scanned: isScanned, ocr_used: ocrUsed, ocr_engine: ex.engine || "", text,
         detected_category: cls.category, detection_confidence: cls.confidence, detection_reason: cls.reason,
       });
     }

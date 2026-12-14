@@ -1,0 +1,348 @@
+// 3-Tier Hybrid Document Extraction & Vision LLM OCR Engine
+// Tier 1 (Toggleable): Native digital extraction for .pdf (pdftotext), .xlsx, .docx, .csv, .txt
+// Tier 2 (Toggleable): Vision LLM OCR for ALL non-(.pdf/.xlsx/.docx) image formats + scanned PDFs (or ALL PDFs when Tier 1 is disabled)
+// Tier 3 (Toggleable): Local Tesseract OCR fallback when Vision LLM is disabled, unconfigured, or fails
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { createDecipheriv } from "node:crypto";
+import { readFileSync, readdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { inflateRawSync } from "node:zlib";
+import { getOpsSetting, setOpsSetting } from "./ops-scheduler.mjs";
+import { extractXlsxText } from "./doc-prompts.mjs";
+
+const execFileAsync = promisify(execFile);
+
+export const OCR_SETTINGS_KEY = "ocr_settings";
+export const DEFAULT_OCR_SETTINGS = {
+  enable_tier1_native: true,
+  enable_vision_llm: true,
+  enable_tesseract_fallback: true,
+  preset_id: "",
+  max_pdf_pages: 6,
+};
+
+const VISION_OCR_PROMPT = [
+  "You are an expert Hong Kong CPA document OCR transcription engine.",
+  "Transcribe ALL visible text, dates, vendor/company names, invoice/receipt/cheque/BR/CR numbers, currencies, amounts, and tables from this image accurately.",
+  "Preserve multi-column tables in clean Markdown table format and keep Traditional Chinese (繁體中文) and English text exactly as shown.",
+  "Never guess or invent missing digits; if a word or number is illegible, write [illegible]. Output only the transcribed document content.",
+].join(" ");
+
+export async function getOcrSettings(db) {
+  const saved = await getOpsSetting(db, OCR_SETTINGS_KEY, DEFAULT_OCR_SETTINGS);
+  return { ...DEFAULT_OCR_SETTINGS, ...(saved && typeof saved === "object" ? saved : {}) };
+}
+
+export async function saveOcrSettings(db, patch = {}) {
+  const cur = await getOcrSettings(db);
+  const next = {
+    enable_tier1_native: patch.enable_tier1_native !== undefined ? Boolean(patch.enable_tier1_native) : cur.enable_tier1_native,
+    enable_vision_llm: patch.enable_vision_llm !== undefined ? Boolean(patch.enable_vision_llm) : cur.enable_vision_llm,
+    enable_tesseract_fallback: patch.enable_tesseract_fallback !== undefined ? Boolean(patch.enable_tesseract_fallback) : cur.enable_tesseract_fallback,
+    preset_id: patch.preset_id !== undefined ? String(patch.preset_id || "").trim() : cur.preset_id,
+    max_pdf_pages: patch.max_pdf_pages !== undefined ? Math.max(1, Math.min(20, Number(patch.max_pdf_pages) || 6)) : cur.max_pdf_pages,
+  };
+  await setOpsSetting(db, OCR_SETTINGS_KEY, next);
+  return next;
+}
+
+/**
+ * Pure-Node .docx text extractor (reads word/document.xml from ZIP archive).
+ */
+export function extractDocxText(diskPath, maxChars = 40000) {
+  try {
+    const buf = readFileSync(diskPath);
+    let eocd = -1;
+    for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
+      if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) return { text: "", pages: 0 };
+    const cdSize = buf.readUInt32LE(eocd + 12);
+    const cdOffset = buf.readUInt32LE(eocd + 16);
+    let pos = cdOffset;
+    while (pos < cdOffset + cdSize) {
+      if (buf.readUInt32LE(pos) !== 0x02014b50) break;
+      const method = buf.readUInt16LE(pos + 10);
+      const compSize = buf.readUInt32LE(pos + 20);
+      const nameLen = buf.readUInt16LE(pos + 28);
+      const extraLen = buf.readUInt16LE(pos + 30);
+      const commentLen = buf.readUInt16LE(pos + 32);
+      const localOffset = buf.readUInt32LE(pos + 42);
+      const entryName = buf.subarray(pos + 46, pos + 46 + nameLen).toString("utf8");
+      pos += 46 + nameLen + extraLen + commentLen;
+      if (entryName === "word/document.xml") {
+        const lNameLen = buf.readUInt16LE(localOffset + 26);
+        const lExtraLen = buf.readUInt16LE(localOffset + 28);
+        const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+        const raw = buf.subarray(dataStart, dataStart + compSize);
+        const xml = (method === 8 ? inflateRawSync(raw) : raw).toString("utf8");
+        const plain = xml
+          .replace(/<\/w:p>/g, "\n")
+          .replace(/<\/w:tr>/g, "\n")
+          .replace(/<\/w:tc>/g, "\t")
+          .replace(/<[^>]+>/g, "")
+          .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+          .replace(/\n{3,}/g, "\n\n")
+          .trim()
+          .slice(0, maxChars);
+        return { text: plain, pages: 1 };
+      }
+    }
+  } catch {}
+  return { text: "", pages: 0 };
+}
+
+function decryptPresetSecret(encoded) {
+  const keyPath = process.env.JOURNALBOT_AI_SECRET_KEY || "/data/journalbot/ai-settings.key";
+  const encryptionKey = readFileSync(keyPath);
+  const data = Buffer.from(encoded, "base64");
+  const decipher = createDecipheriv("aes-256-gcm", encryptionKey, data.subarray(0, 12));
+  decipher.setAuthTag(data.subarray(12, 28));
+  return Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString("utf8");
+}
+
+async function resolveVisionPreset(db, preferredPresetId = "") {
+  let row = null;
+  if (preferredPresetId) {
+    row = await db.get("SELECT * FROM ai_presets WHERE id=?", preferredPresetId);
+  }
+  if (!row) {
+    row = await db.get("SELECT * FROM ai_presets ORDER BY is_default DESC, name ASC LIMIT 1");
+  }
+  if (!row || !row.secret || !row.model || !row.base_url) return null;
+  const apiKey = decryptPresetSecret(row.secret);
+  if (!apiKey) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    provider: String(row.provider || "openai"),
+    baseUrl: String(row.base_url || "").replace(/\/+$/, ""),
+    model: String(row.model || ""),
+    apiKey,
+  };
+}
+
+/**
+ * Call the configured Vision LLM with one base64 image buffer and return transcribed text.
+ */
+async function callVisionLlmOnImage(preset, imgBuf, mimeType = "image/jpeg", pageHint = "") {
+  const b64 = imgBuf.toString("base64");
+  const prompt = pageHint ? `${VISION_OCR_PROMPT}\n(${pageHint})` : VISION_OCR_PROMPT;
+  const timeout = AbortSignal.timeout(45000);
+
+  if (preset.provider === "anthropic" || preset.provider === "anthropic_compatible") {
+    const r = await fetch(`${preset.baseUrl}/messages`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": preset.apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model: preset.model,
+        max_tokens: 2048,
+        messages: [{
+          role: "user",
+          content: [
+            { type: "image", source: { type: "base64", media_type: mimeType, data: b64 } },
+            { type: "text", text: prompt },
+          ],
+        }],
+      }),
+      signal: timeout,
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d?.error?.message || `Anthropic HTTP ${r.status}`);
+    return (d.content || []).map((c) => c.text || "").join("\n").trim();
+  }
+
+  if (preset.provider === "gemini") {
+    const endpoint = `${preset.baseUrl}/models/${encodeURIComponent(preset.model)}:generateContent`;
+    const r = await fetch(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": preset.apiKey },
+      body: JSON.stringify({
+        contents: [{
+          parts: [
+            { inline_data: { mime_type: mimeType, data: b64 } },
+            { text: prompt },
+          ],
+        }],
+      }),
+      signal: timeout,
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d?.error?.message || `Gemini HTTP ${r.status}`);
+    return (d.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("\n").trim();
+  }
+
+  // OpenAI-compatible chat/completions (OpenAI, MiMo, OpenRouter, Qwen, Kimi, Zhipu, DeepSeek, Groq, etc.)
+  const r = await fetch(`${preset.baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${preset.apiKey}`,
+    },
+    body: JSON.stringify({
+      model: preset.model,
+      temperature: 0,
+      max_tokens: 2048,
+      messages: [{
+        role: "user",
+        content: [
+          { type: "text", text: prompt },
+          { type: "image_url", image_url: { url: `data:${mimeType};base64,${b64}` } },
+        ],
+      }],
+    }),
+    signal: timeout,
+  });
+  const d = await r.json();
+  if (!r.ok) throw new Error(d?.error?.message || `Vision LLM HTTP ${r.status}`);
+  return String(d.choices?.[0]?.message?.content || "").trim();
+}
+
+export async function runTesseractAsync(imgPath) {
+  for (const lang of ["chi_tra+eng", "eng"]) {
+    try {
+      const { stdout } = await execFileAsync("tesseract", [imgPath, "stdout", "-l", lang, "--psm", "6"], {
+        encoding: "utf8",
+        timeout: 25000,
+        maxBuffer: 5 * 1024 * 1024,
+      });
+      if (String(stdout || "").trim()) return String(stdout).trim();
+    } catch {}
+  }
+  return "";
+}
+
+async function renderPdfToJpegs(diskPath, maxPages = 6) {
+  const tmpDir = mkdtempSync(join(tmpdir(), "jb-vocr-"));
+  try {
+    await execFileAsync("pdftoppm", ["-jpeg", "-r", "130", "-f", "1", "-l", String(maxPages), diskPath, join(tmpDir, "p")], { timeout: 30000 });
+    const imgs = readdirSync(tmpDir).filter((x) => /\.jpe?g$/i.test(x)).sort();
+    const buffers = imgs.map((img) => ({ name: img, path: join(tmpDir, img), buf: readFileSync(join(tmpDir, img)) }));
+    return { tmpDir, buffers };
+  } catch (e) {
+    try { rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+    throw e;
+  }
+}
+
+/**
+ * Unified 3-Tier Smart Document Text Extractor.
+ * - Native formats (.pdf, .xlsx, .docx, .csv, .txt) use Tier 1 when enable_tier1_native is ON.
+ * - All other formats (images: .jpg/.png/.webp/etc.) and scanned PDFs (or ALL PDFs if Tier 1 is OFF)
+ *   use Tier 2 Vision LLM OCR when enable_vision_llm is ON, falling back to Tier 3 Tesseract if enabled.
+ */
+export async function extractDocumentTextSmart(db, { diskPath, filename = "", mime = "", maxPages } = {}) {
+  const cfg = await getOcrSettings(db);
+  const limitPages = Number(maxPages || cfg.max_pdf_pages || 6);
+  const lower = String(filename || "").toLowerCase();
+  const mimeL = String(mime || "").toLowerCase();
+
+  const isPdf = mimeL === "application/pdf" || lower.endsWith(".pdf");
+  const isXlsx = mimeL.includes("spreadsheetml") || lower.endsWith(".xlsx");
+  const isDocx = mimeL.includes("wordprocessingml") || lower.endsWith(".docx");
+  const isPlain = mimeL.startsWith("text/") || mimeL === "application/csv" || /\.(csv|txt)$/i.test(lower);
+
+  // Structured non-PDF digital formats (.xlsx, .docx, .csv, .txt)
+  if (isXlsx) {
+    const x = extractXlsxText(diskPath, 40000);
+    return { text: x.text || "", pages: x.pages || 1, isScanned: (x.text || "").replace(/\s+/g, "").length < 10, ocrUsed: false, engine: "tier1_xlsx" };
+  }
+  if (isDocx) {
+    const d = extractDocxText(diskPath, 40000);
+    return { text: d.text || "", pages: d.pages || 1, isScanned: (d.text || "").replace(/\s+/g, "").length < 10, ocrUsed: false, engine: "tier1_docx" };
+  }
+  if (isPlain) {
+    const t = readFileSync(diskPath, "utf8").slice(0, 40000);
+    return { text: t, pages: 1, isScanned: false, ocrUsed: false, engine: "tier1_text" };
+  }
+
+  // PDF files: Tier 1 pdftotext first (if enabled), else Vision LLM OCR -> Tesseract fallback
+  if (isPdf) {
+    let pages = 0;
+    let text = "";
+    if (cfg.enable_tier1_native) {
+      try {
+        const { stdout } = await execFileAsync("pdftotext", ["-layout", diskPath, "-"], { encoding: "utf8", timeout: 15000, maxBuffer: 5 * 1024 * 1024 });
+        const p = String(stdout || "").split("\f").map((x) => x.trim()).filter(Boolean);
+        pages = p.length;
+        text = p.map((body, i) => `--- Page ${i + 1} ---\n${body}`).join("\n\n");
+        if (text.replace(/\s+/g, "").length >= 40) {
+          return { text, pages, isScanned: false, ocrUsed: false, engine: "tier1_pdftotext" };
+        }
+      } catch {}
+    }
+
+    // Scanned PDF OR Tier 1 disabled -> render to JPEG pages and run Tier 2 Vision LLM (fallback Tier 3 Tesseract)
+    let rendered = null;
+    try {
+      rendered = await renderPdfToJpegs(diskPath, limitPages);
+      const imgs = rendered.buffers;
+      pages = Math.max(pages, imgs.length);
+
+      if (cfg.enable_vision_llm && imgs.length) {
+        try {
+          const preset = await resolveVisionPreset(db, cfg.preset_id);
+          if (preset) {
+            const parts = [];
+            for (let i = 0; i < imgs.length; i++) {
+              const out = await callVisionLlmOnImage(preset, imgs[i].buf, "image/jpeg", `PDF Page ${i + 1} of ${imgs.length}: ${filename}`);
+              if (out) parts.push(`--- Page ${i + 1} (Vision LLM OCR) ---\n${out}`);
+            }
+            if (parts.length) {
+              return { text: parts.join("\n\n").slice(0, 40000), pages, isScanned: true, ocrUsed: true, engine: `tier2_vision_llm:${preset.model}` };
+            }
+          }
+        } catch {}
+      }
+
+      if (cfg.enable_tesseract_fallback && imgs.length) {
+        const parts = [];
+        for (let i = 0; i < imgs.length; i++) {
+          const out = await runTesseractAsync(imgs[i].path);
+          if (out) parts.push(`--- Page ${i + 1} (Tesseract OCR) ---\n${out}`);
+        }
+        if (parts.length) {
+          return { text: parts.join("\n\n").slice(0, 40000), pages, isScanned: true, ocrUsed: true, engine: "tier3_tesseract" };
+        }
+      }
+    } catch {} finally {
+      if (rendered?.tmpDir) {
+        try { rmSync(rendered.tmpDir, { recursive: true, force: true }); } catch {}
+      }
+    }
+    return { text, pages, isScanned: true, ocrUsed: false, engine: "none" };
+  }
+
+  // ALL OTHER FORMATS (images: .jpg, .jpeg, .png, .webp, .bmp, .tif, etc.) -> Tier 2 Vision LLM OCR first!
+  const imgMime = mimeL.startsWith("image/")
+    ? mimeL
+    : lower.endsWith(".png") ? "image/png" : lower.endsWith(".webp") ? "image/webp" : "image/jpeg";
+
+  if (cfg.enable_vision_llm) {
+    try {
+      const preset = await resolveVisionPreset(db, cfg.preset_id);
+      if (preset) {
+        const imgBuf = readFileSync(diskPath);
+        const out = await callVisionLlmOnImage(preset, imgBuf, imgMime, `Image document: ${filename}`);
+        if (out) {
+          return { text: `--- Image (Vision LLM OCR) ---\n${out}`.slice(0, 40000), pages: 1, isScanned: true, ocrUsed: true, engine: `tier2_vision_llm:${preset.model}` };
+        }
+      }
+    } catch {}
+  }
+
+  if (cfg.enable_tesseract_fallback) {
+    const out = await runTesseractAsync(diskPath);
+    if (out) {
+      return { text: `--- Image (Tesseract OCR) ---\n${out}`.slice(0, 40000), pages: 1, isScanned: true, ocrUsed: true, engine: "tier3_tesseract" };
+    }
+  }
+
+  return { text: "", pages: 1, isScanned: true, ocrUsed: false, engine: "none" };
+}
