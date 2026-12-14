@@ -46,6 +46,10 @@
       .jb-su-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--border, #e5e7eb); border-radius: 10px; background: var(--card, #fff); flex-wrap: wrap; transition: border-color .15s, background .15s; }
       .jb-su-item.clickable:hover { border-color: var(--accent, #2563eb); background: color-mix(in srgb, var(--accent, #2563eb) 3%, var(--card, #fff)); }
       .jb-su-item-info { min-width: 0; flex: 1; }
+      .jb-su-item-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+      .jb-su-del-btn { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--border, #e2e8f0); background: transparent; color: var(--muted, #64748b); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background .15s, color .15s, border-color .15s; padding: 0; }
+      .jb-su-del-btn:hover { background: #fef2f2; color: #dc2626; border-color: #fecaca; }
+      .jb-su-del-btn:disabled { opacity: .45; cursor: wait; }
       .jb-su-item-name { font-size: 13px; font-weight: 600; word-break: break-all; }
       .jb-su-file-btn { background: none; border: 0; padding: 0; margin: 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--fg, #0f172a); cursor: pointer; text-align: left; word-break: break-all; }
       .jb-su-file-btn:hover { color: var(--accent, #2563eb); text-decoration: underline; }
@@ -153,10 +157,7 @@
       overlay.innerHTML = `
         <div class="jb-su-dlg" role="dialog" aria-modal="true">
           <div class="jb-su-head">
-            <div>
-              <h3>${esc(L("智能上載及自動分類審計文件", "Smart Document Upload & Auto-Classification"))}</h3>
-              <p>${esc(L("左側檢視 5 大文件類別，右側一次拖放所有 PDF、圖片或 Excel，系統會自動識別文件類型並歸類至對應資料夾。", "View the 5 PBC categories on the left; drag & drop mixed PDFs, images, or Excel files on the right for automatic AI classification."))}</p>
-            </div>
+            <h3>${esc(L("智能上載及自動分類審計文件", "Smart Document Upload & Auto-Classification"))}</h3>
             <button type="button" class="btn small" id="jbSuCloseTop">${esc(L("關閉", "Close"))}</button>
           </div>
 
@@ -216,9 +217,12 @@
                                     <button type="button" class="jb-su-file-btn" style="font-size:11.5px;font-weight:500;color:var(--accent,#2563eb)" data-su-preview-id="${esc(f.file_id)}" data-su-preview-name="${esc(f.name)}">${esc(L("檢視檔案", "View"))}</button>
                                   </div>
                                 </div>
-                                <select class="jb-su-existing-recat" data-fid="${esc(f.file_id)}" data-old-bucket="${esc(selectedMode)}" style="font-size:12px;height:30px;border-radius:8px;padding:0 8px">
-                                  ${BUCKETS.map((b) => `<option value="${esc(b.key)}"${b.key === selectedMode ? " selected" : ""}>${esc(isTc() ? b.tc : b.en)}</option>`).join("")}
-                                </select>
+                                <div class="jb-su-item-actions">
+                                  <select class="jb-su-existing-recat" data-fid="${esc(f.file_id)}" data-old-bucket="${esc(selectedMode)}" style="font-size:12px;height:30px;border-radius:8px;padding:0 8px">
+                                    ${BUCKETS.map((b) => `<option value="${esc(b.key)}"${b.key === selectedMode ? " selected" : ""}>${esc(isTc() ? b.tc : b.en)}</option>`).join("")}
+                                  </select>
+                                  <button type="button" class="jb-su-del-btn" data-su-del-id="${esc(f.file_id)}" data-su-del-bucket="${esc(selectedMode)}" title="${esc(L("刪除檔案", "Delete file"))}" aria-label="${esc(L("刪除檔案", "Delete file"))}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
+                                </div>
                               </div>
                             `).join("")
                           : `<p class="muted" style="font-size:12.5px;margin:4px 0">${esc(L("此類別目前尚未有檔案。您可以直接拖放檔案到上方區域上載。", "No files in this category yet. Drag & drop files above to upload."))}</p>`}
@@ -247,9 +251,12 @@
                             </div>
                           </div>
                           ${it.state === "done" ? `
-                            <select class="jb-su-recat" data-idx="${idx}" style="font-size:12px;height:30px;border-radius:8px;padding:0 8px">
-                              ${BUCKETS.map((b) => `<option value="${esc(b.key)}"${b.key === it.bucket_key ? " selected" : ""}>${esc(isTc() ? b.tc : b.en)}</option>`).join("")}
-                            </select>
+                            <div class="jb-su-item-actions">
+                              <select class="jb-su-recat" data-idx="${idx}" style="font-size:12px;height:30px;border-radius:8px;padding:0 8px">
+                                ${BUCKETS.map((b) => `<option value="${esc(b.key)}"${b.key === it.bucket_key ? " selected" : ""}>${esc(isTc() ? b.tc : b.en)}</option>`).join("")}
+                              </select>
+                              <button type="button" class="jb-su-del-btn" data-su-del-id="${esc(it.id)}" data-su-del-bucket="${esc(it.bucket_key)}" title="${esc(L("刪除檔案", "Delete file"))}" aria-label="${esc(L("刪除檔案", "Delete file"))}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
+                            </div>
                           ` : ""}
                         </div>
                       `).join("")
@@ -287,6 +294,43 @@
       });
       overlay.querySelectorAll("[data-su-preview-id]").forEach((btn) => {
         btn.onclick = () => openFilePreviewModal(btn.dataset.suPreviewId, btn.dataset.suPreviewName);
+      });
+
+      overlay.querySelectorAll("[data-su-del-id]").forEach((btn) => {
+        btn.onclick = async () => {
+          const fid = btn.dataset.suDelId;
+          const bKey = btn.dataset.suDelBucket || "";
+          if (!fid) return;
+          btn.disabled = true;
+          try {
+            const r = await fetch("/books/files/" + encodeURIComponent(fid) + "?unlink=1", { method: "DELETE" });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(d.error || "Delete failed");
+            // Remove from local bucket list & uploadedItems immediately
+            for (const k of Object.keys(bucketFiles)) {
+              const before = (bucketFiles[k] || []).length;
+              bucketFiles[k] = (bucketFiles[k] || []).filter((f) => String(f.file_id) !== String(fid));
+              if (bucketFiles[k].length !== before) {
+                bucketCounts[k] = bucketFiles[k].length;
+                if (bucketCounts[k] === 0 && bucketStatuses[k] !== "verified" && bucketStatuses[k] !== "waived") {
+                  bucketStatuses[k] = "missing";
+                }
+              }
+            }
+            if (bKey && bucketFiles[bKey]) {
+              bucketCounts[bKey] = bucketFiles[bKey].length;
+            }
+            for (let i = uploadedItems.length - 1; i >= 0; i--) {
+              if (String(uploadedItems[i].id) === String(fid)) uploadedItems.splice(i, 1);
+            }
+            didMutate = true;
+            if (typeof showNotice === "function") showNotice(L("已刪除檔案", "File deleted"), true);
+            render();
+          } catch (e) {
+            btn.disabled = false;
+            if (typeof showNotice === "function") showNotice(e.message || String(e), false);
+          }
+        };
       });
 
       const handleFiles = async (fileList) => {

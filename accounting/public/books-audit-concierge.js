@@ -96,6 +96,8 @@
     const computeMetrics = ({ pbc, queries, pack }) => {
       const buckets = pbc.buckets || [];
       const missingBuckets = buckets.filter((b) => b.status === "missing" || b.status === "uploaded" || b.status === "partial");
+      const unUploadedBuckets = buckets.filter((b) => b.status === "missing");
+      const allRequiredUploaded = unUploadedBuckets.length === 0;
       const bcSum = pbc.bank_continuity?.summary || {};
       const missingMonths = (pbc.bank_continuity?.accounts?.[0]?.timeline || []).filter((m) => m.status === "missing").map((m) => m.ym);
       const openQueries = Number(queries.summary?.open_count || 0);
@@ -119,7 +121,7 @@
       const docxHref = "/books/hk-statpack/docx?" + new URLSearchParams({ client, from: period.from, to: period.to }).toString();
       const pdfHref = "/books/hk-statpack/pdf?" + new URLSearchParams({ client, from: period.from, to: period.to }).toString();
       const xlsxHref = "/books/client-queries/xlsx?" + new URLSearchParams({ client, lang: isTc() ? "tc" : "en" }).toString();
-      return { buckets, missingBuckets, missingMonths, openQueries, pfs, period, stage1Done, stage2Done, stage4Done, steps, firstPendingIdx, docxHref, pdfHref, xlsxHref };
+      return { buckets, missingBuckets, unUploadedBuckets, allRequiredUploaded, missingMonths, openQueries, pfs, period, stage1Done, stage2Done, stage4Done, steps, firstPendingIdx, docxHref, pdfHref, xlsxHref };
     };
 
     const renderChipsHtml = (buckets) => `<div class="jb-con-buckets">${buckets.map((b) => {
@@ -173,22 +175,42 @@
             state = await fetchConciergeState(client);
             const m = computeMetrics(state);
             paintHeaderAndStepper(m);
-            typingTurn.querySelector(".jb-con-bubble").innerHTML = `
-              <div>${esc(doneFiles.length
-                ? L(
-                    `收到！我已經幫您把這 ${doneFiles.length} 份文件自動分類並存檔好 ✅ 接下來，點擊下方「🚀 一鍵自動處理」，我就會幫您解析銀行月結單並自動完成對賬入數！`,
-                    `Got them! I've auto-classified and filed all ${doneFiles.length} file(s) ✅ Next, click "🚀 One-Click Auto-Process" and I'll import your bank statements and book them automatically!`
-                  )
-                : L(
-                    "已為您更新文件分類與審計清單 ✅ 接下來可以點擊「🚀 一鍵自動處理」開始處理！",
-                    "Updated your document categories & checklist ✅ Click \"🚀 One-Click Auto-Process\" when ready!"
-                  ))}</div>
-              ${renderChipsHtml(m.buckets)}
-              <div class="jb-con-acts">
-                <button type="button" class="btn small primary" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>
-                <button type="button" class="btn small" data-con-action="upload">${esc(L("📎 繼續補交文件", "📎 Upload More"))}</button>
-              </div>
-            `;
+            const unUpNames = m.unUploadedBuckets.map((b) => (isTc() ? b.title_tc.replace(/^\d+\.\s*/, "").replace(/\s*\([^)]*\)$/, "") : b.title_en.replace(/^\d+\.\s*/, ""))).join("、");
+            if (!m.allRequiredUploaded) {
+              typingTurn.querySelector(".jb-con-bubble").innerHTML = `
+                <div>${esc(doneFiles.length
+                  ? L(
+                      `收到！已將這 ${doneFiles.length} 份文件自動分類存檔 ✅ 不過經核對，目前仍欠交以下必備類別：${unUpNames}。請先補齊全部必備文件後，再點擊「下一步 →」進行一鍵自動處理！`,
+                      `Got them! Filed ${doneFiles.length} file(s) ✅ However, required categories are still missing: ${unUpNames}. Please upload all required documents first, then click "Next →" to proceed.`
+                    )
+                  : L(
+                      `已為您更新文件清單。目前仍欠交以下必備類別：${unUpNames}，請補交後再點擊「下一步 →」。`,
+                      `Checklist updated. Still missing required categories: ${unUpNames}. Please upload them before proceeding.`
+                    ))}</div>
+                ${renderChipsHtml(m.buckets)}
+                <div class="jb-con-acts">
+                  <button type="button" class="btn small primary" data-con-action="upload">${esc(L("📎 補交欠缺文件", "📎 Upload Missing Docs"))}</button>
+                  <button type="button" class="btn small" data-con-action="next">${esc(L("下一步 →", "Next →"))}</button>
+                </div>
+              `;
+            } else {
+              typingTurn.querySelector(".jb-con-bubble").innerHTML = `
+                <div>${esc(doneFiles.length
+                  ? L(
+                      `收到！已將這 ${doneFiles.length} 份文件自動分類存檔，全部 5 大必備審計文件類別已齊全 ✅ 接下來點擊下方「🚀 一鍵自動處理」，我就會幫您解析銀行月結單並自動完成對賬入數！`,
+                      `Got them! Filed ${doneFiles.length} file(s) and all 5 required audit categories are now complete ✅ Click "🚀 One-Click Auto-Process" to import bank statements and book them automatically!`
+                    )
+                  : L(
+                      "已為您更新審計清單，全部 5 大必備文件類別已齊全 ✅ 接下來可以點擊「🚀 一鍵自動處理」開始處理！",
+                      "Checklist updated — all 5 required categories are complete ✅ Click \"🚀 One-Click Auto-Process\" when ready!"
+                    ))}</div>
+                ${renderChipsHtml(m.buckets)}
+                <div class="jb-con-acts">
+                  <button type="button" class="btn small primary" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>
+                  <button type="button" class="btn small" data-con-action="upload">${esc(L("📎 補充其他文件", "📎 Upload More"))}</button>
+                </div>
+              `;
+            }
             wireFeedActions(typingTurn);
           } catch (e) {
             typingTurn.querySelector(".jb-con-bubble").innerHTML = `<span class="bad">${esc(e.message || String(e))}</span>`;
@@ -321,19 +343,49 @@
       if (typeof onAskAi === "function") onAskAi(askPrompt);
     };
 
-    const nextStepFlow = () => {
-      appendTurn("user", esc(L("先用現有檔案繼續下一步", "Continue to next step with current files")));
-      const nextTurn = appendTurn("ai", `
-        <div>${esc(L(
-          "沒問題！即使尚未上載全部文件，我也可以先根據現有檔案為您開始處理。點擊下方「🚀 一鍵自動處理」，我就會幫您解析銀行月結單、自動對賬入數並生成初步報表，其餘檔案可隨時再補交！",
-          "No problem! I can start processing with the files you've uploaded so far. Click \"🚀 One-Click Auto-Process\" below to import bank statements, auto-book transactions, and generate a draft report — you can upload remaining docs anytime!"
-        ))}</div>
-        <div class="jb-con-acts">
-          <button type="button" class="btn small primary" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>
-          <button type="button" class="btn small" data-con-action="upload">${esc(L("📎 補交文件", "📎 Upload More"))}</button>
-        </div>
-      `);
-      wireFeedActions(nextTurn);
+    const nextStepFlow = async () => {
+      appendTurn("user", esc(L("下一步：請檢查文件是否齊全", "Next: Please check if all required docs are uploaded")));
+      const reviewTurn = appendTurn("ai", `<span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(L("正在核對您已上載的 5 大類審計文件…", "Reviewing your uploaded audit documents…"))}`);
+      try {
+        state = await fetchConciergeState(client);
+        const m = computeMetrics(state);
+        paintHeaderAndStepper(m);
+        if (!m.allRequiredUploaded) {
+          const unUpNames = m.unUploadedBuckets.map((b) => (isTc() ? b.title_tc.replace(/^\d+\.\s*/, "").replace(/\s*\([^)]*\)$/, "") : b.title_en.replace(/^\d+\.\s*/, ""))).join("、");
+          const moNote = m.missingMonths.length
+            ? L(`（另提醒：銀行月結單尚欠 ${m.missingMonths.length} 個月，如 ${m.missingMonths.slice(0, 3).join("、")}${m.missingMonths.length > 3 ? " 等" : ""}）`, ` (Note: ${m.missingMonths.length} bank months still missing, e.g. ${m.missingMonths.slice(0, 3).join(", ")})`)
+            : "";
+          reviewTurn.querySelector(".jb-con-bubble").innerHTML = `
+            <div>${esc(L(
+              `經核對，目前尚欠以下必備文件類別：${unUpNames}${moNote}。請先補齊所有必備文件，齊全後再點擊「下一步 →」，即可進入「🚀 一鍵自動處理」！`,
+              `After reviewing your folder, required categories are still missing: ${unUpNames}${moNote}. Please upload all required documents first, then click "Next →" to unlock "🚀 One-Click Auto-Process"!`
+            ))}</div>
+            ${renderChipsHtml(m.buckets)}
+            <div class="jb-con-acts">
+              <button type="button" class="btn small primary" data-con-action="upload">${esc(L("📎 補交欠缺文件", "📎 Upload Missing Docs"))}</button>
+              <button type="button" class="btn small" data-con-action="next">${esc(L("🔄 重新檢查", "🔄 Re-check"))}</button>
+            </div>
+          `;
+        } else {
+          const moNote = m.missingMonths.length
+            ? L(`（註：銀行月結單尚有 ${m.missingMonths.length} 個月未齊，處理後仍可隨時補交）`, ` (Note: ${m.missingMonths.length} bank months not yet detected — you can upload them anytime)`)
+            : "";
+          reviewTurn.querySelector(".jb-con-bubble").innerHTML = `
+            <div>${esc(L(
+              `✅ 核對完成！全部 5 大必備審計文件類別均已上載齊全${moNote}。請點擊下方「🚀 一鍵自動處理」，我就會幫您解析銀行月結單、自動對賬入數並生成初版審計報表！`,
+              `✅ Review passed! All 5 required audit document categories have been uploaded${moNote}. Click "🚀 One-Click Auto-Process" below to parse bank statements, auto-book transactions, and generate your draft audit report!`
+            ))}</div>
+            ${renderChipsHtml(m.buckets)}
+            <div class="jb-con-acts">
+              <button type="button" class="btn small primary" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>
+              <button type="button" class="btn small" data-con-action="upload">${esc(L("📎 補充其他文件", "📎 Upload More"))}</button>
+            </div>
+          `;
+        }
+        wireFeedActions(reviewTurn);
+      } catch (e) {
+        reviewTurn.querySelector(".jb-con-bubble").innerHTML = `<span class="bad">${esc(e.message || String(e))}</span>`;
+      }
     };
 
     const wireFeedActions = (scope) => {
