@@ -124,6 +124,7 @@ const batchQueue = new BatchQueue({
     return extractDocumentTextSmart(ledger.db, { diskPath, filename: f.name, mime: f.mime, maxPages: 6 });
   },
 });
+batchQueue.recoverInterruptedJobs().catch((e) => console.error("[batchQueue] recover failed:", e?.message || e));
 
 async function ensureSubfolderChain(db, clientId, rootFolderId, rawSubpath) {
   const parts = String(rawSubpath || "")

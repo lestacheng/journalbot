@@ -187,6 +187,15 @@ export class BatchQueue {
     return this.getJob(id);
   }
 
+  async recoverInterruptedJobs() {
+    const res = await this.db.run(
+      "UPDATE ai_batch_jobs SET status='queued', current_label='系統重啟後自動從斷點續傳…' WHERE status='running'"
+    );
+    const pending = await this.db.get("SELECT id FROM ai_batch_jobs WHERE status='queued' LIMIT 1");
+    if (pending) this.#kick();
+    return Number(res?.changes || 0);
+  }
+
   #kick() {
     if (this.running) return;
     this.running = true;
@@ -497,34 +506,68 @@ export class BatchQueue {
 
       progress.files_total = inFyFiles.length;
       progress.files_processed = 0;
+      progress.files_skipped_existing = 0;
       progress.reviews_created = 0;
       progress.skipped_out_of_fy_count = skippedOutOfFy;
+      progress.recent_items = [];
 
       const totalSteps = Math.max(1, inFyFiles.length + 1);
       let completedSteps = 0;
+      const pushRecent = (item) => {
+        progress.recent_items = [item, ...(progress.recent_items || [])].slice(0, 8);
+      };
       await this.#update(id, {
         total_steps: totalSteps,
         completed_steps: 0,
         current_label: inFyFiles.length
-          ? `準備分析 ${inFyFiles.length} 份「${bMeta.label_tc}」文件…`
+          ? `準備分析 ${inFyFiles.length} 份「${bMeta.label_tc}」文件（逐份即時寫入資料庫）…`
           : `「${bMeta.label_tc}」目前未有可分析的本年度文件`,
         progress,
       });
 
-      for (let i = 0; i < inFyFiles.length; i++) {
+      // Stream-process files with concurrency = 2:
+      // 1) Skip files already saved in document_analysis_reviews (instant checkpoint resume)
+      // 2) Immediately commit each file to PostgreSQL as soon as that single file completes
+      // 3) Isolate per-file errors so 1 bad/slow image never blocks the rest
+      let nextIdx = 0;
+      const CONCURRENCY = 2;
+      const processOneFile = async (bf, fileNum) => {
         if (await this.#isCancelled(id)) return;
-        const bf = inFyFiles[i];
-        await this.#update(id, {
-          completed_steps: completedSteps,
-          current_label: `正在分析「${bMeta.label_tc}」(${i + 1}/${inFyFiles.length})：${bf.name}`,
-          progress,
-        });
-        await yieldLoop();
         try {
+          const existingRev = await this.db.get(
+            "SELECT id, status, category FROM document_analysis_reviews WHERE client_id=? AND file_id=? ORDER BY created_at DESC LIMIT 1",
+            clientId, bf.file_id
+          );
+          if (existingRev) {
+            progress.files_skipped_existing = (progress.files_skipped_existing || 0) + 1;
+            progress.files_processed = (progress.files_processed || 0) + 1;
+            pushRecent({ file_id: bf.file_id, name: bf.name, category: existingRev.category || bMeta.default_cat, status: "existing", at: new Date().toISOString() });
+            completedSteps++;
+            await this.#update(id, {
+              completed_steps: completedSteps,
+              current_label: `已完成 (${fileNum}/${inFyFiles.length})：${bf.name}（已存檔，略過重複）`,
+              progress,
+            });
+            return;
+          }
+
+          await this.#update(id, {
+            completed_steps: completedSteps,
+            current_label: `正在即時識別並寫入 (${fileNum}/${inFyFiles.length})：${bf.name}`,
+            progress,
+          });
+          await yieldLoop();
+
           const fileRow = await this.db.get("SELECT id, name, mime, size FROM client_files WHERE id=?", bf.file_id);
-          if (!fileRow) continue;
+          if (!fileRow) {
+            completedSteps++;
+            await this.#update(id, { completed_steps: completedSteps, progress });
+            return;
+          }
           const ex = await this.extractFileText(fileRow);
+          if (await this.#isCancelled(id)) return;
           const rawText = typeof ex === "string" ? ex : String(ex?.text || "");
+          const engine = typeof ex === "object" && ex?.engine ? String(ex.engine) : "";
           const det = classifyDocument({ filename: fileRow.name, text: rawText });
           const cat = det?.category || bMeta.default_cat;
           const { analysis, needsReview, exceptions, taxFigures, statMetaPatch } = extractQuickAuditSummary(fileRow.name, rawText, cat, bucketKey);
@@ -532,35 +575,50 @@ export class BatchQueue {
             await saveHkStatPackMeta(this.db, clientId, statMetaPatch).catch(() => {});
           }
 
-          const existingRev = await this.db.get(
-            "SELECT id, status FROM document_analysis_reviews WHERE client_id=? AND file_id=? ORDER BY created_at DESC LIMIT 1",
-            clientId, fileRow.id
+          // Commit this single file immediately to PostgreSQL so it appears live in Doc Register
+          const revId = randomUUID();
+          await this.db.run(
+            `INSERT INTO document_analysis_reviews
+             (id, client_id, file_id, thread_id, status, analysis, category, ref_id, needs_review, tax_figures, exceptions, updated_at)
+             VALUES (?, ?, ?, 'batch-ai', 'pending', ?, ?, ?, ?, ?, ?, NOW())`,
+            revId, clientId, fileRow.id, analysis, cat, fileRow.name.slice(0, 120), needsReview, JSON.stringify(taxFigures), JSON.stringify(exceptions)
           );
-          if (!existingRev) {
-            const revId = randomUUID();
-            await this.db.run(
-              `INSERT INTO document_analysis_reviews
-               (id, client_id, file_id, thread_id, status, analysis, category, ref_id, needs_review, tax_figures, exceptions, updated_at)
-               VALUES (?, ?, ?, 'batch-ai', 'pending', ?, ?, ?, ?, ?, ?, NOW())`,
-              revId, clientId, fileRow.id, analysis, cat, fileRow.name.slice(0, 120), needsReview, JSON.stringify(taxFigures), JSON.stringify(exceptions)
-            );
-            progress.reviews_created = (progress.reviews_created || 0) + 1;
-          } else if (existingRev.status !== "approved") {
-            await this.db.run(
-              `UPDATE document_analysis_reviews
-               SET analysis=?, category=?, needs_review=?, tax_figures=?, exceptions=?, updated_at=NOW()
-               WHERE id=?`,
-              analysis, cat, needsReview, JSON.stringify(taxFigures), JSON.stringify(exceptions), existingRev.id
-            );
-            progress.reviews_created = (progress.reviews_created || 0) + 1;
-          }
+          progress.reviews_created = (progress.reviews_created || 0) + 1;
           progress.files_processed = (progress.files_processed || 0) + 1;
+          const firstAmt = taxFigures[0]?.amount ? `${taxFigures[0].currency || "HKD"} ${taxFigures[0].amount}` : "";
+          pushRecent({
+            file_id: fileRow.id,
+            review_id: revId,
+            name: fileRow.name,
+            category: cat,
+            amount: firstAmt,
+            engine,
+            status: "saved",
+            at: new Date().toISOString(),
+          });
         } catch (e) {
-          progress.errors = [...(progress.errors || []).slice(-19), `${bf.name}: ${e.message || String(e)}`];
+          const errMsg = e.message || String(e);
+          progress.errors = [...(progress.errors || []).slice(-19), `${bf.name}: ${errMsg}`];
+          pushRecent({ file_id: bf.file_id, name: bf.name, status: "error", error: errMsg.slice(0, 80), at: new Date().toISOString() });
         }
         completedSteps++;
-        await this.#update(id, { completed_steps: completedSteps, progress });
-      }
+        await this.#update(id, {
+          completed_steps: completedSteps,
+          current_label: `已即時寫入資料庫 (${completedSteps}/${inFyFiles.length})：${bf.name}`,
+          progress,
+        });
+      };
+
+      const workers = Array.from({ length: Math.min(CONCURRENCY, Math.max(1, inFyFiles.length)) }, async () => {
+        while (true) {
+          if (await this.#isCancelled(id)) return;
+          const idx = nextIdx++;
+          if (idx >= inFyFiles.length) return;
+          await processOneFile(inFyFiles[idx], idx + 1);
+          await yieldLoop();
+        }
+      });
+      await Promise.all(workers);
 
       if (await this.#isCancelled(id)) return;
       await this.#update(id, { completed_steps: completedSteps, current_label: `正在更新「${bMeta.label_tc}」審計清單…`, progress });

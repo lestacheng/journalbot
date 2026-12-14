@@ -409,6 +409,20 @@
         const statsLine = isDocBucket
           ? L(`已分析 ${p.files_processed || 0}/${p.files_total || 0} 份檔案 · 建立/更新 ${p.reviews_created || 0} 份覆核報告${skipTxt}`, `Analysed ${p.files_processed || 0}/${p.files_total || 0} file(s) · ${p.reviews_created || 0} review(s)${skipTxt}`)
           : L(`已解析 ${p.bank_pdfs_processed || 0}/${p.bank_pdfs_total || 0} 份本年度月結單 · 新匯入 ${p.bank_lines_added || 0} 筆 · 已自動入賬 ${p.auto_posted_count || 0} 筆${skipTxt}`, `Parsed ${p.bank_pdfs_processed || 0}/${p.bank_pdfs_total || 0} in-FY PDFs · Imported ${p.bank_lines_added || 0} · Auto-booked ${p.auto_posted_count || 0}${skipTxt}`);
+        const recentItems = Array.isArray(p.recent_items) ? p.recent_items : [];
+        const streamHtml = recentItems.length
+          ? `<div style="margin-top:8px;padding:7px 9px;border-radius:10px;background:#fff;border:1px solid rgba(148,163,184,.25);max-height:140px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;font-size:11.5px;">
+              ${recentItems.map((it) => {
+                const badge = it.status === "saved" ? "✅" : it.status === "existing" ? "⏭️" : "⚠️";
+                const note = it.status === "saved"
+                  ? L(`已即時寫入文件登記冊${it.amount ? ` · ${it.amount}` : ""}`, `Saved to Doc Register${it.amount ? ` · ${it.amount}` : ""}`)
+                  : it.status === "existing"
+                    ? L("已存在記錄（已略過重複）", "Already saved (skipped)")
+                    : L(`識別失敗：${it.error || "已略過"}`, `Failed: ${it.error || "skipped"}`);
+                return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${badge} <strong>${esc(it.name || "")}</strong></span><span style="color:var(--muted,#64748b);flex-shrink:0;">${esc(note)}</span></div>`;
+              }).join("")}
+            </div>`
+          : "";
         bubble.innerHTML = `
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
             <span><span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(j.current_label || L("後台排隊處理中…", "Processing in background…"))}</span>
@@ -417,12 +431,17 @@
           <div class="jb-con-prog-track"><div class="jb-con-prog-fill" style="width:${pct}%"></div></div>
           <div style="font-size:12px;color:var(--muted,#64748b);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
             <span>${esc(statsLine)}</span>
-            <button type="button" class="btn small" id="jbConCancelJobBtn">${esc(L("取消", "Cancel"))}</button>
+            <div style="display:flex;gap:6px;align-items:center;">
+              ${isDocBucket && (p.files_processed || 0) > 0 ? `<button type="button" class="btn small" data-con-jump="document_register">${esc(L("📋 即時檢視", "📋 View Live"))}</button>` : ""}
+              <button type="button" class="btn small" id="jbConCancelJobBtn">${esc(L("暫停/取消", "Pause/Cancel"))}</button>
+            </div>
           </div>
+          ${streamHtml}
         `;
         bubble.querySelector("#jbConCancelJobBtn")?.addEventListener("click", async () => {
           await fetch("/books/batch-jobs/" + encodeURIComponent(j.id) + "/cancel", { method: "POST" }).catch(() => {});
         });
+        wireFeedActions(aiTurn);
       };
 
       renderProgress(job);
@@ -450,13 +469,23 @@
             setTimeout(poll, 900);
             return;
           }
-          if (j.status === "cancelled") {
-            bubble.innerHTML = `<div>${esc(L("⏹ 已取消後台批量處理。您可以隨時再次點擊「🚀 一鍵自動處理」。", "⏹ Background batch processing cancelled. You can restart anytime."))}</div><div class="jb-con-acts"><button type="button" class="btn small primary" data-con-action="auto-run">${esc(L("🚀 重新處理", "🚀 Restart"))}</button></div>`;
+          if (j.status === "cancelled" || j.status === "failed") {
+            const p0 = j.progress || {};
+            const isDocB = j.kind === "bucket_analyze" && p0.bucket_key && p0.bucket_key !== "bank_cash";
+            const savedCount = Number(p0.files_processed || p0.bank_pdfs_processed || 0);
+            const resumeAttr = isDocB
+              ? `data-con-guided-analyze="${esc(p0.bucket_key)}" data-con-analyze-label="${esc(p0.title || p0.bucket_key)}" data-con-next-after="${nextStepAfter !== null ? nextStepAfter : ""}"`
+              : `data-con-action="auto-run"`;
+            const statusText = j.status === "cancelled"
+              ? L(`⏹ 已暫停處理。目前已安全寫入資料庫 ${savedCount} 份文件，點擊下方可從斷點直接繼續（已完成的會自動略過，無需重頭處理）：`, `⏹ Paused. ${savedCount} file(s) already saved to database — click below to resume from where you left off:`)
+              : L(`⚠️ 處理中斷：${j.error || "連線逾時"}。目前已安全寫入資料庫 ${savedCount} 份文件，點擊下方可從斷點繼續：`, `⚠️ Interrupted: ${j.error || "Timeout"}. ${savedCount} file(s) already saved — click below to resume:`);
+            bubble.innerHTML = `
+              <div class="${j.status === "failed" ? "bad" : ""}">${esc(statusText)}</div>
+              <div class="jb-con-acts">
+                <button type="button" class="btn small primary" ${resumeAttr}>${esc(L("▶️ 從斷點繼續處理", "▶️ Resume Remaining"))}</button>
+                ${isDocB && savedCount > 0 ? `<button type="button" class="btn small" data-con-jump="document_register">${esc(L("📋 檢視已寫入記錄", "📋 View Saved"))}</button>` : ""}
+              </div>`;
             wireFeedActions(aiTurn);
-            return;
-          }
-          if (j.status === "failed") {
-            bubble.innerHTML = `<div class="bad">${esc(L("處理失敗：", "Processing failed: "))}${esc(j.error || "Unknown error")}</div>`;
             return;
           }
           // Completed! Refresh concierge state & show results
@@ -664,15 +693,20 @@
         ? `<div>${esc(L(`您好！我是您的 AI 審計管家 😊 我會一步一步帶您完成 ${state.pbc.client_name}（${state.pbc.fy_start} 至 ${state.pbc.fy_end}）的審計資料收集與入賬。`, `Hi! I'm your AI Audit Concierge 😊 I'll guide you step-by-step through ${state.pbc.client_name}'s (${state.pbc.fy_start}–${state.pbc.fy_end}) audit.`))}</div>`
         : "";
 
+      const inFyBucketFiles = (b.files || []).filter((f) => !f.out_of_fy);
+      const unanalysedCount = gs.key === "bank_cash"
+        ? 0
+        : inFyBucketFiles.filter((f) => !f.review_status || f.review_status === "unanalysed").length;
       const isStepDone = gs.key === "bank_cash"
         ? (cnt > 0 && m.missingMonths.length === 0)
-        : (cnt > 0 && (b.files || []).filter((f) => !f.out_of_fy).every((f) => f.review_status && f.review_status !== "unanalysed"));
+        : (cnt > 0 && unanalysedCount === 0);
 
       const html = `
         ${introLine}
         <div style="${isInitial ? "margin-top:6px" : ""}">${esc(L(gs.prompt_tc(state.pbc), gs.prompt_en(state.pbc)))}</div>
         <div class="jb-con-acts">
           <button type="button" class="btn small primary" data-con-guided-upload="${esc(gs.key)}" data-con-next-after="${nextIdx}">${esc(L(`📎 上載${gs.title_tc.replace(/^\d+\.\s*/, "")}`, `📎 Upload ${gs.short_en.replace(/^\d+\.\s*/, "")}`))}</button>
+          ${unanalysedCount > 0 ? `<button type="button" class="btn small" data-con-guided-analyze="${esc(gs.key)}" data-con-analyze-label="${esc(L(gs.title_tc, gs.title_en))}" data-con-next-after="${nextIdx}">${esc(L(`▶️ 繼續分析餘下 ${unanalysedCount} 份檔案`, `▶️ Resume ${unanalysedCount} Remaining`))}</button>` : ""}
           ${isStepDone ? (nextIdx < GUIDED_STEPS.length
             ? `<button type="button" class="btn small" data-con-go-step="${nextIdx}">${esc(L(`下一步 (${nextIdx + 1}/5) →`, `Next (${nextIdx + 1}/5) →`))}</button>`
             : `<button type="button" class="btn small" data-con-action="show-summary">${esc(L("完成並檢視報告 →", "Finish & View Report →"))}</button>`) : ""}
