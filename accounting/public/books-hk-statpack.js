@@ -23,11 +23,15 @@
     if (toVal) qs.set("to", toVal);
 
     main.innerHTML = '<div class="books-home"><p class="muted">' + esc(L("正在載入香港法定財務報表與 BIR51 利得稅計算表…", "Loading HKSAR Statutory Financial Statements & BIR51 Tax Pack…")) + '</p></div>';
-    let pack;
+    let pack, tplStatus = { has_custom_template: false, placeholders: [] };
     try {
-      const r = await fetch("/books/hk-statpack?" + qs.toString());
+      const [r, tr] = await Promise.all([
+        fetch("/books/hk-statpack?" + qs.toString()),
+        fetch("/books/hk-statpack/docx-template/status"),
+      ]);
       pack = await r.json();
       if (!r.ok) throw Error(pack.error || "Failed to load statutory pack");
+      tplStatus = await tr.json().catch(() => ({ has_custom_template: false, placeholders: [] }));
     } catch (e) {
       main.innerHTML = '<div class="books-home"><p class="bad">' + esc(e.message || String(e)) + '</p></div>';
       return;
@@ -39,7 +43,35 @@
     const bir = pack.bir51_computation || {};
     const is = pack.income_statement || {};
     const bs = pack.balance_sheet || {};
+    const pfs = pack.pre_fs_check || {};
     const pdfHref = "/books/hk-statpack/pdf?" + new URLSearchParams({ client, from: p.from, to: p.to }).toString();
+    const docxHref = "/books/hk-statpack/docx?" + new URLSearchParams({ client, from: p.from, to: p.to }).toString();
+
+    const preFsBanner = (() => {
+      const ok = pfs.all_clear;
+      const bg = ok ? "#f0fdf4" : "#fffbeb";
+      const bd = ok ? "#86efac" : "#fcd34d";
+      const fg = ok ? "#15803d" : "#92400e";
+      const bankNote = pfs.statement_closing_balance !== null && pfs.statement_closing_balance !== undefined
+        ? (pfs.bank_tied_out
+            ? L(`✓ 銀行結餘吻合（BS ${cur} ${fmt(pfs.bs_bank_balance)} == 月結單 ${pfs.statement_closing_ym}，差異 0.00）`, `✓ Bank tied out (BS ${cur} ${fmt(pfs.bs_bank_balance)} == Stmt ${pfs.statement_closing_ym}, 0.00 var)`)
+            : L(`⚠ 銀行結餘差異 ${cur} ${fmt(pfs.bank_variance)}（BS ${fmt(pfs.bs_bank_balance)} vs 月結單 ${fmt(pfs.statement_closing_balance)}）`, `⚠ Bank variance ${cur} ${fmt(pfs.bank_variance)} (BS ${fmt(pfs.bs_bank_balance)} vs Stmt ${fmt(pfs.statement_closing_balance)})`))
+        : L(`BS 銀行結餘 ${cur} ${fmt(pfs.bs_bank_balance)}（可於 PBC 掃描月結單作自動核對）`, `BS Bank ${cur} ${fmt(pfs.bs_bank_balance)} (scan bank PDFs in PBC to auto-verify)`);
+      return '<div style="margin:12px 0;padding:12px 16px;border-radius:12px;background:' + bg + ';border:1px solid ' + bd + ';color:' + fg + ';display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px">' +
+        '<div><strong>' + esc(ok ? L("✓ 編製報表前檢查全部通過（Pre-FS Sanity Check）", "✓ Pre-FS Sanity Check Passed") : L("⚠ 編製報表前檢查提示（Pre-FS Sanity Check）", "⚠ Pre-FS Sanity Check")) + '</strong>' +
+          '<div style="margin-top:4px;display:flex;gap:14px;flex-wrap:wrap">' +
+            '<span>' + esc(pfs.bs_balanced ? L("✓ 資產負債表借貸平衡", "✓ Balance Sheet balanced") : L("✗ 資產負債表未平衡", "✗ Balance Sheet out of balance")) + '</span>' +
+            '<span>' + esc(bankNote) + '</span>' +
+            '<span>' + esc(L(`未對賬銀行流水：${pfs.unreconciled_bank_lines || 0}`, `Unreconciled bank lines: ${pfs.unreconciled_bank_lines || 0}`)) + '</span>' +
+            '<span>' + esc(L(`草稿日記賬：${pfs.draft_journals_count || 0}`, `Draft journals: ${pfs.draft_journals_count || 0}`)) + '</span>' +
+          '</div>' +
+        '</div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+          '<button type="button" class="btn small" data-jump="bank">' + esc(L("銀行對賬", "Bank Rec")) + '</button>' +
+          '<button type="button" class="btn small" data-jump="pbc_checklist">' + esc(L("審計資料清單", "PBC Checklist")) + '</button>' +
+        '</div>' +
+      '</div>';
+    })();
 
     const kpis =
       '<div class="kpis" style="margin:12px 0">' +
@@ -80,6 +112,7 @@
       ["bs", L("財務狀況表對比", "Comparative BS")],
       ["reports", L("董事會 & 核數師報告草稿", "Directors & Auditor Draft")],
       ["notes", L("SME-FRS 附註", "SME-FRS Notes")],
+      ["docx_template", L("Word 審計報告套模 (.docx)", "Word Template (.docx)")],
     ];
 
     let tabBody = "";
@@ -138,6 +171,27 @@
           '<p>' + esc(L("致 " + (pack.company?.legal_name || "") + " 股東：我們已審核隨附截至 " + p.to + " 止期間按香港會計師公會頒佈之《中小企財務報告準則》(SME-FRS) 及香港《公司條例》(第622章) 編製的財務報表。", "To the Members of " + (pack.company?.legal_name || "") + ": We have audited the accompanying financial statements for the period ended " + p.to + " prepared in accordance with HKICPA SME-FRS and the Hong Kong Companies Ordinance (Cap. 622).")) + '</p>' +
           '<p><strong>' + esc(L("核數師事務所：", "Auditor Firm: ")) + '</strong>' + esc(pack.company?.auditor_firm || "[Certified Public Accountants (Practising)]") + '</p>' +
         '</div>';
+    } else if (activeSubTab === "docx_template") {
+      const tags = (tplStatus.placeholders || []).map((k) => '<code style="display:inline-block;padding:3px 7px;margin:3px;border-radius:6px;background:var(--bg-subtle,#f1f5f9);font-size:12px">{{' + esc(k) + '}}</code>').join("");
+      tabBody =
+        '<div class="review-section">' +
+          '<h3>' + esc(L("事務所自訂 Word 審計報告範本 (.docx)", "Custom Firm Word Audit Report Template (.docx)")) + '</h3>' +
+          '<p class="muted" style="margin-top:0">' + esc(L("上載貴會計師事務所的標準 Word (.docx) 審計報告範本並加入 {{PLACEHOLDER}} 標籤，系統會自動把核實後的本年度及上年度財務數字套入並輸出可編輯的初版審計報告 (.docx)。", "Upload your firm\'s standard Word (.docx) audit report template with {{PLACEHOLDER}} tags to auto-inject verified CY/PY figures into an editable Draft Audit Report.")) + '</p>' +
+          '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg-subtle,#f8fafc);margin:10px 0">' +
+            '<div>' +
+              '<strong>' + esc(L("目前使用範本：", "Active template: ")) + '</strong>' +
+              (tplStatus.has_custom_template
+                ? '<span style="color:#15803d;font-weight:600">✓ ' + esc(tplStatus.filename) + '</span> <span class="muted" style="font-size:12px">(' + esc(String(tplStatus.uploaded_at || "").slice(0, 10)) + ')</span>'
+                : '<span>' + esc(L("系統預設香港 SME-FRS 標準範本", "Built-in HK SME-FRS Standard Template")) + '</span>') +
+            '</div>' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+              '<a class="btn small" href="/books/hk-statpack/docx-template/starter" download>' + esc(L("下載標準範本 (.docx)", "Download Starter .docx")) + '</a>' +
+              '<label class="btn small primary" style="cursor:pointer;margin:0">' + esc(L("上載事務所範本 (.docx)", "Upload Firm .docx")) + '<input type="file" id="jbDocxTplUpload" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden></label>' +
+              (tplStatus.has_custom_template ? '<button type="button" class="btn small" id="jbDocxTplReset">' + esc(L("重設為預設", "Reset Default")) + '</button>' : '') +
+            '</div>' +
+          '</div>' +
+          '<div style="margin-top:12px"><div style="font-size:12.5px;font-weight:600;margin-bottom:6px">' + esc(L("支援的自動套數標籤（可複製貼上至 Word 範本）：", "Supported auto-fill placeholders (copy into your Word template):")) + '</div><div>' + tags + '</div></div>' +
+        '</div>';
     } else {
       tabBody = (pack.notes || []).map((n) =>
         '<div class="review-section"><h3>' + esc(n.no + ". " + n.title) + '</h3><p style="margin:0;line-height:1.6">' + esc(n.body) + '</p></div>'
@@ -153,10 +207,11 @@
           '</div>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
             '<button type="button" class="btn" id="jbHkToggleMetaBtn">' + esc(showMetaForm ? L("收起法定與稅務設定", "Hide Statutory Settings") : L("編輯法定資料及稅務調整", "Edit Statutory & Tax Inputs")) + '</button>' +
+            '<a class="btn" href="' + esc(docxHref) + '" download>' + esc(L("下載初版審計報告 (.docx)", "Download Draft Word (.docx)")) + '</a>' +
             '<a class="btn primary" href="' + esc(pdfHref) + '" target="_blank" rel="noopener">' + esc(L("下載法定報表及 BIR51 草稿 PDF", "Download Draft PDF Pack")) + '</a>' +
           '</div>' +
         '</div>' +
-        kpis + metaCard +
+        preFsBanner + kpis + metaCard +
         '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:14px 0 10px">' +
           subTabs.map(([id, lbl]) => '<button type="button" class="btn small' + (activeSubTab === id ? " primary" : "") + '" data-hk-subtab="' + id + '">' + esc(lbl) + '</button>').join("") +
         '</div>' +
@@ -166,6 +221,34 @@
     main.querySelector("#jbHkToggleMetaBtn")?.addEventListener("click", () => {
       showMetaForm = !showMetaForm;
       renderHkStatPackPage(client);
+    });
+    main.querySelector("#jbDocxTplUpload")?.addEventListener("change", async (ev) => {
+      const f = ev.target.files?.[0];
+      if (!f) return;
+      try {
+        const r = await fetch("/books/hk-statpack/docx-template?name=" + encodeURIComponent(f.name), {
+          method: "POST",
+          headers: { "content-type": f.type || "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+          body: f,
+        });
+        const d = await r.json();
+        if (!r.ok) throw Error(d.error || "Upload failed");
+        if (typeof showNotice === "function") showNotice(L("已上載事務所 Word 範本：" + f.name, "Uploaded firm Word template: " + f.name), true);
+        renderHkStatPackPage(client);
+      } catch (e) {
+        if (typeof showNotice === "function") showNotice(e.message || String(e), false);
+      }
+    });
+    main.querySelector("#jbDocxTplReset")?.addEventListener("click", async () => {
+      try {
+        const r = await fetch("/books/hk-statpack/docx-template", { method: "DELETE" });
+        const d = await r.json();
+        if (!r.ok) throw Error(d.error || "Reset failed");
+        if (typeof showNotice === "function") showNotice(L("已重設為系統預設範本", "Reset to built-in template"), true);
+        renderHkStatPackPage(client);
+      } catch (e) {
+        if (typeof showNotice === "function") showNotice(e.message || String(e), false);
+      }
     });
     main.querySelectorAll("[data-hk-subtab]").forEach((b) => {
       b.addEventListener("click", () => {

@@ -3,6 +3,7 @@
 // and (3) [NEEDS_REVIEW] blurry/incomplete documents, with polite client-facing query questions.
 import { deflateRawSync } from "node:zlib";
 import { fromCents } from "./ledger.js";
+import { maskPii } from "./pii-masker.mjs";
 
 function parseArr(raw) {
   try {
@@ -119,7 +120,7 @@ export async function buildClientQueryList(ledger, { clientId, lang = "tc" } = {
       amount,
       currency,
       internal_note: note,
-      client_question: draftBankClientQuestion({
+      client_question: maskPii(draftBankClientQuestion({
         date: b.date,
         description: b.description,
         amount,
@@ -127,7 +128,7 @@ export async function buildClientQueryList(ledger, { clientId, lang = "tc" } = {
         currency,
         discussNote: note,
         lang,
-      }),
+      })),
       status: isUnreconciled ? "unreconciled" : "pending_reply",
       record_id: b.id,
       jump_tab: "bank",
@@ -152,12 +153,12 @@ export async function buildClientQueryList(ledger, { clientId, lang = "tc" } = {
         amount: null,
         currency,
         internal_note: e.resolution || e.source || "",
-        client_question: draftDocExceptionQuestion({
+        client_question: maskPii(draftDocExceptionQuestion({
           fileName: r.file_name,
           description: e.description,
           resolution: e.resolution,
           lang,
-        }),
+        })),
         status: r.status === "approved" ? "resolved" : "pending_reply",
         review_id: r.id,
         jump_tab: "document_register",

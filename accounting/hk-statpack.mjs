@@ -165,10 +165,69 @@ export async function computeHkStatPack(ledger, { client, from, to, prior_from, 
   const yearLabel = `${curFrom.slice(0, 4)}/${curTo.slice(2, 4)}`;
   const directorsList = String(meta.directors || "").split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
 
+  // Pre-FS Sanity Check: BS Bank Balance vs. Latest Scanned Statement Closing + Unreconciled Bank Lines + Draft JEs
+  const bsBankBalance = r2(
+    assetRows
+      .filter((r) => /^10[1-9]\d$/.test(String(r.code || "")) || /bank|銀行/i.test(String(r.name || "")))
+      .reduce((s, r) => s + Number(r.current || 0), 0)
+  );
+  let unreconciledBankLines = 0;
+  let draftJournalsCount = 0;
+  let statementClosingBalance = null;
+  let statementClosingYm = "";
+  try {
+    const [unrecRow, draftRow, pbcRow] = await Promise.all([
+      ledger.db.get(
+        `SELECT COUNT(*) AS cnt FROM bank_statement_lines l
+         WHERE l.client_id=? AND l.date <= ?
+           AND NOT EXISTS(SELECT 1 FROM bank_matches m WHERE m.statement_line_id = l.id)
+           AND NOT EXISTS(SELECT 1 FROM bank_match_allocations a WHERE a.statement_line_id = l.id)`,
+        c.id, curTo
+      ),
+      ledger.db.get(
+        "SELECT COUNT(*) AS cnt FROM journal_entries WHERE client_id=? AND status='draft' AND date >= ? AND date <= ?",
+        c.id, curFrom, curTo
+      ),
+      ledger.db.get(
+        "SELECT bank_scans_json FROM pbc_engagements WHERE client_id=? AND fy_end=?",
+        c.id, curTo
+      ),
+    ]);
+    unreconciledBankLines = Number(unrecRow?.cnt || 0);
+    draftJournalsCount = Number(draftRow?.cnt || 0);
+    const scans = (() => { try { const v = JSON.parse(pbcRow?.bank_scans_json || "[]"); return Array.isArray(v) ? v : []; } catch { return []; } })();
+    const curEndYm = curTo.slice(0, 7);
+    const latestByAcct = new Map();
+    for (const sc of scans) {
+      if (!sc || !sc.ym || sc.closing_balance === null || sc.closing_balance === undefined) continue;
+      if (sc.ym > curEndYm) continue;
+      const key = sc.account_key || "Main";
+      const prev = latestByAcct.get(key);
+      if (!prev || sc.ym > prev.ym) latestByAcct.set(key, sc);
+    }
+    if (latestByAcct.size > 0) {
+      statementClosingBalance = r2([...latestByAcct.values()].reduce((s, sc) => s + Number(sc.closing_balance || 0), 0));
+      statementClosingYm = [...latestByAcct.values()].map((sc) => sc.ym).sort().pop() || "";
+    }
+  } catch {}
+  const bankVariance = statementClosingBalance !== null ? r2(bsBankBalance - statementClosingBalance) : null;
+  const bankTiedOut = bankVariance !== null ? Math.abs(bankVariance) < 0.01 : null;
+
   return {
     client_id: c.id,
     currency: c.currency || "HKD",
     period: { from: curFrom, to: curTo, prior_from: pFrom, prior_to: pTo, year_of_assessment: yearLabel },
+    pre_fs_check: {
+      bs_balanced: Boolean(bsCurr.balanced),
+      bs_bank_balance: bsBankBalance,
+      statement_closing_balance: statementClosingBalance,
+      statement_closing_ym: statementClosingYm,
+      bank_variance: bankVariance,
+      bank_tied_out: bankTiedOut,
+      unreconciled_bank_lines: unreconciledBankLines,
+      draft_journals_count: draftJournalsCount,
+      all_clear: Boolean(bsCurr.balanced) && (bankTiedOut !== false) && unreconciledBankLines === 0 && draftJournalsCount === 0,
+    },
     company: {
       legal_name: legalName,
       cr_number: meta.cr_number,

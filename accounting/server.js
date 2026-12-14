@@ -20,6 +20,7 @@ import {
 import { buildInvoicePdf, buildStatementPdf, buildFinancialReportPdf } from "./pdf-generator.mjs";
 import { parseBankStatementText } from "./bank-pdf-parser.mjs";
 import { computeHkStatPack, saveHkStatPackMeta, buildHkStatPackPdf } from "./hk-statpack.mjs";
+import { buildPlaceholderMap, buildDefaultAuditReportDocx, injectDocxTemplate, SUPPORTED_PLACEHOLDERS } from "./docx-template.mjs";
 import { computePbcChecklist, updatePbcItem, resolveFyRange } from "./pbc-checker.mjs";
 import { BankRec } from "./bankrec.js";
 import { BankRules } from "./bankrules.js";
@@ -79,6 +80,14 @@ function readBody(req) {
     const chunks = []; let size = 0;
     req.on("data", (c) => { size += c.length; if (size > 5e6) { req.destroy(); reject(new Error("Request too large")); } else chunks.push(c); });
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+function readBodyBuf(req, maxBytes = 15 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = []; let size = 0;
+    req.on("data", (c) => { size += c.length; if (size > maxBytes) { req.destroy(); reject(new Error("File too large")); } else chunks.push(c); });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
     req.on("error", reject);
   });
 }
@@ -924,6 +933,76 @@ createServer(async (req, res) => {
         "cache-control": "no-store",
       });
       return res.end(pdf);
+    }
+    if (path === "/hk-statpack/docx-template/status" && req.method === "GET") {
+      const tplMeta = await getOpsSetting(ledger.db, "hk_docx_template_meta", null);
+      let exists = false;
+      const tplPath = join(fileDir, "firm_audit_report_template.docx");
+      try { exists = Boolean(tplMeta && readFileSync(tplPath).length > 0); } catch { exists = false; }
+      return json(res, 200, {
+        has_custom_template: exists,
+        filename: exists ? (tplMeta?.filename || "firm_audit_report_template.docx") : "",
+        uploaded_at: exists ? (tplMeta?.uploaded_at || "") : "",
+        placeholders: SUPPORTED_PLACEHOLDERS,
+      });
+    }
+    if (path === "/hk-statpack/docx-template" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const rawBuf = await readBodyBuf(req, 15 * 1024 * 1024);
+      if (!rawBuf || rawBuf.length < 100) return json(res, 400, { error: "Uploaded .docx template is empty or invalid" });
+      // Validate .docx integrity by running a dry placeholder injection
+      injectDocxTemplate(rawBuf, {});
+      const name = String(url.searchParams.get("name") || "firm_audit_report_template.docx").slice(0, 120);
+      const tplPath = join(fileDir, "firm_audit_report_template.docx");
+      writeFileSync(tplPath, rawBuf, { mode: 0o600 });
+      const meta = { filename: name, size: rawBuf.length, uploaded_at: new Date().toISOString(), uploaded_by: actor.actorName || "" };
+      await saveOpsSetting(ledger.db, "hk_docx_template_meta", meta);
+      await logActionAudit(null, "upload_docx_template", actor, `Uploaded custom firm .docx audit report template: ${name}`);
+      return json(res, 200, { ok: true, ...meta });
+    }
+    if (path === "/hk-statpack/docx-template" && req.method === "DELETE") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const tplPath = join(fileDir, "firm_audit_report_template.docx");
+      try { unlinkSync(tplPath); } catch {}
+      await saveOpsSetting(ledger.db, "hk_docx_template_meta", null);
+      await logActionAudit(null, "delete_docx_template", actor, "Reset audit report .docx template to default HK SME-FRS template");
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/hk-statpack/docx-template/starter" && req.method === "GET") {
+      const buf = buildDefaultAuditReportDocx(null);
+      res.writeHead(200, {
+        "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "content-disposition": 'attachment; filename="HK_SME_FRS_Audit_Report_Template.docx"',
+        "cache-control": "no-store",
+      });
+      return res.end(buf);
+    }
+    if (path === "/hk-statpack/docx" && req.method === "GET") {
+      const client = await ledger.getClient(url.searchParams.get("client"));
+      await assertClientAllowed(req, client.id);
+      const pack = await computeHkStatPack(ledger, {
+        client: client.id,
+        from: url.searchParams.get("from") || undefined,
+        to: url.searchParams.get("to") || undefined,
+      });
+      const placeholders = buildPlaceholderMap(pack);
+      const tplPath = join(fileDir, "firm_audit_report_template.docx");
+      let docxBuf;
+      try {
+        const customTpl = readFileSync(tplPath);
+        docxBuf = injectDocxTemplate(customTpl, placeholders);
+      } catch {
+        docxBuf = buildDefaultAuditReportDocx(placeholders);
+      }
+      const safeName = String(client.name || "client").replace(/[^a-zA-Z0-9._-]+/g, "_");
+      res.writeHead(200, {
+        "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "content-disposition": `attachment; filename="Draft_Audit_Report_${safeName}_${pack.period.to}.docx"`,
+        "cache-control": "no-store",
+      });
+      return res.end(docxBuf);
     }
     if (path === "/bank-statement/parse" && req.method === "POST") {
       const body = JSON.parse(await readBody(req) || "{}");
