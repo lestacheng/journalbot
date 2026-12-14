@@ -88,8 +88,9 @@
     };
 
     const close = (didUpload) => {
+      const doneFiles = uploadedItems.filter((x) => x.state === "done");
       overlay.remove();
-      if (didUpload && typeof onDone === "function") onDone();
+      if (didUpload && typeof onDone === "function") onDone(doneFiles);
     };
 
     const render = () => {

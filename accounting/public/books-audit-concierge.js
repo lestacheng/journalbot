@@ -1,7 +1,9 @@
-/* Home Chat "AI Audit Concierge (AI 審計管家)" widget:
- * Lets a boss or SME client upload missing PBC docs, trigger one-click bank import & auto-bookkeeping,
- * chat with JournalBot to resolve [待核實] queries, and download the Draft Audit Report (.docx / .pdf)
- * all from the single Home Chat screen without hunting across modules.
+/* Home Chat "AI Audit Concierge (AI 審計管家)" — Conversational Step-by-Step Guided Flow:
+ * Natural AI dialogue bubbles:
+ *   1. AI Greeting & live PBC status -> "📎 上載文件" (opens Two-Pane Smart Upload Modal)
+ *   2. User uploads docs -> AI confirms receipt & offers "🚀 一鍵自動處理"
+ *   3. User clicks "🚀 一鍵自動處理" -> live step-by-step AI processing -> AI presents results,
+ *      "💬 在對話中確認查詢", and direct Draft Audit Report (.docx / .pdf) downloads!
  */
 (() => {
   const esc = (s) => String(s ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
@@ -13,163 +15,173 @@
     const st = document.createElement("style");
     st.id = "jb-concierge-styles";
     st.textContent = `
-      .jb-con-card { width: 100%; margin-top: 16px; background: var(--card, #fff); border: 1px solid var(--border, #e5e7eb); border-radius: 16px; padding: 16px 18px; box-shadow: 0 4px 18px rgba(15,23,42,.04); text-align: left; }
-      .jb-con-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+      @keyframes jbFadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+      @keyframes jbDotPulse { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+      .jb-con-card { width: 100%; margin-top: 16px; background: var(--card, #fff); border: 1px solid var(--border, #e5e7eb); border-radius: 18px; padding: 16px 18px; box-shadow: 0 6px 24px rgba(15,23,42,.05); text-align: left; }
+      .jb-con-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--border, #eef2f6); }
       .jb-con-title { font-size: 14.5px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
-      .jb-con-stepper { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-bottom: 12px; }
+      .jb-con-stepper { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-bottom: 14px; }
       @media (max-width: 680px) { .jb-con-stepper { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-      .jb-con-step { padding: 7px 8px; border-radius: 10px; border: 1px solid var(--border, #e5e7eb); background: var(--bg-subtle, #f8fafc); font-size: 11.5px; font-weight: 600; display: flex; align-items: center; gap: 6px; color: var(--muted, #64748b); }
+      .jb-con-step { padding: 6px 8px; border-radius: 10px; border: 1px solid var(--border, #e5e7eb); background: var(--bg-subtle, #f8fafc); font-size: 11.5px; font-weight: 600; display: flex; align-items: center; gap: 5px; color: var(--muted, #64748b); }
       .jb-con-step.done { border-color: #86efac; background: #f0fdf4; color: #15803d; }
       .jb-con-step.active { border-color: #93c5fd; background: #eff6ff; color: #1d4ed8; }
-      .jb-con-msg { padding: 11px 14px; border-radius: 12px; background: var(--bg-subtle, #f8fafc); border-left: 3px solid var(--accent, #2563eb); font-size: 13px; line-height: 1.55; margin-bottom: 12px; color: var(--fg, #0f172a); }
-      .jb-con-buckets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+
+      .jb-con-feed { display: flex; flex-direction: column; gap: 12px; }
+      .jb-con-turn { display: flex; gap: 10px; align-items: flex-start; animation: jbFadeUp .22s ease; }
+      .jb-con-turn.user { justify-content: flex-end; }
+      .jb-con-av { width: 30px; height: 30px; border-radius: 999px; background: var(--accent, #168351); color: #fff; font-size: 11.5px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 2px; }
+      .jb-con-bubble { max-width: 88%; padding: 11px 14px; border-radius: 15px; font-size: 13.5px; line-height: 1.55; color: var(--fg, #0f172a); background: var(--bg-subtle, #f4f7f9); border: 1px solid var(--border, #e5e7eb); }
+      .jb-con-turn.ai .jb-con-bubble { border-top-left-radius: 4px; }
+      .jb-con-turn.user .jb-con-bubble { background: var(--accent, #168351); color: #fff; border-color: transparent; border-top-right-radius: 4px; }
+      .jb-con-buckets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
       .jb-con-chip { font-size: 11.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; display: inline-flex; align-items: center; gap: 4px; }
       .jb-con-chip.ok { background: #dcfce7; color: #15803d; }
       .jb-con-chip.warn { background: #fef3c7; color: #b45309; }
       .jb-con-chip.bad { background: #fee2e2; color: #b91c1c; }
-      .jb-con-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-      .jb-con-status { font-size: 12px; color: var(--muted, #64748b); margin-top: 8px; }
+      .jb-con-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+      .jb-con-dots span { display: inline-block; width: 6px; height: 6px; border-radius: 999px; background: currentColor; margin-right: 4px; animation: jbDotPulse 1.1s infinite; }
+      .jb-con-dots span:nth-child(2) { animation-delay: .18s; }
+      .jb-con-dots span:nth-child(3) { animation-delay: .36s; }
     `;
     document.head.appendChild(st);
+  }
+
+  async function fetchConciergeState(client) {
+    const lang = isTc() ? "tc" : "en";
+    const [pbc, queries, pack] = await Promise.all([
+      fetch("/books/pbc-checklist?client=" + encodeURIComponent(client)).then((r) => r.json()),
+      fetch("/books/client-queries?client=" + encodeURIComponent(client) + "&lang=" + lang).then((r) => r.json()),
+      fetch("/books/hk-statpack?client=" + encodeURIComponent(client)).then((r) => r.json()),
+    ]);
+    return { pbc, queries, pack };
   }
 
   async function mountAuditConcierge({ container, client, onAskAi }) {
     if (!container || !client) return;
     ensureConciergeStyles();
-    container.innerHTML = `<div class="jb-con-card"><div class="jb-con-status">${esc(L("正在為您檢查審計資料進度…", "Checking audit readiness…"))}</div></div>`;
+    container.innerHTML = `<div class="jb-con-card"><div class="jb-con-turn ai"><div class="jb-con-av">JB</div><div class="jb-con-bubble"><span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(L("正在為您檢查審計資料進度…", "Checking your audit progress…"))}</div></div></div>`;
 
-    let pbc, queries, pack;
+    let state;
     try {
-      const lang = isTc() ? "tc" : "en";
-      const [r1, r2, r3] = await Promise.all([
-        fetch("/books/pbc-checklist?client=" + encodeURIComponent(client)).then((r) => r.json()),
-        fetch("/books/client-queries?client=" + encodeURIComponent(client) + "&lang=" + lang).then((r) => r.json()),
-        fetch("/books/hk-statpack?client=" + encodeURIComponent(client)).then((r) => r.json()),
-      ]);
-      pbc = r1;
-      queries = r2;
-      pack = r3;
+      state = await fetchConciergeState(client);
     } catch (e) {
       container.innerHTML = `<div class="jb-con-card"><div class="bad" style="font-size:13px">${esc(e.message || String(e))}</div></div>`;
       return;
     }
 
-    const buckets = pbc.buckets || [];
-    const missingBuckets = buckets.filter((b) => b.status === "missing" || b.status === "uploaded" || b.status === "partial");
-    const bcSum = pbc.bank_continuity?.summary || {};
-    const missingMonths = (pbc.bank_continuity?.accounts?.[0]?.timeline || []).filter((m) => m.status === "missing").map((m) => m.ym);
-    const openQueries = Number(queries.summary?.open_count || 0);
-    const pfs = pack.pre_fs_check || {};
-    const period = pack.period || { from: pbc.fy_start, to: pbc.fy_end };
+    const computeMetrics = ({ pbc, queries, pack }) => {
+      const buckets = pbc.buckets || [];
+      const missingBuckets = buckets.filter((b) => b.status === "missing" || b.status === "uploaded" || b.status === "partial");
+      const bcSum = pbc.bank_continuity?.summary || {};
+      const missingMonths = (pbc.bank_continuity?.accounts?.[0]?.timeline || []).filter((m) => m.status === "missing").map((m) => m.ym);
+      const openQueries = Number(queries.summary?.open_count || 0);
+      const pfs = pack.pre_fs_check || {};
+      const period = pack.period || { from: pbc.fy_start, to: pbc.fy_end };
 
-    const stage1Done = missingBuckets.length === 0 && Boolean(bcSum.all_continuous);
-    const stage2Done = Number(pfs.unreconciled_bank_lines || 0) === 0 && Number(pbc.bank_continuity?.accounts?.[0]?.received_count || 0) > 0;
-    const stage3Done = stage2Done && openQueries === 0;
-    const stage4Done = Boolean(pfs.all_clear);
-    const stage5Ready = Boolean(pfs.bs_balanced);
+      const stage1Done = missingBuckets.length === 0 && Boolean(bcSum.all_continuous);
+      const stage2Done = Number(pfs.unreconciled_bank_lines || 0) === 0 && Number(pbc.bank_continuity?.accounts?.[0]?.received_count || 0) > 0;
+      const stage3Done = stage2Done && openQueries === 0;
+      const stage4Done = Boolean(pfs.all_clear);
+      const stage5Ready = Boolean(pfs.bs_balanced);
 
-    const steps = [
-      { label: L("① 收集資料", "1. Collect PBC"), done: stage1Done },
-      { label: L("② 自動入賬", "2. Auto-Book"), done: stage2Done },
-      { label: L("③ 確認查詢", "3. Queries"), done: stage3Done },
-      { label: L("④ 報表核對", "4. Tie-Out"), done: stage4Done },
-      { label: L("⑤ 審計報告", "5. Audit Pack"), done: stage4Done && stage5Ready },
-    ];
-    const firstPendingIdx = steps.findIndex((s) => !s.done);
+      const steps = [
+        { label: L("① 收集資料", "1. Collect PBC"), done: stage1Done },
+        { label: L("② 自動入賬", "2. Auto-Book"), done: stage2Done },
+        { label: L("③ 確認查詢", "3. Queries"), done: stage3Done },
+        { label: L("④ 報表核對", "4. Tie-Out"), done: stage4Done },
+        { label: L("⑤ 審計報告", "5. Audit Pack"), done: stage4Done && stage5Ready },
+      ];
+      const firstPendingIdx = steps.findIndex((s) => !s.done);
+      const docxHref = "/books/hk-statpack/docx?" + new URLSearchParams({ client, from: period.from, to: period.to }).toString();
+      const pdfHref = "/books/hk-statpack/pdf?" + new URLSearchParams({ client, from: period.from, to: period.to }).toString();
+      const xlsxHref = "/books/client-queries/xlsx?" + new URLSearchParams({ client, lang: isTc() ? "tc" : "en" }).toString();
+      return { buckets, missingBuckets, missingMonths, openQueries, pfs, period, stage1Done, stage2Done, stage4Done, steps, firstPendingIdx, docxHref, pdfHref, xlsxHref };
+    };
 
-    // Friendly customer-service message telling the boss exactly what is needed next
-    let assistantMsg = "";
-    if (!stage1Done) {
-      const missNames = missingBuckets.map((b) => (isTc() ? b.title_tc.replace(/^\d+\.\s*/, "") : b.title_en.replace(/^\d+\.\s*/, ""))).join("、");
-      const moText = missingMonths.length
-        ? L(`（尚欠 ${missingMonths.length} 個月銀行月結單，如 ${missingMonths.slice(0, 3).join("、")}${missingMonths.length > 3 ? " 等" : ""}）`, ` (${missingMonths.length} missing bank months, e.g. ${missingMonths.slice(0, 3).join(", ")})`)
-        : "";
-      assistantMsg = L(
-        `您好！我是您的 AI 審計管家，現正為 ${pbc.client_name} 準備 ${pbc.fy_start} 至 ${pbc.fy_end} 審計報告。目前尚欠／待核實：${missNames || "部分銀行月結單"}${moText}。請直接點擊「上載文件」交給我，完成後點擊「一鍵自動處理」即可！`,
-        `Hello! I'm preparing the ${pbc.fy_start}–${pbc.fy_end} audit pack for ${pbc.client_name}. Still needed: ${missNames || "bank statements"}${moText}. Upload your files right here and click "Auto-Process" when ready!`
-      );
-    } else if (!stage2Done) {
-      assistantMsg = L(
-        `太好了！${pbc.client_name} 的必備資料及 13 個月銀行月結單已收齊。請點擊「一鍵自動匯入及入賬」，我會自動為您完成銀行對賬及預設入數。`,
-        `Great! All required PBC documents and 13 months of bank statements for ${pbc.client_name} are ready. Click "One-Click Auto-Import & Book" to book them automatically.`
-      );
-    } else if (openQueries > 0 && !stage4Done) {
-      assistantMsg = L(
-        `資料及銀行入賬已就緒！目前有 ${openQueries} 項交易／單據需要與您確認（例如未明款項或異常提示）。您可以直接點擊「在對話中確認查詢」逐項回覆我，或下載初版審計報告預覽。`,
-        `Documents and bank bookkeeping are in place! There are ${openQueries} item(s) to clarify. Click "Resolve Queries in Chat" to answer them conversationally, or preview the draft audit report.`
-      );
-    } else {
-      assistantMsg = L(
-        `🎉 全部核心核對已通過（資產負債表平衡、銀行結餘吻合 0.00 差異）！${pbc.client_name} 的初版審計報告 (.docx) 及 BIR51 利得稅套件 (.pdf) 已準備好，點擊下方按鈕即可直接下載。`,
-        `🎉 All core checks passed (Balance Sheet balanced & Bank tied out with 0.00 variance)! Your Draft Audit Report (.docx) and BIR51 Tax Pack (.pdf) for ${pbc.client_name} are ready to download below.`
-      );
-    }
+    const renderChipsHtml = (buckets) => `<div class="jb-con-buckets">${buckets.map((b) => {
+      const cls = b.status === "verified" || b.status === "waived" ? "ok" : (b.status === "uploaded" || b.status === "partial") ? "warn" : "bad";
+      const icon = cls === "ok" ? "✓" : cls === "warn" ? "!" : "×";
+      const shortTitle = (isTc() ? b.title_tc : b.title_en).replace(/^\d+\.\s*/, "").replace(/\s*\([^)]*\)$/, "");
+      return `<span class="jb-con-chip ${cls}">${icon} ${esc(shortTitle)}</span>`;
+    }).join("")}</div>`;
 
-    const docxHref = "/books/hk-statpack/docx?" + new URLSearchParams({ client, from: period.from, to: period.to }).toString();
-    const pdfHref = "/books/hk-statpack/pdf?" + new URLSearchParams({ client, from: period.from, to: period.to }).toString();
-    const xlsxHref = "/books/client-queries/xlsx?" + new URLSearchParams({ client, lang: isTc() ? "tc" : "en" }).toString();
-
-    const askPrompt = !stage1Done
-      ? L(`請幫我檢查 ${pbc.client_name}（${pbc.fy_end} 年度）還欠哪些審計資料和銀行月結單，並逐項引導我補交。`, `Check missing PBC documents and bank months for ${pbc.client_name} (FY ${pbc.fy_end}) and guide me step-by-step.`)
-      : openQueries > 0
-        ? L(`請列出 ${pbc.client_name} 目前需要我確認的 ${openQueries} 項客戶查詢及待核實交易，我直接在此回覆您以便更新入賬。`, `List the ${openQueries} open client queries for ${pbc.client_name} so I can answer them right here.`)
-        : L(`請為我總結 ${pbc.client_name}（${period.from} 至 ${period.to}）的財務報表重點、BIR51 應繳利得稅及審計報告下載連結。`, `Summarize ${pbc.client_name}'s financial statements, BIR51 profits tax, and draft audit report links.`);
-
-    container.innerHTML = `
-      <div class="jb-con-card">
-        <div class="jb-con-head">
+    const paintHeaderAndStepper = (m, pbc) => {
+      const headEl = container.querySelector("#jbConHeaderSlot");
+      const stepEl = container.querySelector("#jbConStepperSlot");
+      if (headEl) {
+        headEl.innerHTML = `
           <div class="jb-con-title">
             <span>🤖 ${esc(L("AI 審計管家", "AI Audit Concierge"))}</span>
             <span class="ios-badge">${esc(pbc.client_name)} · FY ${esc(pbc.fy_end)}</span>
           </div>
           <span class="jb-con-chip ${pbc.readiness_pct === 100 ? "ok" : "warn"}">${esc(L(`完成度 ${pbc.readiness_pct}%`, `${pbc.readiness_pct}% Ready`))}</span>
-        </div>
+        `;
+      }
+      if (stepEl) {
+        stepEl.innerHTML = m.steps.map((s, i) => `<div class="jb-con-step ${s.done ? "done" : i === m.firstPendingIdx ? "active" : ""}">${s.done ? "✓" : "•"} ${esc(s.label)}</div>`).join("");
+      }
+    };
 
-        <div class="jb-con-stepper">
-          ${steps.map((s, i) => `<div class="jb-con-step ${s.done ? "done" : i === firstPendingIdx ? "active" : ""}">${s.done ? "✓" : "•"} ${esc(s.label)}</div>`).join("")}
-        </div>
-
-        <div class="jb-con-msg">${esc(assistantMsg)}</div>
-
-        <div class="jb-con-buckets">
-          ${buckets.map((b) => {
-            const cls = b.status === "verified" || b.status === "waived" ? "ok" : (b.status === "uploaded" || b.status === "partial") ? "warn" : "bad";
-            const icon = cls === "ok" ? "✓" : cls === "warn" ? "!" : "×";
-            const shortTitle = (isTc() ? b.title_tc : b.title_en).replace(/^\d+\.\s*/, "").replace(/\s*\([^)]*\)$/, "");
-            return `<span class="jb-con-chip ${cls}">${icon} ${esc(shortTitle)}</span>`;
-          }).join("")}
-        </div>
-
-        <div class="jb-con-acts">
-          <button type="button" class="btn small primary" id="jbConUploadBtn">${esc(L("📎 上載文件 (PDF/圖片)", "📎 Upload Docs"))}</button>
-          <button type="button" class="btn small" id="jbConAutoRunBtn">${esc(L("🚀 一鍵自動匯入及入賬", "🚀 Auto-Import & Book"))}</button>
-          <button type="button" class="btn small" id="jbConAskAiBtn">${esc(openQueries > 0 ? L(`💬 在對話中確認查詢 (${openQueries})`, `💬 Resolve Queries (${openQueries})`) : L("💬 讓 AI 逐步引導我", "💬 Guide Me in Chat"))}</button>
-          <a class="btn small" href="${esc(docxHref)}" download>${esc(L("📄 初版審計報告 (.docx)", "📄 Draft Audit (.docx)"))}</a>
-          <a class="btn small" href="${esc(pdfHref)}" target="_blank" rel="noopener">${esc(L("📑 法定報表 & BIR51 (.pdf)", "📑 StatPack (.pdf)"))}</a>
-          ${openQueries > 0 ? `<a class="btn small" href="${esc(xlsxHref)}" download>${esc(L("📊 查詢清單 (.xlsx)", "📊 Queries (.xlsx)"))}</a>` : ""}
-        </div>
-        <div class="jb-con-status" id="jbConStatus"></div>
+    const m0 = computeMetrics(state);
+    container.innerHTML = `
+      <div class="jb-con-card">
+        <div class="jb-con-head" id="jbConHeaderSlot"></div>
+        <div class="jb-con-stepper" id="jbConStepperSlot"></div>
+        <div class="jb-con-feed" id="jbConFeed"></div>
       </div>
     `;
+    paintHeaderAndStepper(m0, state.pbc);
+    const feed = container.querySelector("#jbConFeed");
 
-    const statusEl = container.querySelector("#jbConStatus");
+    const appendTurn = (role, html) => {
+      const el = document.createElement("div");
+      el.className = `jb-con-turn ${role}`;
+      el.innerHTML = role === "ai"
+        ? `<div class="jb-con-av">JB</div><div class="jb-con-bubble">${html}</div>`
+        : `<div class="jb-con-bubble">${html}</div>`;
+      feed.appendChild(el);
+      return el;
+    };
 
-    // 1. Open Two-Pane Smart Upload Modal (Left: 5 Categories, Right: Drag & Drop + AI Auto-Classify)
-    container.querySelector("#jbConUploadBtn")?.addEventListener("click", () => {
-      if (typeof window.jbOpenSmartUploadModal === "function") {
-        window.jbOpenSmartUploadModal({
-          client,
-          pbcData: pbc,
-          onDone: () => mountAuditConcierge({ container, client, onAskAi }),
-        });
-      }
-    });
+    const openUploadFlow = () => {
+      if (typeof window.jbOpenSmartUploadModal !== "function") return;
+      window.jbOpenSmartUploadModal({
+        client,
+        pbcData: state.pbc,
+        onDone: async (doneFiles = []) => {
+          if (!doneFiles.length) return;
+          const names = doneFiles.slice(0, 4).map((f) => f.name).join("、") + (doneFiles.length > 4 ? L(` 等 ${doneFiles.length} 份文件`, ` (+${doneFiles.length - 4} more)`) : "");
+          appendTurn("user", esc(L(`我已上載了 ${doneFiles.length} 份文件：${names}`, `I uploaded ${doneFiles.length} file(s): ${names}`)));
 
-    // 2. One-Click Pipeline: Batch Import Bank PDFs + Bulk Auto-Bookkeeping
-    container.querySelector("#jbConAutoRunBtn")?.addEventListener("click", async () => {
-      const btn = container.querySelector("#jbConAutoRunBtn");
-      btn.disabled = true;
-      statusEl.textContent = L("步驟 1/3：正在掃描並批量匯入銀行月結單 PDF…", "Step 1/3: Batch-importing bank statement PDFs…");
+          const typingTurn = appendTurn("ai", `<span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(L("正在核對您的新檔案並更新清單…", "Checking your new files & updating checklist…"))}`);
+          try {
+            state = await fetchConciergeState(client);
+            const m = computeMetrics(state);
+            paintHeaderAndStepper(m, state.pbc);
+            typingTurn.querySelector(".jb-con-bubble").innerHTML = `
+              <div>${esc(L(
+                `收到！我已經幫您把這 ${doneFiles.length} 份文件自動分類並存檔好 ✅ 接下來，點擊下方「🚀 一鍵自動處理」，我就會幫您解析銀行月結單並自動完成對賬入數！`,
+                `Got them! I've auto-classified and filed all ${doneFiles.length} file(s) ✅ Next, click "🚀 One-Click Auto-Process" and I'll import your bank statements and book them automatically!`
+              ))}</div>
+              ${renderChipsHtml(m.buckets)}
+              <div class="jb-con-acts">
+                <button type="button" class="btn small primary" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>
+                <button type="button" class="btn small" data-con-action="upload">${esc(L("📎 繼續補交文件", "📎 Upload More"))}</button>
+              </div>
+            `;
+            wireFeedActions(typingTurn);
+          } catch (e) {
+            typingTurn.querySelector(".jb-con-bubble").innerHTML = `<span class="bad">${esc(e.message || String(e))}</span>`;
+          }
+        },
+      });
+    };
+
+    const runAutoProcessFlow = async () => {
+      appendTurn("user", esc(L("請幫我一鍵自動處理並生成報表", "Please run one-click auto-processing")));
+      const aiTurn = appendTurn("ai", `<span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(L("好的！步驟 1/3：正在掃描並匯入銀行月結單 PDF…", "On it! Step 1/3: Scanning & importing bank statement PDFs…"))}`);
+      const bubble = aiTurn.querySelector(".jb-con-bubble");
+
       try {
         const filesRes = await fetch("/books/files?client=" + encodeURIComponent(client)).then((r) => r.json());
         const allFiles = Array.isArray(filesRes) ? filesRes : (filesRes.files || []);
@@ -183,13 +195,15 @@
           }).then((r) => r.json());
           addedLines = Number(imp.total_added || 0);
         }
-        statusEl.textContent = L("步驟 2/3：正在套用銀行規則及預設規則自動入賬…", "Step 2/3: Running bulk auto-bookkeeping…");
+
+        bubble.innerHTML = `<span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(L("步驟 2/3：正在套用銀行規則、供應商詞典及預設規則自動入賬…", "Step 2/3: Running bulk auto-bookkeeping…"))}`;
         const prev = await fetch("/books/bank-statement/auto-post/preview", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ client, bank_account: "1010" }),
         }).then((r) => r.json());
         let postedCount = 0;
+        let flaggedCount = 0;
         if (prev.proposals && prev.proposals.length) {
           const ex = await fetch("/books/bank-statement/auto-post/execute", {
             method: "POST",
@@ -197,22 +211,102 @@
             body: JSON.stringify({ client, bank_account: "1010", items: prev.proposals }),
           }).then((r) => r.json());
           postedCount = Number(ex.posted_count || 0);
+          flaggedCount = Number(ex.flagged_count || 0);
         }
-        statusEl.textContent = L("步驟 3/3：正在更新審計進度與客戶查詢清單…", "Step 3/3: Refreshing audit progress…");
-        if (typeof showNotice === "function") {
-          showNotice(L(`自動處理完成：新匯入 ${addedLines} 筆銀行流水、自動入賬及對賬 ${postedCount} 筆！`, `Auto-processed: imported ${addedLines} line(s), auto-posted ${postedCount} line(s)!`), true);
-        }
-        mountAuditConcierge({ container, client, onAskAi });
-      } catch (e) {
-        statusEl.textContent = e.message || String(e);
-        btn.disabled = false;
-      }
-    });
 
-    // 3. Conversational AI Guidance (sends directly to JournalBot in a new thread!)
-    container.querySelector("#jbConAskAiBtn")?.addEventListener("click", () => {
+        bubble.innerHTML = `<span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(L("步驟 3/3：正在核對資產負債表、銀行結餘及 BIR51 利得稅…", "Step 3/3: Verifying Balance Sheet, bank tie-out & BIR51 tax…"))}`;
+        await fetch("/books/pbc-checklist?client=" + encodeURIComponent(client) + "&rescan=1");
+        state = await fetchConciergeState(client);
+        const m = computeMetrics(state);
+        paintHeaderAndStepper(m, state.pbc);
+
+        const summaryLine = L(
+          `✅ 自動處理完成！我已新匯入 ${addedLines} 筆銀行流水，並自動入賬及對賬了 ${postedCount} 筆交易${flaggedCount ? `（其中 ${flaggedCount} 筆已標記 [待核實]）` : ""}。`,
+          `✅ Auto-processing complete! Imported ${addedLines} new bank line(s) and auto-booked ${postedCount} transaction(s)${flaggedCount ? ` (${flaggedCount} flagged [待核實])` : ""}.`
+        );
+        const nextLine = m.stage4Done
+          ? L("🎉 資產負債表已借貸平衡且銀行結餘 0.00 差異！您可以直接下載初版審計報告：", "🎉 Balance Sheet is balanced & Bank tied out (0.00 variance)! Your Draft Audit Report is ready:")
+          : m.openQueries > 0
+            ? L(`目前還有 ${m.openQueries} 項待確認查詢，您可以點擊「💬 在對話中確認查詢」逐項回覆我，或先下載初版審計報告預覽：`, `There are ${m.openQueries} item(s) to clarify in chat, or you can preview the draft audit report below:`)
+            : L("您可以繼續補交其餘檔案，或立即下載目前的初版審計報告：", "You can upload any remaining files or download the current draft audit report:");
+
+        bubble.innerHTML = `
+          <div>${esc(summaryLine)}</div>
+          <div style="margin-top:6px">${esc(nextLine)}</div>
+          <div class="jb-con-acts">
+            <a class="btn small primary" href="${esc(m.docxHref)}" download>${esc(L("📄 下載初版審計報告 (.docx)", "📄 Draft Audit (.docx)"))}</a>
+            <a class="btn small" href="${esc(m.pdfHref)}" target="_blank" rel="noopener">${esc(L("📑 法定報表 & BIR51 (.pdf)", "📑 StatPack (.pdf)"))}</a>
+            ${m.openQueries > 0 ? `<button type="button" class="btn small" data-con-action="ask-ai">${esc(L(`💬 在對話中確認查詢 (${m.openQueries})`, `💬 Resolve Queries (${m.openQueries})`))}</button>` : ""}
+            ${m.openQueries > 0 ? `<a class="btn small" href="${esc(m.xlsxHref)}" download>${esc(L("📊 查詢清單 (.xlsx)", "📊 Queries (.xlsx)"))}</a>` : ""}
+          </div>
+        `;
+        wireFeedActions(aiTurn);
+        if (typeof showNotice === "function") showNotice(summaryLine, true);
+      } catch (e) {
+        bubble.innerHTML = `<span class="bad">${esc(e.message || String(e))}</span>`;
+      }
+    };
+
+    const askAiFlow = () => {
+      const m = computeMetrics(state);
+      const pbc = state.pbc;
+      const askPrompt = !m.stage1Done
+        ? L(`請幫我檢查 ${pbc.client_name}（${pbc.fy_end} 年度）還欠哪些審計資料和銀行月結單，並逐項引導我補交。`, `Check missing PBC documents and bank months for ${pbc.client_name} (FY ${pbc.fy_end}) and guide me step-by-step.`)
+        : m.openQueries > 0
+          ? L(`請列出 ${pbc.client_name} 目前需要我確認的 ${m.openQueries} 項客戶查詢及待核實交易，我直接在此回覆您以便更新入賬。`, `List the ${m.openQueries} open client queries for ${pbc.client_name} so I can answer them right here.`)
+          : L(`請為我總結 ${pbc.client_name}（${m.period.from} 至 ${m.period.to}）的財務報表重點、BIR51 應繳利得稅及審計報告下載連結。`, `Summarize ${pbc.client_name}'s financial statements, BIR51 profits tax, and draft audit report links.`);
       if (typeof onAskAi === "function") onAskAi(askPrompt);
-    });
+    };
+
+    const wireFeedActions = (scope) => {
+      scope.querySelectorAll('[data-con-action="upload"]').forEach((b) => { b.onclick = openUploadFlow; });
+      scope.querySelectorAll('[data-con-action="auto-run"]').forEach((b) => { b.onclick = runAutoProcessFlow; });
+      scope.querySelectorAll('[data-con-action="ask-ai"]').forEach((b) => { b.onclick = askAiFlow; });
+    };
+
+    // Initial natural AI greeting turn (progressive disclosure based on current client stage)
+    let firstTurnHtml = "";
+    if (!m0.stage1Done) {
+      const missNames = m0.missingBuckets.map((b) => (isTc() ? b.title_tc.replace(/^\d+\.\s*/, "").replace(/\s*\([^)]*\)$/, "") : b.title_en.replace(/^\d+\.\s*/, ""))).join("、");
+      const moText = m0.missingMonths.length
+        ? L(`（銀行月結單尚欠 ${m0.missingMonths.length} 個月，如 ${m0.missingMonths.slice(0, 3).join("、")}${m0.missingMonths.length > 3 ? " 等" : ""}）`, ` (${m0.missingMonths.length} missing bank months, e.g. ${m0.missingMonths.slice(0, 3).join(", ")})`)
+        : "";
+      firstTurnHtml = `
+        <div>${esc(L(`您好！我是您的 AI 審計管家 😊 我現正為 ${state.pbc.client_name} 準備 ${state.pbc.fy_start} 至 ${state.pbc.fy_end} 的審計報告。`, `Hi! I'm your AI Audit Concierge 😊 I'm preparing the ${state.pbc.fy_start}–${state.pbc.fy_end} audit report for ${state.pbc.client_name}.`))}</div>
+        <div style="margin-top:6px">${esc(L(`我剛檢查了客戶資料夾，目前還需要補充：${missNames || "銀行月結單"}${moText}。請點擊下方「📎 上載文件」一次拖放所有檔案，我會自動幫您分類整理！`, `I checked your folder and still need: ${missNames || "bank statements"}${moText}. Click "📎 Upload Docs" below to drop all your files at once — I'll sort them automatically!`))}</div>
+        ${renderChipsHtml(m0.buckets)}
+        <div class="jb-con-acts">
+          <button type="button" class="btn small primary" data-con-action="upload">${esc(L("📎 上載文件", "📎 Upload Docs"))}</button>
+          <button type="button" class="btn small" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>
+          <button type="button" class="btn small" data-con-action="ask-ai">${esc(L("💬 問 AI 引導我", "💬 Ask AI"))}</button>
+        </div>
+      `;
+    } else if (m0.stage4Done) {
+      firstTurnHtml = `
+        <div>${esc(L(`您好！好消息 🎉 ${state.pbc.client_name}（${m0.period.from} 至 ${m0.period.to}）的所有必備資料、13 個月銀行連續性及報表核對已全部通過（0.00 差異）！`, `Hi! Great news 🎉 All required PBC docs, 13-month bank continuity, and Pre-FS checks for ${state.pbc.client_name} (${m0.period.from}–${m0.period.to}) have passed (0.00 variance)!`))}</div>
+        <div style="margin-top:6px">${esc(L("您可以直接下載初版審計報告 (.docx / .pdf)，或在對話中與我核對剩餘的客戶查詢項目：", "You can download your Draft Audit Report (.docx / .pdf) directly below, or review any open client queries with me:"))}</div>
+        ${renderChipsHtml(m0.buckets)}
+        <div class="jb-con-acts">
+          <a class="btn small primary" href="${esc(m0.docxHref)}" download>${esc(L("📄 下載初版審計報告 (.docx)", "📄 Draft Audit (.docx)"))}</a>
+          <a class="btn small" href="${esc(m0.pdfHref)}" target="_blank" rel="noopener">${esc(L("📑 法定報表 & BIR51 (.pdf)", "📑 StatPack (.pdf)"))}</a>
+          ${m0.openQueries > 0 ? `<button type="button" class="btn small" data-con-action="ask-ai">${esc(L(`💬 在對話中確認查詢 (${m0.openQueries})`, `💬 Resolve Queries (${m0.openQueries})`))}</button>` : ""}
+          <button type="button" class="btn small" data-con-action="upload">${esc(L("📎 補交文件", "📎 Upload Docs"))}</button>
+        </div>
+      `;
+    } else {
+      firstTurnHtml = `
+        <div>${esc(L(`您好！${state.pbc.client_name} 的主要審計資料已收到 ✅ 點擊「🚀 一鍵自動處理」即可完成銀行對賬入數並準備初版審計報告。`, `Hi! Key audit documents for ${state.pbc.client_name} are in ✅ Click "🚀 One-Click Auto-Process" to run bank bookkeeping and prepare the draft audit report.`))}</div>
+        ${renderChipsHtml(m0.buckets)}
+        <div class="jb-con-acts">
+          <button type="button" class="btn small primary" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>
+          <button type="button" class="btn small" data-con-action="upload">${esc(L("📎 上載文件", "📎 Upload Docs"))}</button>
+          <button type="button" class="btn small" data-con-action="ask-ai">${esc(L("💬 在對話中確認查詢", "💬 Review Queries in Chat"))}</button>
+        </div>
+      `;
+    }
+
+    const firstTurn = appendTurn("ai", firstTurnHtml);
+    wireFeedActions(firstTurn);
   }
 
   window.jbMountAuditConcierge = mountAuditConcierge;
