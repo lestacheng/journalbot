@@ -258,10 +258,70 @@
       return `<div class="jb-con-chip-row"><button type="button" class="jb-con-chip ${cls}" data-con-open-bucket="${esc(b.key)}" style="border:0;cursor:pointer;text-align:left;font-family:inherit;"><span>${icon} ${esc(shortTitle)}</span><span style="font-size:11.5px;opacity:.85">${esc(statusText)} ›</span></button><button type="button" class="jb-con-ai-btn" data-con-analyze-bucket="${esc(b.key)}" data-con-analyze-label="${esc(shortTitle)}" ${cnt === 0 ? `disabled title="${esc(L("請先上載此類別文件", "Upload files in this category first"))}"` : `title="${esc(L(`單獨進行「${shortTitle}」AI 分析`, `Run AI analysis for ${shortTitle}`))}"`}>✨ ${esc(L("AI 分析", "AI"))}</button></div>`;
     }).join("")}</div>`;
 
+    const GUIDED_STEPS = [
+      {
+        key: "bank_cash",
+        short_tc: "① 銀行月結單",
+        short_en: "1. Bank Statements",
+        title_tc: "1. 銀行及現金",
+        title_en: "1. Bank & Cash",
+        prompt_tc: (pbc) => `步驟 1 / 5 — 銀行月結單：請先上載 ${pbc.client_name} 本年度（${pbc.fy_start} 至 ${pbc.fy_end} 及結算日後首月）的銀行月結單（支援 PDF、CSV 及手機拍攝相片 JPG/PNG）。上載完成後，我會立即自動解析流水（相片自動啟用 Vision LLM 識別）、匯入系統、自動入賬及核對 13 個月結餘連續性！`,
+        prompt_en: (pbc) => `Step 1 / 5 — Bank Statements: Upload ${pbc.client_name}'s bank statements for ${pbc.fy_start}–${pbc.fy_end} (+ 1st post-YE month). Supports PDF, CSV, and mobile photos (JPG/PNG via Vision LLM). Once uploaded, I'll immediately extract lines, auto-book transactions, and check 13-month continuity!`,
+      },
+      {
+        key: "revenue",
+        short_tc: "② 收入與應收",
+        short_en: "2. Revenue",
+        title_tc: "2. 收入與應收",
+        title_en: "2. Revenue & Receivables",
+        prompt_tc: () => "步驟 2 / 5 — 收入與應收：請上載本年度的銷售發票、收據或合約（支援拖入整個資料夾及 WhatsApp 相片）。上載後我會自動用 Vision LLM / 原生識別提取日期與金額，並即時建立審計覆核記錄！",
+        prompt_en: () => "Step 2 / 5 — Revenue & Receivables: Upload sales invoices, receipts, or contracts (folders & WhatsApp photos supported). I'll automatically run Vision LLM / native extraction and create review records right away!",
+      },
+      {
+        key: "expenses_payroll",
+        short_tc: "③ 費用及薪酬",
+        short_en: "3. Expenses & Payroll",
+        title_tc: "3. 費用、應付及薪酬",
+        title_en: "3. Expenses & Payroll",
+        prompt_tc: () => "步驟 3 / 5 — 費用、應付及薪酬：請上載租金/水電單、營運開支單據、IR56B 僱主報稅表或 MPF 供款單。上載後我會自動識別並建立相應審計記錄！",
+        prompt_en: () => "Step 3 / 5 — Expenses & Payroll: Upload rent/utility bills, expense receipts, IR56B, or MPF statements. I'll automatically extract and create the audit records!",
+      },
+      {
+        key: "prior_audit_tax",
+        short_tc: "④ 上年度審計/報稅",
+        short_en: "4. Prior Audit & Tax",
+        title_tc: "4. 上年度審計及報稅資料",
+        title_en: "4. Prior Audit & Tax",
+        prompt_tc: () => "步驟 4 / 5 — 上年度審計及報稅資料：請上載上年度審計報告、財務報表及利得稅計算表 (BIR51)。上載後我會自動提取期初結餘、承前稅務虧損 (Loss b/f) 及銀行豁免利息！",
+        prompt_en: () => "Step 4 / 5 — Prior Audit & Tax: Upload prior-year audited FS and Profits Tax Computation (BIR51). I'll automatically extract opening balances, tax loss b/f, and exempt interest!",
+      },
+      {
+        key: "statutory",
+        short_tc: "⑤ 法定公司文件",
+        short_en: "5. Statutory Docs",
+        title_tc: "5. 法定公司文件",
+        title_en: "5. Statutory Documents",
+        prompt_tc: () => "步驟 5 / 5 — 法定公司文件：最後一步！請上載商業登記證 (BR)、公司註冊證書 (CI) 及最新周年申報表 (NAR1)。上載後我會自動更新公司註冊資料，並為您整理最終審計報告！",
+        prompt_en: () => "Step 5 / 5 — Statutory Documents: Final step! Upload BR, CI, and latest NAR1. I'll update statutory metadata automatically and prepare your final Draft Audit Report!",
+      },
+    ];
+
+    let activeGuidedIdx = 0;
+
     const paintHeaderAndStepper = (m) => {
       const stepEl = container.querySelector("#jbConStepperSlot");
       if (stepEl) {
-        stepEl.innerHTML = m.steps.map((s, i) => `<div class="jb-con-step ${s.done ? "done" : i === m.firstPendingIdx ? "active" : ""}">${s.done ? "✓" : "•"} ${esc(s.label)}</div>`).join("");
+        stepEl.innerHTML = GUIDED_STEPS.map((gs, i) => {
+          const b = (m.buckets || []).find((x) => x.key === gs.key);
+          const cnt = Number(b?.file_count || 0);
+          const isBankInc = gs.key === "bank_cash" && m.missingMonths.length > 0 && b?.status !== "verified" && b?.status !== "waived";
+          const done = b && (b.status === "verified" || b.status === "waived" || (cnt > 0 && !isBankInc));
+          const isAct = i === activeGuidedIdx;
+          return `<button type="button" class="jb-con-step ${done ? "done" : isAct ? "active" : ""}" data-con-step-idx="${i}" style="cursor:pointer;font-family:inherit;">${done ? "✓" : "•"} ${esc(L(gs.short_tc, gs.short_en))}</button>`;
+        }).join("");
+        stepEl.querySelectorAll("[data-con-step-idx]").forEach((btn) => {
+          btn.onclick = () => promptGuidedStep(Number(btn.dataset.conStepIdx));
+        });
       }
     };
 
@@ -285,7 +345,7 @@
       return el;
     };
 
-    const openUploadFlow = (initialMode = "auto") => {
+    const openUploadFlow = (initialMode = "auto", { autoAnalyzeBucket = "", nextStepAfter = null } = {}) => {
       if (typeof window.jbOpenSmartUploadModal !== "function") return;
       window.jbOpenSmartUploadModal({
         client,
@@ -295,6 +355,12 @@
           if (doneFiles.length) {
             const names = doneFiles.slice(0, 4).map((f) => f.name).join("、") + (doneFiles.length > 4 ? L(` 等 ${doneFiles.length} 份文件`, ` (+${doneFiles.length - 4} more)`) : "");
             appendTurn("user", esc(L(`我已上載了 ${doneFiles.length} 份文件：${names}`, `I uploaded ${doneFiles.length} file(s): ${names}`)));
+          }
+          // Step-by-step guided auto-processing: immediately start AI extraction & record creation for this step!
+          if (autoAnalyzeBucket && doneFiles.length) {
+            const gs = GUIDED_STEPS.find((x) => x.key === autoAnalyzeBucket);
+            await runBucketAnalyzeFlow(autoAnalyzeBucket, gs ? L(gs.title_tc, gs.title_en) : autoAnalyzeBucket, { silentUserTurn: true, nextStepAfter });
+            return;
           }
           const typingTurn = appendTurn("ai", `<span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(L("正在核對您的檔案並更新清單…", "Checking your files & updating checklist…"))}`);
           try {
@@ -345,7 +411,7 @@
       });
     };
 
-    const watchBatchJob = (job, aiTurn) => {
+    const watchBatchJob = (job, aiTurn, { nextStepAfter = null } = {}) => {
       const bubble = aiTurn.querySelector(".jb-con-bubble");
       let cancelledByUnmount = false;
 
@@ -423,13 +489,17 @@
               `✅ 「${p.title || p.bucket_key}」完成！共分析 ${p.files_processed || 0} 份本年度文件，已生成/更新 ${p.reviews_created || 0} 份審計覆核摘要${skipDoneNote}。`,
               `✅ ${p.title || p.bucket_key} complete! Analysed ${p.files_processed || 0} in-FY file(s) and updated ${p.reviews_created || 0} audit review(s)${skipDoneNote}.`
             );
+            const nextStepBtn = nextStepAfter !== null && nextStepAfter < GUIDED_STEPS.length
+              ? `<button type="button" class="btn small primary" data-con-go-step="${nextStepAfter}">${esc(L(`繼續下一步：${GUIDED_STEPS[nextStepAfter].short_tc} →`, `Next: ${GUIDED_STEPS[nextStepAfter].short_en} →`))}</button>`
+              : nextStepAfter === GUIDED_STEPS.length
+                ? `<button type="button" class="btn small primary" data-con-action="show-summary">${esc(L("🎉 檢視最終審計報告 →", "🎉 View Final Audit Report →"))}</button>`
+                : "";
             bubble.innerHTML = `
               <div>${esc(doneMsg)}</div>
-              ${renderChipsHtml(m.buckets, m.missingMonths)}
               ${renderOutstandingBox(m)}
               <div class="jb-con-acts">
-                <button type="button" class="btn small" data-con-jump="document_register">${esc(L("📋 前往文件登記冊檢視", "📋 View in Doc Register"))}</button>
-                ${m.allRequiredUploaded ? `<button type="button" class="btn small" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>` : ""}
+                ${nextStepBtn}
+                <button type="button" class="btn small" data-con-jump="document_register">${esc(L("📋 文件登記冊", "📋 Doc Register"))}</button>
               </div>
             `;
             wireFeedActions(aiTurn);
@@ -445,16 +515,23 @@
           );
           const nextLine = m.stage4Done
             ? L("🎉 資產負債表已借貸平衡且銀行結餘 0.00 差異！您可以直接下載初版審計報告：", "🎉 Balance Sheet is balanced & Bank tied out (0.00 variance)! Your Draft Audit Report is ready:")
-            : m.openQueries > 0
-              ? L(`目前還有 ${m.openQueries} 項待確認查詢，您可以點擊「💬 在對話中確認查詢」逐項回覆我，或先下載初版審計報告預覽：`, `There are ${m.openQueries} item(s) to clarify in chat, or you can preview the draft audit report below:`)
-              : L("您可以繼續補交其餘檔案，或立即下載目前的初版審計報告：", "You can upload any remaining files or download the current draft audit report:");
+            : nextStepAfter !== null && nextStepAfter < GUIDED_STEPS.length
+              ? L(`銀行月結單步驟已完成！接下來請點擊下方進入「${GUIDED_STEPS[nextStepAfter].short_tc}」：`, `Bank statement step complete! Continue to "${GUIDED_STEPS[nextStepAfter].short_en}" below:`)
+              : m.openQueries > 0
+                ? L(`目前還有 ${m.openQueries} 項待確認查詢，您可以點擊「💬 在對話中確認查詢」逐項回覆我，或先下載初版審計報告預覽：`, `There are ${m.openQueries} item(s) to clarify in chat, or you can preview the draft audit report below:`)
+                : L("您可以繼續補交其餘檔案，或立即下載目前的初版審計報告：", "You can upload any remaining files or download the current draft audit report:");
+
+          const bankNextBtn = nextStepAfter !== null && nextStepAfter < GUIDED_STEPS.length
+            ? `<button type="button" class="btn small primary" data-con-go-step="${nextStepAfter}">${esc(L(`繼續下一步：${GUIDED_STEPS[nextStepAfter].short_tc} →`, `Next: ${GUIDED_STEPS[nextStepAfter].short_en} →`))}</button>`
+            : "";
 
           bubble.innerHTML = `
             <div>${esc(summaryLine)}</div>
             <div style="margin-top:6px">${esc(nextLine)}</div>
             ${renderOutstandingBox(m)}
             <div class="jb-con-acts">
-              <a class="btn small primary" href="${esc(m.docxHref)}" download>${esc(L("📄 下載初版審計報告 (.docx)", "📄 Draft Audit (.docx)"))}</a>
+              ${bankNextBtn}
+              <a class="btn small ${bankNextBtn ? "" : "primary"}" href="${esc(m.docxHref)}" download>${esc(L("📄 下載初版審計報告 (.docx)", "📄 Draft Audit (.docx)"))}</a>
               <a class="btn small" href="${esc(m.pdfHref)}" target="_blank" rel="noopener">${esc(L("📑 法定報表 & BIR51 (.pdf)", "📑 StatPack (.pdf)"))}</a>
               ${m.openQueries > 0 ? `<button type="button" class="btn small" data-con-action="ask-ai">${esc(L(`💬 在對話中確認查詢 (${m.openQueries})`, `💬 Resolve Queries (${m.openQueries})`))}</button>` : ""}
               ${m.openQueries > 0 ? `<a class="btn small" href="${esc(m.xlsxHref)}" download>${esc(L("📊 查詢清單 (.xlsx)", "📊 Queries (.xlsx)"))}</a>` : ""}
@@ -492,10 +569,12 @@
       }
     };
 
-    const runBucketAnalyzeFlow = async (bucketKey, bucketLabel) => {
+    const runBucketAnalyzeFlow = async (bucketKey, bucketLabel, { silentUserTurn = false, nextStepAfter = null } = {}) => {
       if (!bucketKey) return;
-      appendTurn("user", esc(L(`✨ 請單獨幫我 AI 分析「${bucketLabel}」`, `✨ Please run AI analysis for "${bucketLabel}"`)));
-      const aiTurn = appendTurn("ai", `<span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(L(`好的！正在將「${bucketLabel}」加入後台 AI 分析佇列…`, `Queuing background AI analysis for "${bucketLabel}"…`))}`);
+      if (!silentUserTurn) {
+        appendTurn("user", esc(L(`✨ 請單獨幫我 AI 分析「${bucketLabel}」`, `✨ Please run AI analysis for "${bucketLabel}"`)));
+      }
+      const aiTurn = appendTurn("ai", `<span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(L(`好的！正在自動識別及分析「${bucketLabel}」並建立系統記錄…`, `Extracting & analysing "${bucketLabel}" and creating records…`))}`);
       try {
         const r = await fetch("/books/batch-jobs", {
           method: "POST",
@@ -509,7 +588,7 @@
         }
         if (!r.ok || !d.job) throw new Error(d.error || "Could not queue category analysis");
         window.dispatchEvent(new CustomEvent("jb-batch-job-started", { detail: { job: d.job } }));
-        watchBatchJob(d.job, aiTurn);
+        watchBatchJob(d.job, aiTurn, { nextStepAfter });
       } catch (e) {
         aiTurn.querySelector(".jb-con-bubble").innerHTML = `<span class="bad">${esc(e.message || String(e))}</span>`;
       }
@@ -572,11 +651,74 @@
       }
     };
 
+    const promptGuidedStep = (idx, { isInitial = false } = {}) => {
+      const m = computeMetrics(state);
+      activeGuidedIdx = Math.max(0, Math.min(GUIDED_STEPS.length - 1, idx));
+      paintHeaderAndStepper(m);
+      const gs = GUIDED_STEPS[activeGuidedIdx];
+      const b = (m.buckets || []).find((x) => x.key === gs.key) || { file_count: 0, status: "missing" };
+      const cnt = Number(b.file_count || 0);
+      const nextIdx = activeGuidedIdx + 1;
+      const stepStatus = cnt > 0
+        ? L(`目前已存檔 ${cnt} 份本年度文件${gs.key === "bank_cash" && m.missingMonths.length ? `（尚欠 ${m.missingMonths.length} 個月）` : " ✅"}`, `${cnt} in-FY file(s) uploaded${gs.key === "bank_cash" && m.missingMonths.length ? ` (${m.missingMonths.length} mo missing)` : " ✅"}`)
+        : L("目前尚未上載此類別文件", "No files uploaded for this step yet");
+
+      const introLine = isInitial
+        ? `<div>${esc(L(`您好！我是您的 AI 審計管家 😊 我會一步一步帶您完成 ${state.pbc.client_name}（${state.pbc.fy_start} 至 ${state.pbc.fy_end}）的審計資料收集與入賬。`, `Hi! I'm your AI Audit Concierge 😊 I'll guide you step-by-step through ${state.pbc.client_name}'s (${state.pbc.fy_start}–${state.pbc.fy_end}) audit.`))}</div>`
+        : "";
+
+      const html = `
+        ${introLine}
+        <div style="${isInitial ? "margin-top:6px" : ""}">${esc(L(gs.prompt_tc(state.pbc), gs.prompt_en(state.pbc)))}</div>
+        <div style="margin-top:6px;font-size:12px;color:var(--muted,#64748b);font-weight:600;">📂 ${esc(L(gs.title_tc, gs.title_en))}：${esc(stepStatus)}</div>
+        <div class="jb-con-acts">
+          <button type="button" class="btn small primary" data-con-guided-upload="${esc(gs.key)}" data-con-next-after="${nextIdx}">${esc(L(`📎 上載${gs.title_tc.replace(/^\d+\.\s*/, "")}`, `📎 Upload ${gs.short_en.replace(/^\d+\.\s*/, "")}`))}</button>
+          ${cnt > 0 ? `<button type="button" class="btn small" data-con-guided-analyze="${esc(gs.key)}" data-con-analyze-label="${esc(L(gs.title_tc, gs.title_en))}" data-con-next-after="${nextIdx}">✨ ${esc(L("立即 AI 分析", "Run AI Now"))}</button>` : ""}
+          ${nextIdx < GUIDED_STEPS.length
+            ? `<button type="button" class="btn small" data-con-go-step="${nextIdx}">${esc(L(`下一步 (${nextIdx + 1}/5) →`, `Next (${nextIdx + 1}/5) →`))}</button>`
+            : `<button type="button" class="btn small" data-con-action="show-summary">${esc(L("完成並檢視報告 →", "Finish & View Report →"))}</button>`}
+          <button type="button" class="btn small" data-con-action="show-overview">${esc(L("📋 檢視全部 5 項清單", "📋 All 5 Steps"))}</button>
+        </div>
+      `;
+      const turn = appendTurn("ai", html);
+      wireFeedActions(turn);
+    };
+
+    const showFullOverviewTurn = () => {
+      const m = computeMetrics(state);
+      const html = `
+        <div>${esc(L(`以下為 ${state.pbc.client_name}（${m.period.from} 至 ${m.period.to}）的全部 5 大類審計清單與待辦進度：`, `Here is the full 5-category audit checklist & status for ${state.pbc.client_name} (${m.period.from}–${m.period.to}):`))}</div>
+        ${renderChipsHtml(m.buckets, m.missingMonths)}
+        ${renderOutstandingBox(m)}
+        <div class="jb-con-acts">
+          ${m.allRequiredUploaded ? `<button type="button" class="btn small primary" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>` : `<button type="button" class="btn small primary" data-con-action="upload">${esc(L("📎 上載文件", "📎 Upload Docs"))}</button>`}
+          <a class="btn small" href="${esc(m.docxHref)}" download>${esc(L("📄 初版審計報告 (.docx)", "📄 Draft Audit (.docx)"))}</a>
+          <a class="btn small" href="${esc(m.pdfHref)}" target="_blank" rel="noopener">${esc(L("📑 法定報表 & BIR51 (.pdf)", "📑 StatPack (.pdf)"))}</a>
+        </div>
+      `;
+      const turn = appendTurn("ai", html);
+      wireFeedActions(turn);
+    };
+
     const wireFeedActions = (scope) => {
       scope.querySelectorAll('[data-con-action="upload"]').forEach((b) => { b.onclick = () => openUploadFlow("auto"); });
       scope.querySelectorAll('[data-con-action="next"]').forEach((b) => { b.onclick = nextStepFlow; });
       scope.querySelectorAll('[data-con-action="auto-run"]').forEach((b) => { b.onclick = runAutoProcessFlow; });
       scope.querySelectorAll('[data-con-action="ask-ai"]').forEach((b) => { b.onclick = askAiFlow; });
+      scope.querySelectorAll('[data-con-action="show-overview"]').forEach((b) => { b.onclick = showFullOverviewTurn; });
+      scope.querySelectorAll('[data-con-action="show-summary"]').forEach((b) => { b.onclick = showFullOverviewTurn; });
+      scope.querySelectorAll('[data-con-go-step]').forEach((b) => { b.onclick = () => promptGuidedStep(Number(b.dataset.conGoStep)); });
+      scope.querySelectorAll('[data-con-guided-upload]').forEach((b) => {
+        b.onclick = () => openUploadFlow(b.dataset.conGuidedUpload, {
+          autoAnalyzeBucket: b.dataset.conGuidedUpload,
+          nextStepAfter: Number(b.dataset.conNextAfter),
+        });
+      });
+      scope.querySelectorAll('[data-con-guided-analyze]').forEach((b) => {
+        b.onclick = () => runBucketAnalyzeFlow(b.dataset.conGuidedAnalyze, b.dataset.conAnalyzeLabel || b.dataset.conGuidedAnalyze, {
+          nextStepAfter: Number(b.dataset.conNextAfter),
+        });
+      });
       scope.querySelectorAll('[data-con-open-bucket]').forEach((b) => { b.onclick = () => openUploadFlow(b.dataset.conOpenBucket); });
       scope.querySelectorAll('[data-con-analyze-bucket]').forEach((b) => {
         b.onclick = () => runBucketAnalyzeFlow(b.dataset.conAnalyzeBucket, b.dataset.conAnalyzeLabel || b.dataset.conAnalyzeBucket);
@@ -586,55 +728,32 @@
       });
     };
 
-    // Initial natural AI greeting turn (progressive disclosure based on current client stage)
-    let firstTurnHtml = "";
-    if (!m0.stage1Done) {
-      const unUpNames = m0.unUploadedBuckets.map((b) => (isTc() ? b.title_tc.replace(/^\d+\.\s*/, "").replace(/\s*\([^)]*\)$/, "") : b.title_en.replace(/^\d+\.\s*/, ""))).join("、");
-      const moText = m0.missingMonths.length
-        ? L(`（銀行月結單尚欠 ${m0.missingMonths.length} 個月，如 ${m0.missingMonths.slice(0, 3).join("、")}${m0.missingMonths.length > 3 ? " 等" : ""}）`, ` (${m0.missingMonths.length} missing bank months, e.g. ${m0.missingMonths.slice(0, 3).join(", ")})`)
-        : "";
-      const statusPrompt = !m0.allRequiredUploaded
-        ? L(`我剛檢查了客戶資料夾，目前還需要補充：${unUpNames}${moText}。請點擊下方「📎 上載文件」一次拖放所有檔案，我會自動幫您分類整理！`, `I checked your folder and still need: ${unUpNames}${moText}. Click "📎 Upload Docs" below to drop all your files at once — I'll sort them automatically!`)
-        : L(`我剛檢查了客戶資料夾，全部 5 大類審計文件均已上載齊全${moText} ✅ 請依照下方「📌 目前待辦事項」完成審核或直接點擊「🚀 一鍵自動處理」繼續！`, `I checked your folder — all 5 required audit document categories are uploaded${moText} ✅ Follow the Outstanding Items below or click "🚀 One-Click Auto-Process"!`);
-      firstTurnHtml = `
-        <div>${esc(L(`您好！我是您的 AI 審計管家 😊 我現正為 ${state.pbc.client_name} 準備 ${state.pbc.fy_start} 至 ${state.pbc.fy_end} 的審計報告。`, `Hi! I'm your AI Audit Concierge 😊 I'm preparing the ${state.pbc.fy_start}–${state.pbc.fy_end} audit report for ${state.pbc.client_name}.`))}</div>
-        <div style="margin-top:6px">${esc(statusPrompt)}</div>
-        ${renderChipsHtml(m0.buckets, m0.missingMonths)}
-        ${renderOutstandingBox(m0)}
-        <div class="jb-con-acts">
-          ${m0.allRequiredUploaded
-            ? `<button type="button" class="btn small primary" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button><button type="button" class="btn small" data-con-action="upload">${esc(L("📎 補充文件", "📎 Upload More"))}</button>`
-            : `<button type="button" class="btn small primary" data-con-action="upload">${esc(L("📎 上載文件", "📎 Upload Docs"))}</button><button type="button" class="btn small" data-con-action="next">${esc(L("下一步 →", "Next →"))}</button>`}
-        </div>
-      `;
-    } else if (m0.stage4Done) {
-      firstTurnHtml = `
+    // Initial turn: if Pre-FS is already all-clear, show Final Audit Report Ready; otherwise start Step-by-Step Guided Flow at first incomplete step!
+    if (m0.stage4Done) {
+      const firstTurnHtml = `
         <div>${esc(L(`您好！好消息 🎉 ${state.pbc.client_name}（${m0.period.from} 至 ${m0.period.to}）的所有必備資料、13 個月銀行連續性及報表核對已全部通過（0.00 差異）！`, `Hi! Great news 🎉 All required PBC docs, 13-month bank continuity, and Pre-FS checks for ${state.pbc.client_name} (${m0.period.from}–${m0.period.to}) have passed (0.00 variance)!`))}</div>
-        <div style="margin-top:6px">${esc(L("您可以直接下載初版審計報告 (.docx / .pdf)，或在對話中與我核對剩餘的客戶查詢項目：", "You can download your Draft Audit Report (.docx / .pdf) directly below, or review any open client queries with me:"))}</div>
+        <div style="margin-top:6px">${esc(L("您可以直接下載初版審計報告 (.docx / .pdf)，或點擊上方步驟按鈕補充任何類別的文件：", "You can download your Draft Audit Report (.docx / .pdf) directly below, or click any step above to add/re-analyse documents:"))}</div>
         ${renderChipsHtml(m0.buckets, m0.missingMonths)}
         ${renderOutstandingBox(m0)}
         <div class="jb-con-acts">
           <a class="btn small primary" href="${esc(m0.docxHref)}" download>${esc(L("📄 下載初版審計報告 (.docx)", "📄 Draft Audit (.docx)"))}</a>
           <a class="btn small" href="${esc(m0.pdfHref)}" target="_blank" rel="noopener">${esc(L("📑 法定報表 & BIR51 (.pdf)", "📑 StatPack (.pdf)"))}</a>
           ${m0.openQueries > 0 ? `<button type="button" class="btn small" data-con-action="ask-ai">${esc(L(`💬 在對話中確認查詢 (${m0.openQueries})`, `💬 Resolve Queries (${m0.openQueries})`))}</button>` : ""}
-          <button type="button" class="btn small" data-con-action="upload">${esc(L("📎 補交文件", "📎 Upload Docs"))}</button>
+          <button type="button" class="btn small" data-con-go-step="0">${esc(L("🔁 逐步檢視 / 補交", "🔁 Step-by-Step Mode"))}</button>
         </div>
       `;
+      const firstTurn = appendTurn("ai", firstTurnHtml);
+      wireFeedActions(firstTurn);
     } else {
-      firstTurnHtml = `
-        <div>${esc(L(`您好！${state.pbc.client_name} 的主要審計資料已收到 ✅ 點擊「🚀 一鍵自動處理」即可完成銀行對賬入數並準備初版審計報告。`, `Hi! Key audit documents for ${state.pbc.client_name} are in ✅ Click "🚀 One-Click Auto-Process" to run bank bookkeeping and prepare the draft audit report.`))}</div>
-        ${renderChipsHtml(m0.buckets, m0.missingMonths)}
-        ${renderOutstandingBox(m0)}
-        <div class="jb-con-acts">
-          <button type="button" class="btn small primary" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>
-          <button type="button" class="btn small" data-con-action="upload">${esc(L("📎 上載文件", "📎 Upload Docs"))}</button>
-          <button type="button" class="btn small" data-con-action="ask-ai">${esc(L("💬 在對話中確認查詢", "💬 Review Queries in Chat"))}</button>
-        </div>
-      `;
+      const firstIncomplete = GUIDED_STEPS.findIndex((gs) => {
+        const b = (m0.buckets || []).find((x) => x.key === gs.key);
+        const cnt = Number(b?.file_count || 0);
+        if (cnt === 0) return true;
+        if (gs.key === "bank_cash" && m0.missingMonths.length > 0) return true;
+        return false;
+      });
+      promptGuidedStep(firstIncomplete >= 0 ? firstIncomplete : 0, { isInitial: true });
     }
-
-    const firstTurn = appendTurn("ai", firstTurnHtml);
-    wireFeedActions(firstTurn);
 
     // Auto-resume any currently running background batch job for this client
     try {

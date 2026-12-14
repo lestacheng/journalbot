@@ -9,6 +9,7 @@ import { BankRec } from "./bankrec.js";
 import { BankRules } from "./bankrules.js";
 import { getOpsSetting } from "./ops-scheduler.mjs";
 import { DEFAULT_AUDIT_RULES, classifyDocument } from "./doc-prompts.mjs";
+import { saveHkStatPackMeta } from "./hk-statpack.mjs";
 
 const BUCKET_META = {
   bank_cash: { label_tc: "1. 銀行及現金", label_en: "1. Bank & Cash", default_cat: "02_BANKING" },
@@ -26,6 +27,8 @@ function extractQuickAuditSummary(fileName, rawText, category, bucketKey) {
   const dates = [...new Set([...text.matchAll(/\b(20\d{2}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+20\d{2})\b/gi)].map((m) => m[1]))].slice(0, 5);
   const brMatch = text.match(/(?:Business Registration|商業登記)[^\n]{0,40}?(\d{8})/i);
   const crMatch = text.match(/(?:Company Number|No\.|公司編號)[^\n]{0,20}?(\d{6,8})/i);
+  const lossBfMatch = text.match(/(?:loss\s*brought\s*forward|prior\s*year\s*tax\s*loss|承前稅務虧損)[^\n0-9]{0,35}\(?([0-9]{1,3}(?:,[0-9]{3})*(?:\.\d{2})?)\)?/i);
+  const exemptIntMatch = text.match(/(?:interest\s*income\s*exempted|bank\s*interest\s*income|銀行豁免利息)[^\n0-9]{0,35}\(?([0-9]{1,3}(?:,[0-9]{3})*(?:\.\d{2})?)\)?/i);
 
   const lines = [
     `### 自動文件分析摘要：${fileName}`,
@@ -36,6 +39,8 @@ function extractQuickAuditSummary(fileName, rawText, category, bucketKey) {
   if (amounts.length) lines.push(`- **偵測金額**：${amounts.join("、")}`);
   if (brMatch) lines.push(`- **商業登記號碼 (BR)**：${brMatch[1]}`);
   if (crMatch) lines.push(`- **公司註冊編號 (CR)**：${crMatch[1]}`);
+  if (lossBfMatch) lines.push(`- **承前稅務虧損 (Loss b/f)**：HK$${lossBfMatch[1]}`);
+  if (exemptIntMatch) lines.push(`- **銀行豁免利息**：HK$${exemptIntMatch[1]}`);
   const snippet = text.replace(/\s+/g, " ").trim().slice(0, 320);
   if (snippet) lines.push(`\n**內容摘錄**：\n> ${snippet}${text.length > 320 ? "…" : ""}`);
   else lines.push(`\n> ⚠️ 此檔案未能提取文字（可能為模糊掃描檔），建議人工覆核。`);
@@ -44,7 +49,29 @@ function extractQuickAuditSummary(fileName, rawText, category, bucketKey) {
   const exceptions = needsReview
     ? [{ description: "掃描檔未能提取足夠文字，請人工核對原檔", source: fileName, resolution: "開啟原檔確認內容" }]
     : [];
-  return { analysis: lines.join("\n"), needsReview, exceptions };
+  const taxFigures = amounts.slice(0, 4).map((a, idx) => ({
+    label: idx === 0 ? (bucketKey === "revenue" ? "Revenue Amount" : bucketKey === "expenses_payroll" ? "Expense Amount" : "Detected Amount") : `Amount ${idx + 1}`,
+    amount: a.replace(/[^0-9.]/g, ""),
+    currency: /USD/i.test(a) ? "USD" : "HKD",
+    period: dates[0] || "",
+    source: fileName,
+  }));
+  const statMetaPatch = {};
+  if (bucketKey === "statutory") {
+    if (brMatch) statMetaPatch.br_number = brMatch[1];
+    if (crMatch) statMetaPatch.cr_number = crMatch[1];
+  }
+  if (bucketKey === "prior_audit_tax") {
+    if (lossBfMatch) {
+      const n = Number(lossBfMatch[1].replace(/,/g, ""));
+      if (Number.isFinite(n) && n > 0) statMetaPatch.tax_loss_bf = n;
+    }
+    if (exemptIntMatch) {
+      const n = Number(exemptIntMatch[1].replace(/,/g, ""));
+      if (Number.isFinite(n) && n > 0) statMetaPatch.exempt_interest = n;
+    }
+  }
+  return { analysis: lines.join("\n"), needsReview, exceptions, taxFigures, statMetaPatch };
 }
 
 const yieldLoop = () => new Promise((r) => setImmediate(r));
@@ -227,7 +254,8 @@ export class BatchQueue {
         if (!f) continue;
         const lower = String(f.name || "").toLowerCase();
         const mime = String(f.mime || "").toLowerCase();
-        if (!(mime === "application/pdf" || lower.endsWith(".pdf") || lower.endsWith(".csv") || lower.endsWith(".txt"))) continue;
+        const isImg = mime.startsWith("image/") || /\.(jpe?g|png|webp|bmp|tiff?)$/i.test(lower);
+        if (!(mime === "application/pdf" || lower.endsWith(".pdf") || lower.endsWith(".csv") || lower.endsWith(".txt") || isImg)) continue;
         if (bf.out_of_fy) {
           skippedOutOfFy.push({ name: f.name, ym: bf.detected_ym || "" });
         } else {
@@ -329,6 +357,20 @@ export class BatchQueue {
             });
             progress.bank_lines_added = (progress.bank_lines_added || 0) + Number(imp.added || 0);
             progress.bank_lines_skipped = (progress.bank_lines_skipped || 0) + Number(imp.skipped_duplicates || 0);
+          }
+          // If a bank photo/non-PDF yielded no tabular bank lines, still save a Vision LLM audit review so nothing is lost
+          if (byTargetAcct.size === 0 && rawText.trim().length > 10) {
+            const existingRev = await this.db.get("SELECT id FROM document_analysis_reviews WHERE client_id=? AND file_id=? LIMIT 1", clientId, f.id);
+            if (!existingRev) {
+              const { analysis, needsReview, exceptions, taxFigures } = extractQuickAuditSummary(f.name, rawText, "02_BANKING", "bank_cash");
+              await this.db.run(
+                `INSERT INTO document_analysis_reviews
+                 (id, client_id, file_id, thread_id, status, analysis, category, ref_id, needs_review, tax_figures, exceptions, updated_at)
+                 VALUES (?, ?, ?, 'batch-ai', 'pending', ?, '02_BANKING', ?, ?, ?, ?, NOW())`,
+                randomUUID(), clientId, f.id, analysis, f.name.slice(0, 120), needsReview, JSON.stringify(taxFigures), JSON.stringify(exceptions)
+              );
+              progress.reviews_created = (progress.reviews_created || 0) + 1;
+            }
           }
           progress.bank_pdfs_processed = (progress.bank_pdfs_processed || 0) + 1;
         } catch (e) {
@@ -485,7 +527,10 @@ export class BatchQueue {
           const rawText = typeof ex === "string" ? ex : String(ex?.text || "");
           const det = classifyDocument({ filename: fileRow.name, text: rawText });
           const cat = det?.category || bMeta.default_cat;
-          const { analysis, needsReview, exceptions } = extractQuickAuditSummary(fileRow.name, rawText, cat, bucketKey);
+          const { analysis, needsReview, exceptions, taxFigures, statMetaPatch } = extractQuickAuditSummary(fileRow.name, rawText, cat, bucketKey);
+          if (statMetaPatch && Object.keys(statMetaPatch).length) {
+            await saveHkStatPackMeta(this.db, clientId, statMetaPatch).catch(() => {});
+          }
 
           const existingRev = await this.db.get(
             "SELECT id, status FROM document_analysis_reviews WHERE client_id=? AND file_id=? ORDER BY created_at DESC LIMIT 1",
@@ -495,17 +540,17 @@ export class BatchQueue {
             const revId = randomUUID();
             await this.db.run(
               `INSERT INTO document_analysis_reviews
-               (id, client_id, file_id, thread_id, status, analysis, category, ref_id, needs_review, exceptions, updated_at)
-               VALUES (?, ?, ?, 'batch-ai', 'pending', ?, ?, ?, ?, ?, NOW())`,
-              revId, clientId, fileRow.id, analysis, cat, fileRow.name.slice(0, 120), needsReview, JSON.stringify(exceptions)
+               (id, client_id, file_id, thread_id, status, analysis, category, ref_id, needs_review, tax_figures, exceptions, updated_at)
+               VALUES (?, ?, ?, 'batch-ai', 'pending', ?, ?, ?, ?, ?, ?, NOW())`,
+              revId, clientId, fileRow.id, analysis, cat, fileRow.name.slice(0, 120), needsReview, JSON.stringify(taxFigures), JSON.stringify(exceptions)
             );
             progress.reviews_created = (progress.reviews_created || 0) + 1;
           } else if (existingRev.status !== "approved") {
             await this.db.run(
               `UPDATE document_analysis_reviews
-               SET analysis=?, category=?, needs_review=?, exceptions=?, updated_at=NOW()
+               SET analysis=?, category=?, needs_review=?, tax_figures=?, exceptions=?, updated_at=NOW()
                WHERE id=?`,
-              analysis, cat, needsReview, JSON.stringify(exceptions), existingRev.id
+              analysis, cat, needsReview, JSON.stringify(taxFigures), JSON.stringify(exceptions), existingRev.id
             );
             progress.reviews_created = (progress.reviews_created || 0) + 1;
           }
