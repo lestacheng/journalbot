@@ -177,7 +177,7 @@ export class BatchQueue {
         });
         await yieldLoop();
         try {
-          const ex = this.extractFileText(f);
+          const ex = await this.extractFileText(f);
           const rawText = typeof ex === "string" ? ex : String(ex?.text || "");
           const parsed = parseBankStatementText(rawText, f.name);
           const secs = Array.isArray(parsed.sections) && parsed.sections.length ? parsed.sections : [{ name: "Main", lines: parsed.lines || [] }];
@@ -244,7 +244,7 @@ export class BatchQueue {
       // Phase 3: Refresh PBC checklist & continuity cache
       await this.#update(id, { completed_steps: completedSteps, current_label: "正在核對 12+1 個月銀行連續性及審計清單…", progress });
       await yieldLoop();
-      const pbc = await computePbcChecklist(this.ledger, { clientId, forceRescan: false, extractTextFn: this.extractFileText });
+      const pbc = await computePbcChecklist(this.ledger, { clientId, forceRescan: false });
       progress.pbc_readiness_pct = pbc.readiness_pct;
       completedSteps = totalSteps;
 

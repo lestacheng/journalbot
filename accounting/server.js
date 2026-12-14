@@ -4,7 +4,9 @@ import { readFileSync, mkdirSync, writeFileSync, unlinkSync, mkdtempSync, readdi
 import { randomUUID, createHash } from "node:crypto";
 import { join, dirname, extname, basename } from "node:path";
 import { tmpdir } from "node:os";
-import { execFileSync } from "node:child_process";
+import { execFileSync, execFile } from "node:child_process";
+import { promisify } from "node:util";
+const execFileAsync = promisify(execFile);
 import { fileURLToPath } from "node:url";
 import { openDb } from "./db.js";
 import { Ledger } from "./ledger.js";
@@ -28,6 +30,45 @@ import { previewBulkBankAutoPost, executeBulkBankAutoPost } from "./bank-autopos
 import { buildClientQueryList, buildQueryListXlsx } from "./client-queries.mjs";
 import { BatchQueue } from "./batch-queue.mjs";
 import { sendEmail, sendTestEmail } from "./mailer.mjs";
+
+async function runTesseractOcrAsync(imgPath) {
+  for (const lang of ["eng+chi_tra", "eng"]) {
+    try {
+      const { stdout } = await execFileAsync("tesseract", [imgPath, "stdout", "-l", lang, "--psm", "6"], { encoding: "utf8", timeout: 25000, maxBuffer: 5 * 1024 * 1024 });
+      return String(stdout || "").trim();
+    } catch {}
+  }
+  return "";
+}
+
+async function extractPdfTextWithOcrAsync(diskPath, maxOcrPages = 6) {
+  let pages = 0, text = "", isScanned = true, ocrUsed = false;
+  try {
+    const { stdout } = await execFileAsync("pdftotext", ["-layout", diskPath, "-"], { encoding: "utf8", timeout: 15000, maxBuffer: 5 * 1024 * 1024 });
+    const p = String(stdout || "").split("\f").map((x) => x.trim()).filter(Boolean);
+    pages = p.length;
+    text = p.map((x, i) => `--- Page ${i + 1} ---\n${x}`).join("\n\n").slice(0, 80000);
+    isScanned = text.replace(/\s+/g, "").length < 30;
+  } catch { isScanned = true; }
+  if (isScanned) {
+    const workDir = mkdtempSync(join(tmpdir(), "jb-pdf-ocr-"));
+    try {
+      await execFileAsync("pdftoppm", ["-png", "-r", "300", "-gray", "-f", "1", "-l", String(maxOcrPages), diskPath, join(workDir, "p")], { timeout: 30000 });
+      const imgs = readdirSync(workDir).filter((n) => n.endsWith(".png")).sort();
+      const ocrPages = [];
+      for (let i = 0; i < imgs.length; i++) {
+        const t = await runTesseractOcrAsync(join(workDir, imgs[i]));
+        if (t) ocrPages.push(`--- Page ${i + 1} (OCR 300 DPI) ---\n${t}`);
+      }
+      if (ocrPages.length) {
+        text = ocrPages.join("\n\n").slice(0, 80000);
+        pages = Math.max(pages, imgs.length);
+        ocrUsed = true;
+      }
+    } catch {} finally { rmSync(workDir, { recursive: true, force: true }); }
+  }
+  return { pages, text, isScanned, ocrUsed };
+}
 
 function runTesseractOcr(imgPath) {
   for (const lang of ["eng+chi_tra", "eng"]) {
@@ -77,11 +118,11 @@ mkdirSync(fileDir, { recursive: true });
 startOpsScheduler(ledger);
 const batchQueue = new BatchQueue({
   ledger,
-  extractFileText: (f) => {
+  extractFileText: async (f) => {
     const diskPath = join(fileDir, f.id);
     const mime = String(f.mime || "").toLowerCase();
     if (mime === "application/pdf" || String(f.name || "").toLowerCase().endsWith(".pdf")) {
-      return extractPdfTextWithOcr(diskPath, 8);
+      return extractPdfTextWithOcrAsync(diskPath, 6);
     }
     return { text: readFileSync(diskPath, "utf8").slice(0, 80000) };
   },

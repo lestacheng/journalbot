@@ -202,11 +202,22 @@
 
       renderProgress(job);
 
+      let transientRetries = 0;
       const poll = async () => {
         if (cancelledByUnmount || !document.body.contains(aiTurn)) return;
         try {
           const r = await fetch("/books/batch-jobs/" + encodeURIComponent(job.id));
-          const d = await r.json();
+          const rawTxt = await r.text();
+          let d;
+          try { d = JSON.parse(rawTxt); } catch {
+            if (transientRetries < 5) {
+              transientRetries++;
+              setTimeout(poll, 1500);
+              return;
+            }
+            throw new Error(rawTxt.slice(0, 140) || `HTTP ${r.status}`);
+          }
+          transientRetries = 0;
           if (!r.ok || !d.job) throw new Error(d.error || "Failed to check job status");
           const j = d.job;
           if (j.status === "queued" || j.status === "running") {
@@ -267,7 +278,11 @@
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ client, bank_account: "1010", section_filter: "current" }),
         });
-        const d = await r.json();
+        const rawTxt = await r.text();
+        let d;
+        try { d = JSON.parse(rawTxt); } catch {
+          throw new Error(rawTxt.slice(0, 140) || `HTTP ${r.status}`);
+        }
         if (!r.ok || !d.job) throw new Error(d.error || "Could not queue background job");
         watchBatchJob(d.job, aiTurn);
       } catch (e) {
