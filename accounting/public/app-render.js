@@ -272,7 +272,12 @@ async function render() {
     } catch (error) { $('main').innerHTML = `<p class="bad">${esc(error.message)}</p>`; }
     return;
   }
-  if (!client) return;
+  if (!client) {
+    if (tab === "dashboard" && typeof window.jbRenderEmptyChatHome === "function") {
+      window.jbRenderEmptyChatHome($("main"));
+    }
+    return;
+  }
   $("acctWrap").hidden = tab !== "ledger";
   $("bankWrap").hidden = tab !== "bank";
   const main = $("main");

@@ -1515,6 +1515,95 @@ createServer(async (req, res) => {
       await logActionAudit(client.id, "bulk_bank_auto_post", actor, `Auto-posted ${result.posted_count} bank line(s) (${result.flagged_count} flagged [待核實], ${result.skipped_count} skipped) on ${bankAccount}`);
       return json(res, 200, result);
     }
+    if (path === "/clients/auto-create-from-doc" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const name = String(url.searchParams.get("name") || "company-doc").replace(/[\\/\x00-\x1f]/g, "_").slice(0, 180);
+      const chunks = []; let size = 0;
+      for await (const chunk of req) { size += chunk.length; if (size > 20 * 1024 * 1024) return json(res, 413, { error: "File exceeds 20 MB" }); chunks.push(chunk); }
+      if (!size) return json(res, 400, { error: "File is empty" });
+      const buf = Buffer.concat(chunks);
+      const sha256 = createHash("sha256").update(buf).digest("hex");
+      const id = randomUUID();
+      const mime = String(req.headers["content-type"] || "application/octet-stream").slice(0, 100);
+      const diskPath = join(fileDir, id);
+      writeFileSync(diskPath, buf, { mode: 0o600 });
+
+      let rawText = "", engine = "";
+      try {
+        const ex = await extractDocumentTextSmart(ledger.db, { diskPath, filename: name, mime, maxPages: 2 });
+        rawText = String(ex.text || "");
+        engine = ex.engine || "";
+      } catch {}
+
+      // Extract HK legal company name from BR / CI / NAR1 / Audited FS text
+      const extractCompanyName = (txt, fallbackFile) => {
+        const lines = String(txt || "").split(/\r?\n/).map((l) => l.replace(/[*`#>|]/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean);
+        // 1. Look for explicit English HK company name ending in LIMITED / LTD
+        for (const l of lines) {
+          const m = l.match(/([A-Z][A-Za-z0-9&.,'\-\s]{2,90}?(?:CO\.?,?\s*)?(?:LIMITED|LTD\.?))\b/);
+          if (m && !/^(THE|INDEPENDENT|HONG KONG|BANK OF CHINA|HONGKONG AND SHANGHAI|COMPANIES REGISTRY|INLAND REVENUE)/i.test(m[1].trim())) {
+            const candidate = m[1].replace(/\s+/g, " ").trim();
+            if (candidate.length >= 6 && candidate.length <= 100) return candidate;
+          }
+        }
+        // 2. Look for Traditional Chinese company name ending in 有限公司
+        for (const l of lines) {
+          const m = l.match(/([\u4e00-\u9fffA-Za-z0-9（）()]{2,40}有限公司)/);
+          if (m && !/香港上海滙豐銀行|中國銀行|恒生銀行|渣打銀行|星展銀行/.test(m[1])) {
+            return m[1].trim();
+          }
+        }
+        // 3. Fallback to cleaned filename
+        return String(fallbackFile || "New Client").replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim().slice(0, 80) || "New Client";
+      };
+
+      const companyName = extractCompanyName(rawText, name);
+      const brMatch = rawText.match(/(?:Business Registration|商業登記)[^\n]{0,40}?(\d{8})/i);
+      const crMatch = rawText.match(/(?:Company Number|No\.|公司編號|CR\s*No)[^\n]{0,25}?(\d{6,8})/i);
+
+      // Reuse existing client if same name already exists, otherwise create new HKD client
+      let clientRow = await ledger.db.get("SELECT id, name, currency FROM clients WHERE LOWER(name)=LOWER(?) LIMIT 1", companyName);
+      let createdNew = false;
+      if (!clientRow) {
+        clientRow = await ledger.createClient(companyName, "HKD", true);
+        createdNew = true;
+      }
+
+      // Ensure 01_法定公司文件 (Statutory) folder exists & save file into it
+      const statFolderName = "01_法定公司文件 (Statutory)";
+      let folderRow = await ledger.db.get("SELECT id, name FROM file_folders WHERE client_id=? AND parent_id IS NULL AND name=?", clientRow.id, statFolderName);
+      if (!folderRow) {
+        const fid = randomUUID();
+        await ledger.db.run("INSERT INTO file_folders(id, name, parent_id, client_id) VALUES(?, ?, NULL, ?)", fid, statFolderName, clientRow.id);
+        folderRow = { id: fid, name: statFolderName };
+      }
+
+      try {
+        await ledger.db.run(
+          "INSERT INTO client_files(id,client_id,name,mime,size,source,contact_id,folder_id,sha256) VALUES(?,?,?,?,?,'portal',NULL,?,?)",
+          id, clientRow.id, name, mime, size, folderRow.id, sha256
+        );
+      } catch (error) {
+        unlinkSync(diskPath);
+        throw error;
+      }
+
+      const metaPatch = { legal_name: companyName };
+      if (brMatch) metaPatch.br_number = brMatch[1];
+      if (crMatch) metaPatch.cr_number = crMatch[1];
+      await saveHkStatPackMeta(ledger.db, clientRow.id, metaPatch).catch(() => {});
+
+      await logActionAudit(clientRow.id, "auto_create_client_from_doc", actor, `${createdNew ? "Created" : "Matched"} client "${companyName}" from ${name}`);
+      return json(res, 201, {
+        ok: true,
+        created_new: createdNew,
+        client: { id: clientRow.id, name: clientRow.name, currency: clientRow.currency || "HKD" },
+        extracted: { company_name: companyName, br_number: brMatch?.[1] || "", cr_number: crMatch?.[1] || "" },
+        file: { id, name, folder_name: folderRow.name },
+        engine,
+      });
+    }
     if (path === "/admin/clear-all-data" && req.method === "POST") {
       const actor = actorFromReq(req, "web");
       if (actor.actorRole !== "admin") return json(res, 403, { error: "Admin access required" });

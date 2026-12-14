@@ -631,5 +631,160 @@
     wireTooltips(main);
   }
 
+  function renderEmptyChatHome(main) {
+    if (!main) return;
+    ensureStyles();
+    const hr = (typeof hkHour === "function") ? hkHour() : new Date().getHours();
+    const greeting = hr < 12 ? L("早安，有甚麼可以幫到你？", "Good morning, how can I help?")
+      : hr < 18 ? L("午安，有甚麼可以幫到你？", "Good afternoon, how can I help?")
+        : L("晚上好，有甚麼可以幫到你？", "Good evening, how can I help?");
+    const suggestions = isTc()
+      ? ["我想建立新公司並開始準備審計報告", "幫我從商業登記證 (BR) 建立新客戶", "開始 5 步審計文件收集流程"]
+      : ["Set up a new company and start audit prep", "Create a client from BR / CI / NAR1", "Start the 5-step audit workflow"];
+
+    main.innerHTML = `
+      <div class="ios-sales ios-accounting">
+        <div class="ov-chat-home">
+          <div class="ov-chat-hero">
+            <h1>${esc(greeting)}</h1>
+          </div>
+          <div class="ov-chat-mode-bar">
+            <button type="button" class="ov-concierge-btn" id="ovEmptyConciergeBtn">🤖 ${esc(L("AI 審計管家", "AI Audit Concierge"))}</button>
+          </div>
+          <div id="ovEmptyFeed" style="width:min(720px,100%);display:flex;flex-direction:column;gap:10px;margin-bottom:12px;" hidden></div>
+          <form class="ov-composer" id="ovEmptyComposerForm">
+            <textarea id="ovEmptyChatInput" rows="2" placeholder="${esc(L("輸入訊息開始對話（例如：幫我建立新客戶並開始審計）…", "Message JournalBot (e.g. Set up a new company and start audit)…"))}"></textarea>
+            <div class="ov-composer-foot" style="justify-content:flex-end;border-top:0;padding-top:4px;margin-top:4px">
+              <button type="submit" class="ov-send-btn" id="ovEmptySendBtn" aria-label="${esc(L("發送", "Send"))}">${SEND_ICON}</button>
+            </div>
+          </form>
+          <div class="ov-prompts" id="ovEmptyPrompts">
+            ${suggestions.map((q) => `<button type="button" class="ov-prompt-chip" data-ov-empty-prompt="${esc(q)}">${esc(q)}</button>`).join("")}
+          </div>
+        </div>
+      </div>`;
+
+    const feed = main.querySelector("#ovEmptyFeed");
+    const input = main.querySelector("#ovEmptyChatInput");
+    const form = main.querySelector("#ovEmptyComposerForm");
+    const promptsEl = main.querySelector("#ovEmptyPrompts");
+    const conBtn = main.querySelector("#ovEmptyConciergeBtn");
+
+    const appendBubble = (role, html) => {
+      feed.hidden = false;
+      const turn = document.createElement("div");
+      turn.style.cssText = `display:flex;justify-content:${role === "user" ? "flex-end" : "flex-start"};`;
+      const bg = role === "user" ? "#636973" : "#f1f2f4";
+      const fg = role === "user" ? "#ffffff" : "#1f2329";
+      const rad = role === "user" ? "18px 18px 6px 18px" : "18px 18px 18px 6px";
+      turn.innerHTML = `<div style="max-width:86%;padding:12px 16px;border-radius:${rad};background:${bg};color:${fg};font-size:13.5px;line-height:1.55;text-align:left;">${html}</div>`;
+      feed.appendChild(turn);
+      return turn;
+    };
+
+    const handleCompanyDocUpload = async (files, triggerEl) => {
+      const file = (files && files[0]) || null;
+      if (!file) return;
+      if (triggerEl) triggerEl.style.pointerEvents = "none";
+      appendBubble("user", esc(L(`📎 已上載公司文件：${file.name}`, `📎 Uploaded company document: ${file.name}`)));
+      const aiWait = appendBubble("ai", `⏳ ${esc(L("正在透過 Vision LLM / 原生識別讀取公司名稱及註冊資料，並自動建立會計客戶…", "Reading company name & registration details via Vision LLM / native extraction and creating client…"))}`);
+      try {
+        const r = await fetch("/books/clients/auto-create-from-doc?name=" + encodeURIComponent(file.name), {
+          method: "POST",
+          headers: { "content-type": file.type || "application/octet-stream" },
+          body: file,
+        });
+        const d = await r.json();
+        if (!r.ok || !d.client) throw new Error(d.error || "Could not create client from document");
+        const c = d.client;
+        const extra = [
+          d.extracted?.br_number ? `BR: ${d.extracted.br_number}` : "",
+          d.extracted?.cr_number ? `CR: ${d.extracted.cr_number}` : "",
+        ].filter(Boolean).join(" · ");
+        aiWait.firstElementChild.innerHTML = `
+          <div>✅ ${esc(L(
+            `已自動識別公司「${c.name}」並成功建立會計客戶${extra ? `（${extra}）` : ""}！文件已歸檔至「${d.file?.folder_name || "01_法定公司文件"}」。`,
+            `Identified "${c.name}" and created your accounting client${extra ? ` (${extra})` : ""}! Document filed in "${d.file?.folder_name || "01_Statutory"}".`
+          ))}</div>
+          <div style="margin-top:8px;font-size:12.5px;color:#475569">${esc(L("正在為您切換至新客戶並啟動 5 步 AI 審計管家…", "Switching to your new client and opening the 5-step AI Audit Concierge…"))}</div>
+        `;
+        localStorage.setItem("jb_overview_chat_mode", "1");
+        if (typeof loadClients === "function") await loadClients();
+        const sel = document.getElementById("client");
+        if (sel) sel.value = String(c.id);
+        if (typeof rememberClient === "function") rememberClient(String(c.id));
+        if (typeof showNotice === "function") showNotice(L(`✅ 已自動建立客戶：${c.name}`, `✅ Created client: ${c.name}`), true);
+        setTimeout(() => {
+          if (typeof render === "function") render();
+        }, 900);
+      } catch (e) {
+        if (triggerEl) triggerEl.style.pointerEvents = "";
+        aiWait.firstElementChild.innerHTML = `<span class="bad">${esc(e.message || String(e))}</span>`;
+      }
+    };
+
+    const showUploadCompanyPrompt = (userText) => {
+      if (userText) appendBubble("user", esc(userText));
+      if (promptsEl) promptsEl.hidden = true;
+      const boxId = "jbAutoClientDrop_" + Date.now();
+      const inputId = "jbAutoClientInput_" + Date.now();
+      const turn = appendBubble("ai", `
+        <div>${esc(L(
+          "您好！系統目前尚未建立任何會計客戶 😊 請先上載貴公司的法定文件（商業登記證 BR、公司註冊證書 CI、周年申報表 NAR1 或上年度審計報告），支援 PDF 或手機相片（JPG/PNG）。上載後我會自動識別公司名稱並即時建立客戶！",
+          "Hi! No accounting client is set up yet 😊 Please upload your company document (BR, CI, NAR1, or prior audited FS — PDF or mobile photo JPG/PNG). I'll automatically extract the company name and create the client for you!"
+        ))}</div>
+        <div id="${boxId}" style="margin-top:10px;border:2px dashed #cbd5e1;border-radius:14px;padding:18px 14px;text-align:center;background:#fff;cursor:pointer;">
+          <div style="font-size:22px;margin-bottom:4px">🏢</div>
+          <div style="font-weight:700;font-size:13px;margin-bottom:4px">${esc(L("拖放公司文件到此處（BR / CI / NAR1 / 審計報告）", "Drop company document here (BR / CI / NAR1 / FS)"))}</div>
+          <div style="font-size:12px;color:#64748b;margin-bottom:10px">${esc(L("系統將自動以 Vision LLM / 原生識別讀取公司名稱並建立客戶", "Auto-extracts company name via Vision LLM / native text & creates client"))}</div>
+          <label class="btn small primary" style="cursor:pointer;margin:0">
+            📎 ${esc(L("選擇公司文件上載", "Upload Company Document"))}
+            <input type="file" id="${inputId}" accept=".pdf,.png,.jpg,.jpeg,.webp,.docx" hidden>
+          </label>
+        </div>
+      `);
+      const dz = turn.querySelector("#" + boxId);
+      const fi = turn.querySelector("#" + inputId);
+      fi?.addEventListener("change", (ev) => handleCompanyDocUpload(ev.target.files, dz));
+      dz?.addEventListener("dragover", (ev) => { ev.preventDefault(); dz.style.borderColor = "#2563eb"; dz.style.background = "#eff6ff"; });
+      dz?.addEventListener("dragleave", () => { dz.style.borderColor = "#cbd5e1"; dz.style.background = "#fff"; });
+      dz?.addEventListener("drop", (ev) => {
+        ev.preventDefault();
+        dz.style.borderColor = "#cbd5e1";
+        dz.style.background = "#fff";
+        handleCompanyDocUpload(ev.dataTransfer?.files, dz);
+      });
+    };
+
+    const autoGrow = () => {
+      if (!input) return;
+      input.style.height = "auto";
+      input.style.height = Math.min(200, Math.max(52, input.scrollHeight)) + "px";
+    };
+    input?.addEventListener("input", autoGrow);
+    input?.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+        ev.preventDefault();
+        form?.requestSubmit();
+      }
+    });
+    form?.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const text = String(input?.value || "").trim();
+      if (!text) return;
+      input.value = "";
+      autoGrow();
+      showUploadCompanyPrompt(text);
+    });
+    conBtn?.addEventListener("click", () => {
+      conBtn.classList.add("active");
+      showUploadCompanyPrompt("");
+    });
+    main.querySelectorAll("[data-ov-empty-prompt]").forEach((btn) => {
+      btn.addEventListener("click", () => showUploadCompanyPrompt(btn.dataset.ovEmptyPrompt || ""));
+    });
+  }
+
+  window.jbRenderEmptyChatHome = renderEmptyChatHome;
   window.jbRenderRichOverview = renderRichOverview;
 })();
