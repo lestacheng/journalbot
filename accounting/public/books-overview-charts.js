@@ -310,7 +310,6 @@
         </div>
         <div class="ov-chat-home">
           <div class="ov-chat-hero">
-            <div class="ov-chat-logo">JB</div>
             <h1>${esc(greeting)}</h1>
           </div>
           <div class="ov-chat-mode-bar">

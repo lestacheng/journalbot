@@ -35,8 +35,8 @@
       .jb-con-turn.ai .jb-con-bubble { background: #f1f2f4; color: #1f2329; border-bottom-left-radius: 6px; }
       [data-theme="dark"] .jb-con-turn.ai .jb-con-bubble { background: #2a2d33; color: #eef1f5; }
       .jb-con-turn.user .jb-con-bubble { background: #636973; color: #ffffff; border-bottom-right-radius: 6px; }
-      .jb-con-buckets { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
-      .jb-con-chip { font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px; display: inline-flex; align-items: center; gap: 4px; }
+      .jb-con-buckets { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+      .jb-con-chip { font-size: 12.5px; font-weight: 600; padding: 6px 11px; border-radius: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
       .jb-con-chip.ok { background: #dcfce7; color: #15803d; }
       .jb-con-chip.warn { background: #fef3c7; color: #b45309; }
       .jb-con-chip.bad { background: #fee2e2; color: #b91c1c; }
@@ -103,22 +103,13 @@
     const renderChipsHtml = (buckets) => `<div class="jb-con-buckets">${buckets.map((b) => {
       const cls = b.status === "verified" || b.status === "waived" ? "ok" : (b.status === "uploaded" || b.status === "partial") ? "warn" : "bad";
       const icon = cls === "ok" ? "✓" : cls === "warn" ? "!" : "×";
-      const shortTitle = (isTc() ? b.title_tc : b.title_en).replace(/^\d+\.\s*/, "").replace(/\s*\([^)]*\)$/, "");
-      return `<span class="jb-con-chip ${cls}">${icon} ${esc(shortTitle)}</span>`;
+      const statusText = cls === "ok" ? L("已核實", "Verified") : cls === "warn" ? L(`已上載 (${b.file_count || 0})`, `Uploaded (${b.file_count || 0})`) : L("欠交", "Missing");
+      const shortTitle = (isTc() ? b.title_tc : b.title_en).replace(/\s*\([^)]*\)$/, "");
+      return `<div class="jb-con-chip ${cls}"><span>${icon} ${esc(shortTitle)}</span><span style="font-size:11.5px;opacity:.85">${esc(statusText)}</span></div>`;
     }).join("")}</div>`;
 
-    const paintHeaderAndStepper = (m, pbc) => {
-      const headEl = container.querySelector("#jbConHeaderSlot");
+    const paintHeaderAndStepper = (m) => {
       const stepEl = container.querySelector("#jbConStepperSlot");
-      if (headEl) {
-        headEl.innerHTML = `
-          <div class="jb-con-title">
-            <span>🤖 ${esc(L("AI 審計管家", "AI Audit Concierge"))}</span>
-            <span class="ios-badge">${esc(pbc.client_name)} · FY ${esc(pbc.fy_end)}</span>
-          </div>
-          <span class="jb-con-chip ${pbc.readiness_pct === 100 ? "ok" : "warn"}">${esc(L(`完成度 ${pbc.readiness_pct}%`, `${pbc.readiness_pct}% Ready`))}</span>
-        `;
-      }
       if (stepEl) {
         stepEl.innerHTML = m.steps.map((s, i) => `<div class="jb-con-step ${s.done ? "done" : i === m.firstPendingIdx ? "active" : ""}">${s.done ? "✓" : "•"} ${esc(s.label)}</div>`).join("");
       }
@@ -128,13 +119,12 @@
     const nowTime = new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
     container.innerHTML = `
       <div class="jb-con-card">
-        <div class="jb-con-head" id="jbConHeaderSlot"></div>
         <div class="jb-con-stepper" id="jbConStepperSlot"></div>
         <div class="jb-con-ts">${esc(L("今天 ", "Today ") + nowTime)}</div>
         <div class="jb-con-feed" id="jbConFeed"></div>
       </div>
     `;
-    paintHeaderAndStepper(m0, state.pbc);
+    paintHeaderAndStepper(m0);
     const feed = container.querySelector("#jbConFeed");
 
     const appendTurn = (role, html) => {
@@ -279,8 +269,6 @@
         ${renderChipsHtml(m0.buckets)}
         <div class="jb-con-acts">
           <button type="button" class="btn small primary" data-con-action="upload">${esc(L("📎 上載文件", "📎 Upload Docs"))}</button>
-          <button type="button" class="btn small" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>
-          <button type="button" class="btn small" data-con-action="ask-ai">${esc(L("💬 問 AI 引導我", "💬 Ask AI"))}</button>
         </div>
       `;
     } else if (m0.stage4Done) {
