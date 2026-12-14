@@ -103,6 +103,34 @@ function decryptPresetSecret(encoded) {
   return Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString("utf8");
 }
 
+let cachedAutoModel = { url: "", model: "", at: 0 };
+
+async function discoverOpenAiCompatModel(baseUrl, apiKey) {
+  if (cachedAutoModel.url === baseUrl && cachedAutoModel.model && Date.now() - cachedAutoModel.at < 300_000) {
+    return cachedAutoModel.model;
+  }
+  try {
+    const r = await fetch(`${baseUrl}/models`, {
+      headers: { authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (r.ok) {
+      const d = await r.json();
+      const ids = (d.data || []).map((m) => String(m.id || "")).filter((id) => id && !/asr|tts|whisper|embed|voice/i.test(id));
+      const picked =
+        ids.find((id) => /omni|vision|vl|4o|gemini|claude/i.test(id)) ||
+        ids.find((id) => /flash/i.test(id)) ||
+        ids.find((id) => /pro|v2/i.test(id)) ||
+        ids[0] || "";
+      if (picked) {
+        cachedAutoModel = { url: baseUrl, model: picked, at: Date.now() };
+        return picked;
+      }
+    }
+  } catch {}
+  return "";
+}
+
 async function resolveVisionPreset(db, preferredPresetId = "") {
   let row = null;
   if (preferredPresetId) {
@@ -111,17 +139,40 @@ async function resolveVisionPreset(db, preferredPresetId = "") {
   if (!row) {
     row = await db.get("SELECT * FROM ai_presets ORDER BY is_default DESC, name ASC LIMIT 1");
   }
-  if (!row || !row.secret || !row.model || !row.base_url) return null;
-  const apiKey = decryptPresetSecret(row.secret);
-  if (!apiKey) return null;
-  return {
-    id: row.id,
-    name: row.name,
-    provider: String(row.provider || "openai"),
-    baseUrl: String(row.base_url || "").replace(/\/+$/, ""),
-    model: String(row.model || ""),
-    apiKey,
-  };
+  if (row && row.secret && row.model && row.base_url) {
+    const apiKey = decryptPresetSecret(row.secret);
+    if (apiKey) {
+      return {
+        id: row.id,
+        name: row.name,
+        provider: String(row.provider || "openai"),
+        baseUrl: String(row.base_url || "").replace(/\/+$/, ""),
+        model: String(row.model || ""),
+        apiKey,
+      };
+    }
+  }
+  // Fallback: read OpenMausBot's configured openaiCompat provider (/data/.openmausbot/config.json)
+  try {
+    const ombPath = process.env.OPENMAUSBOT_CONFIG || "/data/.openmausbot/config.json";
+    const cfg = JSON.parse(readFileSync(ombPath, "utf8"));
+    let baseUrl = String(cfg?.openaiCompat?.url || "").replace(/\/+$/, "");
+    let apiKey = String(cfg?.openaiCompat?.key || "").trim();
+    if ((!baseUrl || !apiKey) && cfg?.instances && typeof cfg.instances === "object") {
+      for (const inst of Object.values(cfg.instances)) {
+        if (inst?.driver === "openai-compat" && inst?.config?.url && inst?.config?.key) {
+          baseUrl = String(inst.config.url).replace(/\/+$/, "");
+          apiKey = String(inst.config.key).trim();
+          break;
+        }
+      }
+    }
+    if (baseUrl && apiKey) {
+      const model = (await discoverOpenAiCompatModel(baseUrl, apiKey)) || "mimo-v2-omni";
+      return { id: "openmausbot-default", name: "OpenMausBot Provider", provider: "openai_compatible", baseUrl, model, apiKey };
+    }
+  } catch {}
+  return null;
 }
 
 /**
