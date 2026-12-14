@@ -105,7 +105,7 @@
       const icon = cls === "ok" ? "✓" : cls === "warn" ? "!" : "×";
       const statusText = cls === "ok" ? L("已核實", "Verified") : cls === "warn" ? L(`已上載 (${b.file_count || 0})`, `Uploaded (${b.file_count || 0})`) : L("欠交", "Missing");
       const shortTitle = (isTc() ? b.title_tc : b.title_en).replace(/\s*\([^)]*\)$/, "");
-      return `<div class="jb-con-chip ${cls}"><span>${icon} ${esc(shortTitle)}</span><span style="font-size:11.5px;opacity:.85">${esc(statusText)}</span></div>`;
+      return `<button type="button" class="jb-con-chip ${cls}" data-con-open-bucket="${esc(b.key)}" style="border:0;width:100%;cursor:pointer;text-align:left;font-family:inherit;"><span>${icon} ${esc(shortTitle)}</span><span style="font-size:11.5px;opacity:.85">${esc(statusText)} ›</span></button>`;
     }).join("")}</div>`;
 
     const paintHeaderAndStepper = (m) => {
@@ -135,11 +135,12 @@
       return el;
     };
 
-    const openUploadFlow = () => {
+    const openUploadFlow = (initialMode = "auto") => {
       if (typeof window.jbOpenSmartUploadModal !== "function") return;
       window.jbOpenSmartUploadModal({
         client,
         pbcData: state.pbc,
+        initialMode,
         onDone: async (doneFiles = []) => {
           if (!doneFiles.length) return;
           const names = doneFiles.slice(0, 4).map((f) => f.name).join("、") + (doneFiles.length > 4 ? L(` 等 ${doneFiles.length} 份文件`, ` (+${doneFiles.length - 4} more)`) : "");
@@ -250,10 +251,27 @@
       if (typeof onAskAi === "function") onAskAi(askPrompt);
     };
 
+    const nextStepFlow = () => {
+      appendTurn("user", esc(L("先用現有檔案繼續下一步", "Continue to next step with current files")));
+      const nextTurn = appendTurn("ai", `
+        <div>${esc(L(
+          "沒問題！即使尚未上載全部文件，我也可以先根據現有檔案為您開始處理。點擊下方「🚀 一鍵自動處理」，我就會幫您解析銀行月結單、自動對賬入數並生成初步報表，其餘檔案可隨時再補交！",
+          "No problem! I can start processing with the files you've uploaded so far. Click \"🚀 One-Click Auto-Process\" below to import bank statements, auto-book transactions, and generate a draft report — you can upload remaining docs anytime!"
+        ))}</div>
+        <div class="jb-con-acts">
+          <button type="button" class="btn small primary" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>
+          <button type="button" class="btn small" data-con-action="upload">${esc(L("📎 補交文件", "📎 Upload More"))}</button>
+        </div>
+      `);
+      wireFeedActions(nextTurn);
+    };
+
     const wireFeedActions = (scope) => {
-      scope.querySelectorAll('[data-con-action="upload"]').forEach((b) => { b.onclick = openUploadFlow; });
+      scope.querySelectorAll('[data-con-action="upload"]').forEach((b) => { b.onclick = () => openUploadFlow("auto"); });
+      scope.querySelectorAll('[data-con-action="next"]').forEach((b) => { b.onclick = nextStepFlow; });
       scope.querySelectorAll('[data-con-action="auto-run"]').forEach((b) => { b.onclick = runAutoProcessFlow; });
       scope.querySelectorAll('[data-con-action="ask-ai"]').forEach((b) => { b.onclick = askAiFlow; });
+      scope.querySelectorAll('[data-con-open-bucket]').forEach((b) => { b.onclick = () => openUploadFlow(b.dataset.conOpenBucket); });
     };
 
     // Initial natural AI greeting turn (progressive disclosure based on current client stage)
@@ -269,6 +287,7 @@
         ${renderChipsHtml(m0.buckets)}
         <div class="jb-con-acts">
           <button type="button" class="btn small primary" data-con-action="upload">${esc(L("📎 上載文件", "📎 Upload Docs"))}</button>
+          <button type="button" class="btn small" data-con-action="next">${esc(L("下一步 →", "Next →"))}</button>
         </div>
       `;
     } else if (m0.stage4Done) {

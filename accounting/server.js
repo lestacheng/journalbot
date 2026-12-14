@@ -884,7 +884,12 @@ createServer(async (req, res) => {
       const file = await ledger.db.get("SELECT * FROM client_files WHERE id=?", fileMatch[1]);
       if (!file) return json(res, 404, { error: "File not found" });
       await assertFileAllowed(req, file);
-      res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`, "x-content-type-options": "nosniff", "cache-control": "no-store" });
+      const inline = url.searchParams.get("inline") === "1";
+      const safeMime = inline && /^(application\/pdf|image\/(png|jpeg|jpg|webp|gif)|text\/(plain|csv))$/i.test(String(file.mime || ""))
+        ? String(file.mime)
+        : (inline && /\.pdf$/i.test(file.name || "") ? "application/pdf" : inline && /\.(png|jpe?g|webp|gif)$/i.test(file.name || "") ? "image/png" : inline && /\.(txt|csv)$/i.test(file.name || "") ? "text/plain; charset=utf-8" : "application/octet-stream");
+      const disp = inline ? "inline" : "attachment";
+      res.writeHead(200, { "content-type": safeMime, "content-disposition": `${disp}; filename*=UTF-8''${encodeURIComponent(file.name)}`, "x-content-type-options": "nosniff", "cache-control": "no-store" });
       return res.end(readFileSync(join(fileDir, file.id)));
     }
     if (path === "/audit-rules" && req.method === "GET") {

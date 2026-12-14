@@ -43,16 +43,67 @@
       .jb-su-drop-sub { font-size: 12.5px; color: var(--muted, #64748b); margin-bottom: 12px; }
 
       .jb-su-list { display: flex; flex-direction: column; gap: 8px; }
-      .jb-su-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--border, #e5e7eb); border-radius: 10px; background: var(--card, #fff); flex-wrap: wrap; }
+      .jb-su-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--border, #e5e7eb); border-radius: 10px; background: var(--card, #fff); flex-wrap: wrap; transition: border-color .15s, background .15s; }
+      .jb-su-item.clickable:hover { border-color: var(--accent, #2563eb); background: color-mix(in srgb, var(--accent, #2563eb) 3%, var(--card, #fff)); }
       .jb-su-item-info { min-width: 0; flex: 1; }
       .jb-su-item-name { font-size: 13px; font-weight: 600; word-break: break-all; }
+      .jb-su-file-btn { background: none; border: 0; padding: 0; margin: 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--fg, #0f172a); cursor: pointer; text-align: left; word-break: break-all; }
+      .jb-su-file-btn:hover { color: var(--accent, #2563eb); text-decoration: underline; }
+      .jb-su-preview-bg { position: fixed; inset: 0; background: rgba(15,23,42,.62); z-index: 1350; display: flex; align-items: center; justify-content: center; padding: 18px; }
+      .jb-su-preview-dlg { width: min(920px, 94vw); height: min(84vh, 780px); background: var(--card, #fff); border-radius: 16px; box-shadow: 0 24px 64px rgba(0,0,0,.3); display: flex; flex-direction: column; overflow: hidden; }
+      .jb-su-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border, #e5e7eb); }
+      .jb-su-preview-body { flex: 1; overflow: auto; background: var(--bg-subtle, #f8fafc); display: flex; align-items: center; justify-content: center; }
       .jb-su-item-meta { font-size: 11.5px; color: var(--muted, #64748b); margin-top: 2px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
       .jb-su-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 20px; border-top: 1px solid var(--border, #e5e7eb); background: var(--card, #fff); }
     `;
     document.head.appendChild(st);
   }
 
-  async function openSmartUploadModal({ client, pbcData = null, onDone = null }) {
+  function openFilePreviewModal(fileId, fileName) {
+    if (!fileId) return;
+    document.getElementById("jbSuPreviewOverlay")?.remove();
+    const pv = document.createElement("div");
+    pv.id = "jbSuPreviewOverlay";
+    pv.className = "jb-su-preview-bg";
+    const lower = String(fileName || "").toLowerCase();
+    const inlineUrl = `/books/files/${encodeURIComponent(fileId)}?inline=1`;
+    const dlUrl = `/books/files/${encodeURIComponent(fileId)}`;
+
+    let bodyHtml = "";
+    if (lower.endsWith(".pdf")) {
+      bodyHtml = `<iframe src="${esc(inlineUrl)}" title="${esc(fileName)}" style="width:100%;height:100%;border:0;background:#fff"></iframe>`;
+    } else if (/\.(png|jpe?g|webp|gif)$/i.test(lower)) {
+      bodyHtml = `<img src="${esc(inlineUrl)}" alt="${esc(fileName)}" style="max-width:100%;max-height:100%;object-fit:contain;padding:12px">`;
+    } else if (/\.(txt|csv)$/i.test(lower)) {
+      bodyHtml = `<pre id="jbSuPreviewText" style="width:100%;height:100%;margin:0;padding:16px;overflow:auto;font-size:12.5px;line-height:1.55;white-space:pre-wrap;background:#fff;color:#111827;box-sizing:border-box">${esc(L("正在載入檔案內容…", "Loading file content…"))}</pre>`;
+    } else {
+      bodyHtml = `<div style="text-align:center;padding:24px"><p class="muted">${esc(L("此檔案格式暫不支援直接預覽，請點擊下方按鈕下載檢視。", "Direct preview is not available for this file type. Download it below."))}</p><a class="btn primary small" href="${esc(dlUrl)}" download>${esc(L("下載檔案", "Download File"))}</a></div>`;
+    }
+
+    pv.innerHTML = `
+      <div class="jb-su-preview-dlg" role="dialog" aria-modal="true">
+        <div class="jb-su-preview-head">
+          <strong style="font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(fileName)}</strong>
+          <div style="display:flex;gap:8px;flex-shrink:0">
+            <a class="btn small" href="${esc(dlUrl)}" download>${esc(L("下載原檔", "Download"))}</a>
+            <button type="button" class="btn small" id="jbSuPreviewClose">${esc(L("關閉", "Close"))}</button>
+          </div>
+        </div>
+        <div class="jb-su-preview-body">${bodyHtml}</div>
+      </div>
+    `;
+    pv.addEventListener("click", (ev) => { if (ev.target === pv || ev.target.closest("#jbSuPreviewClose")) pv.remove(); });
+    document.body.appendChild(pv);
+
+    if (/\.(txt|csv)$/i.test(lower)) {
+      fetch(inlineUrl).then((r) => r.text()).then((txt) => {
+        const pre = pv.querySelector("#jbSuPreviewText");
+        if (pre) pre.textContent = txt.slice(0, 60000);
+      }).catch(() => {});
+    }
+  }
+
+  async function openSmartUploadModal({ client, pbcData = null, initialMode = "auto", onDone = null }) {
     ensureSmartUploadStyles();
     document.getElementById("jbSmartUploadOverlay")?.remove();
 
@@ -60,7 +111,7 @@
     overlay.id = "jbSmartUploadOverlay";
     overlay.className = "jb-su-bg";
 
-    let selectedMode = "auto"; // "auto" or one of BUCKETS[].key
+    let selectedMode = initialMode || "auto"; // "auto" or one of BUCKETS[].key
     let uploadedItems = [];
     let bucketCounts = {};
     let bucketStatuses = {};
@@ -155,13 +206,13 @@
                       <div class="jb-su-list">
                         ${existingList.length
                           ? existingList.map((f) => `
-                              <div class="jb-su-item">
+                              <div class="jb-su-item clickable">
                                 <div class="jb-su-item-info">
-                                  <div class="jb-su-item-name">${f.review_status === "approved" ? "✅ " : "📄 "}${esc(f.name)}</div>
+                                  <button type="button" class="jb-su-file-btn" data-su-preview-id="${esc(f.file_id)}" data-su-preview-name="${esc(f.name)}">${f.review_status === "approved" ? "✅ " : "📄 "}${esc(f.name)}</button>
                                   <div class="jb-su-item-meta">
                                     <span class="ios-badge" style="${f.review_status === "approved" ? "background:#dcfce7;color:#15803d;" : ""}">${esc(f.review_status === "approved" ? L("已批核", "Approved") : f.review_status === "reviewed" ? L("已覆核", "Reviewed") : L("已上載", "Uploaded"))}</span>
                                     ${f.category ? `<span>${esc(f.category)}</span>` : ""}
-                                    <a href="/books/files/${esc(f.file_id)}" target="_blank" rel="noopener" style="font-size:11.5px;">${esc(L("下載檢視", "Download"))}</a>
+                                    <button type="button" class="jb-su-file-btn" style="font-size:11.5px;font-weight:500;color:var(--accent,#2563eb)" data-su-preview-id="${esc(f.file_id)}" data-su-preview-name="${esc(f.name)}">${esc(L("檢視檔案", "View"))}</button>
                                   </div>
                                 </div>
                                 <select class="jb-su-existing-recat" data-fid="${esc(f.file_id)}" data-old-bucket="${esc(selectedMode)}" style="font-size:12px;height:30px;border-radius:8px;padding:0 8px">
@@ -181,9 +232,11 @@
                 <div class="jb-su-list" id="jbSuList">
                   ${uploadedItems.length
                     ? uploadedItems.map((it, idx) => `
-                        <div class="jb-su-item">
+                        <div class="jb-su-item ${it.state === "done" ? "clickable" : ""}">
                           <div class="jb-su-item-info">
-                            <div class="jb-su-item-name">${it.state === "uploading" ? "⏳ " : it.state === "error" ? "❌ " : "✅ "}${esc(it.name)}</div>
+                            ${it.state === "done"
+                              ? `<button type="button" class="jb-su-file-btn" data-su-preview-id="${esc(it.id)}" data-su-preview-name="${esc(it.name)}">✅ ${esc(it.name)}</button>`
+                              : `<div class="jb-su-item-name">${it.state === "uploading" ? "⏳ " : "❌ "}${esc(it.name)}</div>`}
                             <div class="jb-su-item-meta">
                               ${it.state === "uploading"
                                 ? `<span>${esc(L("AI 正在讀取內容並識別文件類型…", "AI reading content & classifying…"))}</span>`
@@ -233,6 +286,9 @@
           selectedMode = btn.dataset.suMode;
           render();
         };
+      });
+      overlay.querySelectorAll("[data-su-preview-id]").forEach((btn) => {
+        btn.onclick = () => openFilePreviewModal(btn.dataset.suPreviewId, btn.dataset.suPreviewName);
       });
 
       const handleFiles = async (fileList) => {
