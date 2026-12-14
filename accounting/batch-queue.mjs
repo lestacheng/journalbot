@@ -19,14 +19,80 @@ const BUCKET_META = {
   statutory: { label_tc: "5. 法定公司文件", label_en: "5. Statutory Documents", default_cat: "01_STATUTORY" },
 };
 
-function extractQuickAuditSummary(fileName, rawText, category, bucketKey) {
+function extractQuickAuditSummary(fileName, rawText, category, bucketKey, structured = null) {
   const text = String(rawText || "");
-  const amounts = [];
-  const amtMatches = [...text.matchAll(/(?:HK\$|HKD|USD|\$)\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.\d{2})?)/gi)].slice(0, 8);
-  for (const m of amtMatches) amounts.push(m[0].trim());
-  const dates = [...new Set([...text.matchAll(/\b(20\d{2}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+20\d{2})\b/gi)].map((m) => m[1]))].slice(0, 5);
-  const brMatch = text.match(/(?:Business Registration|商業登記)[^\n]{0,40}?(\d{8})/i);
-  const crMatch = text.match(/(?:Company Number|No\.|公司編號)[^\n]{0,20}?(\d{6,8})/i);
+  const s = structured && typeof structured === "object" ? structured : null;
+  const defaultCur = String(s?.currency || (/USD/i.test(text) ? "USD" : "HKD")).toUpperCase();
+
+  const dates = [];
+  if (s?.doc_date && /^\d{4}-\d{2}-\d{2}$/.test(String(s.doc_date))) dates.push(String(s.doc_date));
+  for (const m of text.matchAll(/\b(20\d{2}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+20\d{2})\b/gi)) {
+    if (!dates.includes(m[1])) dates.push(m[1]);
+    if (dates.length >= 5) break;
+  }
+
+  // 1) Collect structured figures from Vision LLM AUDIT_JSON first (highest accuracy)
+  const taxFigures = [];
+  const seenAmtKey = new Set();
+  const addFigure = (label, rawAmt, currency = defaultCur) => {
+    const num = Number(String(rawAmt || "").replace(/[^0-9.-]/g, ""));
+    if (!Number.isFinite(num) || num <= 0) return;
+    const fmt = num.toFixed(2);
+    const dedupKey = `${label}|${fmt}`;
+    if (seenAmtKey.has(dedupKey)) return;
+    seenAmtKey.add(dedupKey);
+    taxFigures.push({
+      label: String(label || "").trim() || (bucketKey === "revenue" ? "Revenue Amount" : bucketKey === "expenses_payroll" ? "Expense Amount" : "Detected Amount"),
+      amount: fmt,
+      currency: String(currency || defaultCur).toUpperCase(),
+      period: dates[0] || "",
+      source: fileName,
+    });
+  };
+
+  if (s) {
+    if (Number(s.total_amount) > 0) {
+      const totalLabel = s.doc_type
+        ? `${s.doc_type} Total${s.counterparty ? ` (${s.counterparty})` : ""}`
+        : (bucketKey === "revenue" ? "Revenue Total" : bucketKey === "expenses_payroll" ? "Expense Total" : "Document Total");
+      addFigure(totalLabel, s.total_amount, s.currency || defaultCur);
+    }
+    if (Array.isArray(s.figures)) {
+      for (const fg of s.figures) {
+        if (taxFigures.length >= 6) break;
+        if (Number(fg?.amount) > 0) addFigure(fg.label || "Line Amount", fg.amount, fg.currency || s.currency || defaultCur);
+      }
+    }
+  }
+
+  // 2) Regex fallback (works with OR without $ sign, including labelled totals & Markdown tables)
+  if (!taxFigures.length) {
+    const labelledTotals = [...text.matchAll(/(?:grand\s*total|net\s*total|credit\s*total|invoice\s*total|total\s*amount|sub\s*total|total|amount|總計|合計|實收|應付金額|支票金額|金額)[^\n0-9]{0,24}(?:HK\$|HKD|USD|RMB|CNY|\$)?\s*([0-9]{1,3}(?:,[0-9]{3})*\.\d{2})\b/gi)];
+    for (const m of labelledTotals) {
+      if (taxFigures.length >= 4) break;
+      addFigure(bucketKey === "revenue" ? "Revenue Total" : bucketKey === "expenses_payroll" ? "Expense Total" : "Total Amount", m[1], defaultCur);
+    }
+  }
+  if (!taxFigures.length) {
+    const curMatches = [...text.matchAll(/(?:HK\$|HKD|USD|RMB|CNY|\$)\s*([0-9]{1,3}(?:,[0-9]{3})*\.\d{2}|[0-9]{1,3}(?:,[0-9]{3})+)\b/gi)];
+    for (const m of curMatches) {
+      if (taxFigures.length >= 4) break;
+      const cur = /USD/i.test(m[0]) ? "USD" : /RMB|CNY/i.test(m[0]) ? "CNY" : "HKD";
+      addFigure(taxFigures.length === 0 ? (bucketKey === "revenue" ? "Revenue Amount" : bucketKey === "expenses_payroll" ? "Expense Amount" : "Detected Amount") : `Amount ${taxFigures.length + 1}`, m[1], cur);
+    }
+  }
+  if (!taxFigures.length) {
+    // Markdown table cells with decimal amounts (e.g., "| 8,478.75 |")
+    const tblMatches = [...text.matchAll(/\|\s*([0-9]{1,3}(?:,[0-9]{3})*\.\d{2})\s*\|/g)];
+    for (const m of tblMatches) {
+      if (taxFigures.length >= 4) break;
+      addFigure(taxFigures.length === 0 ? (bucketKey === "revenue" ? "Revenue Amount" : bucketKey === "expenses_payroll" ? "Expense Amount" : "Table Amount") : `Amount ${taxFigures.length + 1}`, m[1], defaultCur);
+    }
+  }
+
+  const amounts = taxFigures.map((f) => `${f.currency} ${Number(f.amount).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+  const brMatch = bucketKey === "statutory" ? text.match(/(?:Business Registration|商業登記)[^\n]{0,40}?(\d{8})/i) : null;
+  const crMatch = bucketKey === "statutory" ? text.match(/(?:Company\s*Number|CR\s*No\.?|公司註冊編號|公司編號)[^\n]{0,20}?(\d{6,8})/i) : null;
   const lossBfMatch = text.match(/(?:loss\s*brought\s*forward|prior\s*year\s*tax\s*loss|承前稅務虧損)[^\n0-9]{0,35}\(?([0-9]{1,3}(?:,[0-9]{3})*(?:\.\d{2})?)\)?/i);
   const exemptIntMatch = text.match(/(?:interest\s*income\s*exempted|bank\s*interest\s*income|銀行豁免利息)[^\n0-9]{0,35}\(?([0-9]{1,3}(?:,[0-9]{3})*(?:\.\d{2})?)\)?/i);
 
@@ -35,6 +101,9 @@ function extractQuickAuditSummary(fileName, rawText, category, bucketKey) {
     `- **分類**：\`${category}\`（${BUCKET_META[bucketKey]?.label_tc || bucketKey}）`,
     `- **提取字數**：${text.replace(/\s+/g, "").length} 字`,
   ];
+  if (s?.doc_type) lines.push(`- **文件類型**：${s.doc_type}`);
+  if (s?.counterparty) lines.push(`- **交易對象**：${s.counterparty}`);
+  if (s?.doc_no) lines.push(`- **單據編號**：${s.doc_no}`);
   if (dates.length) lines.push(`- **偵測日期**：${dates.join("、")}`);
   if (amounts.length) lines.push(`- **偵測金額**：${amounts.join("、")}`);
   if (brMatch) lines.push(`- **商業登記號碼 (BR)**：${brMatch[1]}`);
@@ -43,19 +112,12 @@ function extractQuickAuditSummary(fileName, rawText, category, bucketKey) {
   if (exemptIntMatch) lines.push(`- **銀行豁免利息**：HK$${exemptIntMatch[1]}`);
   const snippet = text.replace(/\s+/g, " ").trim().slice(0, 320);
   if (snippet) lines.push(`\n**內容摘錄**：\n> ${snippet}${text.length > 320 ? "…" : ""}`);
-  else lines.push(`\n> ⚠️ 此檔案未能提取文字（可能為模糊掃描檔），建議人工覆核。`);
+  else lines.push(`\n> ⚠️ 此檔案未能提取文字（Vision LLM 暫未能識別），建議重試或人工核對。`);
 
   const needsReview = text.replace(/\s+/g, "").length < 15 ? 1 : 0;
   const exceptions = needsReview
-    ? [{ description: "掃描檔未能提取足夠文字，請人工核對原檔", source: fileName, resolution: "開啟原檔確認內容" }]
+    ? [{ description: "未能提取足夠文字，請重試 Vision LLM 或人工核對原檔", source: fileName, resolution: "開啟原檔確認內容" }]
     : [];
-  const taxFigures = amounts.slice(0, 4).map((a, idx) => ({
-    label: idx === 0 ? (bucketKey === "revenue" ? "Revenue Amount" : bucketKey === "expenses_payroll" ? "Expense Amount" : "Detected Amount") : `Amount ${idx + 1}`,
-    amount: a.replace(/[^0-9.]/g, ""),
-    currency: /USD/i.test(a) ? "USD" : "HKD",
-    period: dates[0] || "",
-    source: fileName,
-  }));
   const statMetaPatch = {};
   if (bucketKey === "statutory") {
     if (brMatch) statMetaPatch.br_number = brMatch[1];
@@ -535,10 +597,20 @@ export class BatchQueue {
         if (await this.#isCancelled(id)) return;
         try {
           const existingRev = await this.db.get(
-            "SELECT id, status, category FROM document_analysis_reviews WHERE client_id=? AND file_id=? ORDER BY created_at DESC LIMIT 1",
+            "SELECT id, status, category, analysis, tax_figures FROM document_analysis_reviews WHERE client_id=? AND file_id=? ORDER BY created_at DESC LIMIT 1",
             clientId, bf.file_id
           );
-          if (existingRev) {
+          const needsRevenueUpgrade = Boolean(
+            existingRev &&
+            existingRev.status !== "approved" &&
+            bucketKey === "revenue" &&
+            (
+              String(existingRev.analysis || "").includes("Tesseract OCR") ||
+              String(existingRev.tax_figures || "[]").trim() === "[]" ||
+              existingRev.category !== "03_REVENUE"
+            )
+          );
+          if (existingRev && !needsRevenueUpgrade) {
             progress.files_skipped_existing = (progress.files_skipped_existing || 0) + 1;
             progress.files_processed = (progress.files_processed || 0) + 1;
             pushRecent({ file_id: bf.file_id, name: bf.name, category: existingRev.category || bMeta.default_cat, status: "existing", at: new Date().toISOString() });
@@ -564,25 +636,38 @@ export class BatchQueue {
             await this.#update(id, { completed_steps: completedSteps, progress });
             return;
           }
-          const ex = await this.extractFileText(fileRow);
+          // Revenue bucket always uses Vision LLM (never Tesseract fallback)
+          const extractOpts = bucketKey === "revenue" ? { forceVision: true, disableTesseract: true } : {};
+          const ex = await this.extractFileText(fileRow, extractOpts);
           if (await this.#isCancelled(id)) return;
           const rawText = typeof ex === "string" ? ex : String(ex?.text || "");
           const engine = typeof ex === "object" && ex?.engine ? String(ex.engine) : "";
+          const structured = typeof ex === "object" && ex?.structured ? ex.structured : null;
+          // Respect the explicit bucket category so date-named invoices in Revenue aren't misclassified as 02_BANKING
           const det = classifyDocument({ filename: fileRow.name, text: rawText });
-          const cat = det?.category || bMeta.default_cat;
-          const { analysis, needsReview, exceptions, taxFigures, statMetaPatch } = extractQuickAuditSummary(fileRow.name, rawText, cat, bucketKey);
+          const cat = bMeta.default_cat || det?.category || "04_EXPENSE";
+          const { analysis, needsReview, exceptions, taxFigures, statMetaPatch } = extractQuickAuditSummary(fileRow.name, rawText, cat, bucketKey, structured);
           if (statMetaPatch && Object.keys(statMetaPatch).length) {
             await saveHkStatPackMeta(this.db, clientId, statMetaPatch).catch(() => {});
           }
 
           // Commit this single file immediately to PostgreSQL so it appears live in Doc Register
-          const revId = randomUUID();
-          await this.db.run(
-            `INSERT INTO document_analysis_reviews
-             (id, client_id, file_id, thread_id, status, analysis, category, ref_id, needs_review, tax_figures, exceptions, updated_at)
-             VALUES (?, ?, ?, 'batch-ai', 'pending', ?, ?, ?, ?, ?, ?, NOW())`,
-            revId, clientId, fileRow.id, analysis, cat, fileRow.name.slice(0, 120), needsReview, JSON.stringify(taxFigures), JSON.stringify(exceptions)
-          );
+          let revId = existingRev?.id || randomUUID();
+          if (existingRev) {
+            await this.db.run(
+              `UPDATE document_analysis_reviews
+               SET analysis=?, category=?, needs_review=?, tax_figures=?, exceptions=?, updated_at=NOW()
+               WHERE id=?`,
+              analysis, cat, needsReview, JSON.stringify(taxFigures), JSON.stringify(exceptions), existingRev.id
+            );
+          } else {
+            await this.db.run(
+              `INSERT INTO document_analysis_reviews
+               (id, client_id, file_id, thread_id, status, analysis, category, ref_id, needs_review, tax_figures, exceptions, updated_at)
+               VALUES (?, ?, ?, 'batch-ai', 'pending', ?, ?, ?, ?, ?, ?, NOW())`,
+              revId, clientId, fileRow.id, analysis, cat, fileRow.name.slice(0, 120), needsReview, JSON.stringify(taxFigures), JSON.stringify(exceptions)
+            );
+          }
           progress.reviews_created = (progress.reviews_created || 0) + 1;
           progress.files_processed = (progress.files_processed || 0) + 1;
           const firstAmt = taxFigures[0]?.amount ? `${taxFigures[0].currency || "HKD"} ${taxFigures[0].amount}` : "";

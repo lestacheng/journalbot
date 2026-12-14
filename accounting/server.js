@@ -119,9 +119,16 @@ mkdirSync(fileDir, { recursive: true });
 startOpsScheduler(ledger);
 const batchQueue = new BatchQueue({
   ledger,
-  extractFileText: async (f) => {
+  extractFileText: async (f, opts = {}) => {
     const diskPath = join(fileDir, f.id);
-    return extractDocumentTextSmart(ledger.db, { diskPath, filename: f.name, mime: f.mime, maxPages: 6 });
+    return extractDocumentTextSmart(ledger.db, {
+      diskPath,
+      filename: f.name,
+      mime: f.mime,
+      maxPages: opts.maxPages || 6,
+      forceVision: Boolean(opts.forceVision),
+      disableTesseract: Boolean(opts.disableTesseract),
+    });
   },
 });
 batchQueue.recoverInterruptedJobs().catch((e) => console.error("[batchQueue] recover failed:", e?.message || e));

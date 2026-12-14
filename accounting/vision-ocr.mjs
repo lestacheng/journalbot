@@ -24,11 +24,43 @@ export const DEFAULT_OCR_SETTINGS = {
 };
 
 const VISION_OCR_PROMPT = [
-  "You are an expert Hong Kong CPA document OCR transcription engine.",
-  "Transcribe ALL visible text, dates, vendor/company names, invoice/receipt/cheque/BR/CR numbers, currencies, amounts, and tables from this image accurately.",
+  "You are an expert Hong Kong CPA document OCR & data extraction engine.",
+  "Transcribe ALL visible text, dates, vendor/company names, invoice/receipt/credit-note/cheque/BR/CR numbers, currencies, amounts, and tables from this image accurately.",
   "Preserve multi-column tables in clean Markdown table format and keep Traditional Chinese (繁體中文) and English text exactly as shown.",
-  "Never guess or invent missing digits; if a word or number is illegible, write [illegible]. Output only the transcribed document content.",
+  "Never guess or invent missing digits; if a word or number is illegible, write [illegible].",
+  'At the very end of your response, add one final line starting with AUDIT_JSON: followed by a valid single-line JSON object summarizing the key audit figures: {"doc_type":"","counterparty":"","doc_no":"","doc_date":"YYYY-MM-DD","currency":"HKD","total_amount":0,"figures":[{"label":"","amount":0,"currency":"HKD"}]} (use numeric values without commas; include total_amount and any key line amounts in figures).',
 ].join(" ");
+
+function parseAuditJsonFromVisionText(raw) {
+  const s = String(raw || "");
+  const idx = s.lastIndexOf("AUDIT_JSON:");
+  if (idx < 0) return { cleanText: s.trim(), structured: null };
+  const before = s.slice(0, idx).trim();
+  const after = s.slice(idx + "AUDIT_JSON:".length).trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+  const m = after.match(/\{[\s\S]*\}/);
+  if (!m) return { cleanText: before || s.trim(), structured: null };
+  try {
+    const parsed = JSON.parse(m[0]);
+    return { cleanText: before || s.trim(), structured: parsed && typeof parsed === "object" ? parsed : null };
+  } catch {
+    return { cleanText: before || s.trim(), structured: null };
+  }
+}
+
+function mergeStructured(base, next) {
+  if (!next || typeof next !== "object") return base || null;
+  if (!base) return next;
+  const figs = [...(Array.isArray(base.figures) ? base.figures : []), ...(Array.isArray(next.figures) ? next.figures : [])];
+  return {
+    doc_type: base.doc_type || next.doc_type || "",
+    counterparty: base.counterparty || next.counterparty || "",
+    doc_no: base.doc_no || next.doc_no || "",
+    doc_date: base.doc_date || next.doc_date || "",
+    currency: base.currency || next.currency || "HKD",
+    total_amount: Number(next.total_amount || 0) || Number(base.total_amount || 0) || 0,
+    figures: figs.slice(0, 12),
+  };
+}
 
 export async function getOcrSettings(db) {
   const saved = await getOpsSetting(db, OCR_SETTINGS_KEY, DEFAULT_OCR_SETTINGS);
@@ -254,6 +286,23 @@ async function callVisionLlmOnImage(preset, imgBuf, mimeType = "image/jpeg", pag
   return String(d.choices?.[0]?.message?.content || "").trim();
 }
 
+async function callVisionLlmWithRetry(preset, imgBuf, mimeType = "image/jpeg", pageHint = "", retries = 1) {
+  let lastErr = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const out = await callVisionLlmOnImage(preset, imgBuf, mimeType, pageHint);
+      if (out) return out;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 2500));
+      }
+    }
+  }
+  if (lastErr) throw lastErr;
+  return "";
+}
+
 export async function runTesseractAsync(imgPath) {
   for (const lang of ["chi_tra+eng", "eng"]) {
     try {
@@ -287,8 +336,10 @@ async function renderPdfToJpegs(diskPath, maxPages = 6) {
  * - All other formats (images: .jpg/.png/.webp/etc.) and scanned PDFs (or ALL PDFs if Tier 1 is OFF)
  *   use Tier 2 Vision LLM OCR when enable_vision_llm is ON, falling back to Tier 3 Tesseract if enabled.
  */
-export async function extractDocumentTextSmart(db, { diskPath, filename = "", mime = "", maxPages } = {}) {
+export async function extractDocumentTextSmart(db, { diskPath, filename = "", mime = "", maxPages, forceVision = false, disableTesseract = false } = {}) {
   const cfg = await getOcrSettings(db);
+  const allowTesseract = Boolean(cfg.enable_tesseract_fallback) && !disableTesseract;
+  const allowTier1Pdf = Boolean(cfg.enable_tier1_native) && !forceVision;
   const limitPages = Number(maxPages || cfg.max_pdf_pages || 6);
   const lower = String(filename || "").toLowerCase();
   const mimeL = String(mime || "").toLowerCase();
@@ -312,53 +363,58 @@ export async function extractDocumentTextSmart(db, { diskPath, filename = "", mi
     return { text: t, pages: 1, isScanned: false, ocrUsed: false, engine: "tier1_text" };
   }
 
-  // PDF files: Tier 1 pdftotext first (if enabled), else Vision LLM OCR -> Tesseract fallback
+  // PDF files: Tier 1 pdftotext first (if enabled and not forceVision), else Vision LLM OCR -> Tesseract fallback
   if (isPdf) {
     let pages = 0;
     let text = "";
-    if (cfg.enable_tier1_native) {
+    if (allowTier1Pdf) {
       try {
         const { stdout } = await execFileAsync("pdftotext", ["-layout", diskPath, "-"], { encoding: "utf8", timeout: 15000, maxBuffer: 5 * 1024 * 1024 });
         const p = String(stdout || "").split("\f").map((x) => x.trim()).filter(Boolean);
         pages = p.length;
         text = p.map((body, i) => `--- Page ${i + 1} ---\n${body}`).join("\n\n");
         if (text.replace(/\s+/g, "").length >= 40) {
-          return { text, pages, isScanned: false, ocrUsed: false, engine: "tier1_pdftotext" };
+          return { text, pages, isScanned: false, ocrUsed: false, engine: "tier1_pdftotext", structured: null };
         }
       } catch {}
     }
 
-    // Scanned PDF OR Tier 1 disabled -> render to JPEG pages and run Tier 2 Vision LLM (fallback Tier 3 Tesseract)
+    // Scanned PDF OR Tier 1 disabled OR forceVision -> render to JPEG pages and run Tier 2 Vision LLM (fallback Tier 3 Tesseract unless disabled)
     let rendered = null;
     try {
       rendered = await renderPdfToJpegs(diskPath, limitPages);
       const imgs = rendered.buffers;
       pages = Math.max(pages, imgs.length);
 
-      if (cfg.enable_vision_llm && imgs.length) {
+      if ((cfg.enable_vision_llm || forceVision) && imgs.length) {
         try {
           const preset = await resolveVisionPreset(db, cfg.preset_id);
           if (preset) {
             const parts = [];
+            let combinedStructured = null;
             for (let i = 0; i < imgs.length; i++) {
-              const out = await callVisionLlmOnImage(preset, imgs[i].buf, "image/jpeg", `PDF Page ${i + 1} of ${imgs.length}: ${filename}`);
-              if (out) parts.push(`--- Page ${i + 1} (Vision LLM OCR) ---\n${out}`);
+              const out = await callVisionLlmWithRetry(preset, imgs[i].buf, "image/jpeg", `PDF Page ${i + 1} of ${imgs.length}: ${filename}`, 1);
+              if (out) {
+                const { cleanText, structured } = parseAuditJsonFromVisionText(out);
+                combinedStructured = mergeStructured(combinedStructured, structured);
+                parts.push(`--- Page ${i + 1} (Vision LLM OCR) ---\n${cleanText}`);
+              }
             }
             if (parts.length) {
-              return { text: parts.join("\n\n").slice(0, 40000), pages, isScanned: true, ocrUsed: true, engine: `tier2_vision_llm:${preset.model}` };
+              return { text: parts.join("\n\n").slice(0, 40000), pages, isScanned: true, ocrUsed: true, engine: `tier2_vision_llm:${preset.model}`, structured: combinedStructured };
             }
           }
-        } catch {}
+        } catch (err) { console.warn("[vision-ocr] pdf error:", err?.message || err); }
       }
 
-      if (cfg.enable_tesseract_fallback && imgs.length) {
+      if (allowTesseract && imgs.length) {
         const parts = [];
         for (let i = 0; i < imgs.length; i++) {
           const out = await runTesseractAsync(imgs[i].path);
           if (out) parts.push(`--- Page ${i + 1} (Tesseract OCR) ---\n${out}`);
         }
         if (parts.length) {
-          return { text: parts.join("\n\n").slice(0, 40000), pages, isScanned: true, ocrUsed: true, engine: "tier3_tesseract" };
+          return { text: parts.join("\n\n").slice(0, 40000), pages, isScanned: true, ocrUsed: true, engine: "tier3_tesseract", structured: null };
         }
       }
     } catch {} finally {
@@ -366,7 +422,7 @@ export async function extractDocumentTextSmart(db, { diskPath, filename = "", mi
         try { rmSync(rendered.tmpDir, { recursive: true, force: true }); } catch {}
       }
     }
-    return { text, pages, isScanned: true, ocrUsed: false, engine: "none" };
+    return { text, pages, isScanned: true, ocrUsed: false, engine: "none", structured: null };
   }
 
   // ALL OTHER FORMATS (images: .jpg, .jpeg, .png, .webp, .bmp, .tif, etc.) -> Tier 2 Vision LLM OCR first!
@@ -374,25 +430,26 @@ export async function extractDocumentTextSmart(db, { diskPath, filename = "", mi
     ? mimeL
     : lower.endsWith(".png") ? "image/png" : lower.endsWith(".webp") ? "image/webp" : "image/jpeg";
 
-  if (cfg.enable_vision_llm) {
+  if (cfg.enable_vision_llm || forceVision) {
     try {
       const preset = await resolveVisionPreset(db, cfg.preset_id);
       if (preset) {
         const imgBuf = readFileSync(diskPath);
-        const out = await callVisionLlmOnImage(preset, imgBuf, imgMime, `Image document: ${filename}`);
+        const out = await callVisionLlmWithRetry(preset, imgBuf, imgMime, `Image document: ${filename}`, 1);
         if (out) {
-          return { text: `--- Image (Vision LLM OCR) ---\n${out}`.slice(0, 40000), pages: 1, isScanned: true, ocrUsed: true, engine: `tier2_vision_llm:${preset.model}` };
+          const { cleanText, structured } = parseAuditJsonFromVisionText(out);
+          return { text: `--- Image (Vision LLM OCR) ---\n${cleanText}`.slice(0, 40000), pages: 1, isScanned: true, ocrUsed: true, engine: `tier2_vision_llm:${preset.model}`, structured };
         }
       }
     } catch (err) { console.warn("[vision-ocr] image error:", err?.message || err); }
   }
 
-  if (cfg.enable_tesseract_fallback) {
+  if (allowTesseract) {
     const out = await runTesseractAsync(diskPath);
     if (out) {
-      return { text: `--- Image (Tesseract OCR) ---\n${out}`.slice(0, 40000), pages: 1, isScanned: true, ocrUsed: true, engine: "tier3_tesseract" };
+      return { text: `--- Image (Tesseract OCR) ---\n${out}`.slice(0, 40000), pages: 1, isScanned: true, ocrUsed: true, engine: "tier3_tesseract", structured: null };
     }
   }
 
-  return { text: "", pages: 1, isScanned: true, ocrUsed: false, engine: "none" };
+  return { text: "", pages: 1, isScanned: true, ocrUsed: false, engine: "none", structured: null };
 }
