@@ -9,7 +9,7 @@ import { readFileSync, readdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateRawSync } from "node:zlib";
-import { getOpsSetting, setOpsSetting } from "./ops-scheduler.mjs";
+import { getOpsSetting, saveOpsSetting } from "./ops-scheduler.mjs";
 import { extractXlsxText } from "./doc-prompts.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -44,7 +44,7 @@ export async function saveOcrSettings(db, patch = {}) {
     preset_id: patch.preset_id !== undefined ? String(patch.preset_id || "").trim() : cur.preset_id,
     max_pdf_pages: patch.max_pdf_pages !== undefined ? Math.max(1, Math.min(20, Number(patch.max_pdf_pages) || 6)) : cur.max_pdf_pages,
   };
-  await setOpsSetting(db, OCR_SETTINGS_KEY, next);
+  await saveOpsSetting(db, OCR_SETTINGS_KEY, next);
   return next;
 }
 
