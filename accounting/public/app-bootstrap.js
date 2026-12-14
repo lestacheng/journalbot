@@ -26,6 +26,7 @@ const sections = [
   { id:"accounting", label:"Accounting", tabs:[
     ["bank_accounts","Bank accounts"],["bank_rules","Bank rules"],["bank","Bank reconciliation"],
     ["coa","Chart of accounts"],["fixed_assets","Fixed assets"],
+    ["payroll_ir56b","Payroll & IR56B"],
     ["journal","Manual journals"],["currencies","Currencies & FX"],
     ["conversion_balances","Opening balances"],["year_end_close","Year-end close"],
     ["audit_log","Audit log"]

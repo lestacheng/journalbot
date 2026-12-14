@@ -29,6 +29,7 @@ import { BankRules } from "./bankrules.js";
 import { previewBulkBankAutoPost, executeBulkBankAutoPost } from "./bank-autopost.mjs";
 import { buildClientQueryList, buildQueryListXlsx } from "./client-queries.mjs";
 import { BatchQueue, extractQuickAuditSummary } from "./batch-queue.mjs";
+import { getPayrollIr56b, savePayrollIr56b, parseEmployeesFromIr56bExtraction } from "./payroll-ir56b.mjs";
 import { getOcrSettings, saveOcrSettings, extractDocumentTextSmart } from "./vision-ocr.mjs";
 import { sendEmail, sendTestEmail } from "./mailer.mjs";
 
@@ -1190,6 +1191,103 @@ createServer(async (req, res) => {
         rev.id
       );
       return json(res, 200, { ok: true, engine, review: updated });
+    }
+    if (path === "/payroll-ir56b" && req.method === "GET") {
+      const client = await ledger.getClient(url.searchParams.get("client"));
+      await assertClientAllowed(req, client.id);
+      const data = await getPayrollIr56b(ledger, client.id);
+      return json(res, 200, data);
+    }
+    if (path === "/payroll-ir56b" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+      const saved = await savePayrollIr56b(ledger, client.id, body);
+      await logActionAudit(client.id, "save_payroll_ir56b", actor, `Saved IR56B payroll schedule (${saved.employees.length} employee(s), total ${saved.summary.ir56b_total})`);
+      return json(res, 200, { ok: true, data: saved });
+    }
+    if (path === "/payroll-ir56b/extract" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+      const cur = await getPayrollIr56b(ledger, client.id);
+      let fileRow = null;
+      if (body.file_id) {
+        fileRow = await ledger.db.get("SELECT id, name, mime FROM client_files WHERE id=? AND client_id=?", String(body.file_id), client.id);
+      } else if (cur.ir56b_files?.length) {
+        fileRow = cur.ir56b_files[0];
+      }
+      if (!fileRow) return json(res, 404, { error: "未找到已上載的 IR56B / BIR56A 檔案，請先於步驟 3 上載。" });
+      const diskPath = join(fileDir, fileRow.id);
+      const ex = await extractDocumentTextSmart(ledger.db, {
+        diskPath,
+        filename: fileRow.name,
+        mime: fileRow.mime,
+        maxPages: 10,
+        forceVision: true,
+        disableTesseract: true,
+      });
+      const rawText = typeof ex === "string" ? ex : String(ex?.text || "");
+      const engine = typeof ex === "object" && ex?.engine ? String(ex.engine) : "";
+      const structured = typeof ex === "object" && ex?.structured ? ex.structured : null;
+      const parsed = parseEmployeesFromIr56bExtraction({
+        rawText,
+        structured,
+        fyStart: cur.fy_start,
+        fyEnd: cur.fy_end,
+      });
+      const saved = await savePayrollIr56b(ledger, client.id, {
+        employer_file_no: parsed.employerFileNo || cur.employer_file_no,
+        source_file_id: fileRow.id,
+        source_file_name: fileRow.name,
+        employees: parsed.employees.length ? parsed.employees : cur.employees,
+      });
+      await logActionAudit(client.id, "extract_payroll_ir56b", actor, `Extracted ${parsed.employees.length} employee(s) from ${fileRow.name} (${engine})`);
+      return json(res, 200, { ok: true, engine, extracted_count: parsed.employees.length, data: saved });
+    }
+    if (path === "/payroll-ir56b/post-journal" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+      const data = await getPayrollIr56b(ledger, client.id);
+      const diff = Number(data.summary.variance || 0);
+      if (diff <= 0.01) return json(res, 400, { error: "總賬薪酬金額已與 IR56B 核對無差異，無需補入分錄。" });
+
+      const accts = await ledger.db.all("SELECT code, name, type FROM accounts WHERE client_id=? ORDER BY code", client.id);
+      const findAcct = (re, fallbackType) =>
+        accts.find((a) => re.test(a.name))?.code ||
+        accts.find((a) => a.type === fallbackType)?.code;
+
+      const salaryAcct = accts.find((a) => a.code === "5100")?.code || findAcct(/salary|salaries|wages|payroll|薪酬|人工/i, "expense");
+      const dirAcct = findAcct(/director.*remuneration|director.*salary|董事酬金/i, "") || salaryAcct;
+      const accruedAcct = findAcct(/accrued|payable|due to director|應付/i, "liability") || "2000";
+
+      const lines = [];
+      const dirAmt = Number(data.summary.director_total || 0);
+      const staffAmt = Number(data.summary.staff_total || 0);
+      const totalIr56b = dirAmt + staffAmt;
+      if (totalIr56b > 0 && Math.abs(diff - totalIr56b) < 0.01) {
+        if (dirAmt > 0) lines.push({ account: dirAcct, debit: dirAmt, description: `Director's Remuneration per IR56B (${data.fy_start}–${data.fy_end})` });
+        if (staffAmt > 0) lines.push({ account: salaryAcct, debit: staffAmt, description: `Staff Salaries per IR56B (${data.fy_start}–${data.fy_end})` });
+      } else {
+        lines.push({ account: salaryAcct, debit: diff, description: `IR56B Payroll Accrual Adjustment (${data.fy_start}–${data.fy_end})` });
+      }
+      lines.push({ account: accruedAcct, credit: diff, description: `Accrued Salaries / Director Remuneration per IR56B` });
+
+      const entry = await ledger.postJournal(client.id, {
+        date: data.fy_end,
+        memo: `Payroll & IR56B Accrual (${data.fy_start} to ${data.fy_end})${data.employer_file_no ? ` · ${data.employer_file_no}` : ""}`,
+        lines,
+        status: body.post_immediately ? "posted" : "draft",
+      });
+      await logActionAudit(client.id, "post_payroll_ir56b_journal", actor, `Created ${body.post_immediately ? "posted" : "draft"} IR56B payroll journal #${entry.number} (${diff})`);
+      return json(res, 200, { ok: true, journal: entry, data: await getPayrollIr56b(ledger, client.id) });
     }
     if (path === "/document-register" && req.method === "GET") {
       const client = await ledger.getClient(url.searchParams.get("client"));

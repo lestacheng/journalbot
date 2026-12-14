@@ -1,6 +1,7 @@
 // Draft HKSAR SME-FRS Statutory Financial Statements & IRD BIR51 Profits Tax Pack generator.
 import PDFDocument from "pdfkit";
 import { getOpsSetting, saveOpsSetting } from "./ops-scheduler.mjs";
+import { payrollSettingKey } from "./payroll-ir56b.mjs";
 import { resolveFyRange } from "./pbc-checker.mjs";
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -129,9 +130,16 @@ export async function computeHkStatPack(ledger, { client, from, to, prior_from, 
   const accountingDepreciation = r2(expenseRows
     .filter((r) => /depreciation|amortisation|amortization|折舊/i.test(r.name))
     .reduce((s, r) => s + r.current, 0));
-  const directorsRemuneration = r2(expenseRows
+  const glDirectorsRemuneration = r2(expenseRows
     .filter((r) => /director|董事/i.test(r.name))
     .reduce((s, r) => s + r.current, 0));
+  const payrollCfg = await getOpsSetting(ledger.db, payrollSettingKey(c.id), null);
+  const ir56bDirectorTotal = r2(
+    (Array.isArray(payrollCfg?.employees) ? payrollCfg.employees : [])
+      .filter((e) => e && e.is_director)
+      .reduce((s, e) => s + Number(e.ir56b_salary || 0), 0)
+  );
+  const directorsRemuneration = Math.max(glDirectorsRemuneration, ir56bDirectorTotal);
 
   // IRD BIR51 Profits Tax Computation
   const addDepreciation = Math.max(0, accountingDepreciation);

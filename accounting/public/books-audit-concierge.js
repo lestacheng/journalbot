@@ -511,6 +511,7 @@
               <div>${esc(doneMsg)}</div>
               <div class="jb-con-acts">
                 ${nextStepBtn}
+                ${p.bucket_key === "expenses_payroll" ? `<button type="button" class="btn small" data-con-jump="payroll_ir56b">${esc(L("💼 薪酬及 IR56B 核對", "💼 Payroll & IR56B"))}</button>` : ""}
                 <button type="button" class="btn small" data-con-action="upload">${esc(L("📎 補交欠缺文件", "📎 Upload Missing Docs"))}</button>
                 <button type="button" class="btn small" data-con-jump="document_register">${esc(L("📋 文件登記冊", "📋 Doc Register"))}</button>
               </div>
