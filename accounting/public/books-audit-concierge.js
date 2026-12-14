@@ -509,9 +509,9 @@
                 : "";
             bubble.innerHTML = `
               <div>${esc(doneMsg)}</div>
-              ${renderOutstandingBox(m)}
               <div class="jb-con-acts">
                 ${nextStepBtn}
+                <button type="button" class="btn small" data-con-action="upload">${esc(L("📎 補交欠缺文件", "📎 Upload Missing Docs"))}</button>
                 <button type="button" class="btn small" data-con-jump="document_register">${esc(L("📋 文件登記冊", "📋 Doc Register"))}</button>
               </div>
             `;
@@ -554,9 +554,10 @@
           bubble.innerHTML = `
             <div>${esc(summaryLine)}</div>
             <div style="margin-top:6px">${esc(nextLine)}</div>
-            ${renderOutstandingBox(m)}
             <div class="jb-con-acts">
               ${bankNextBtn}
+              <button type="button" class="btn small" data-con-action="upload">${esc(L("📎 補交欠缺文件", "📎 Upload Missing Docs"))}</button>
+              <button type="button" class="btn small" data-con-jump="document_register">${esc(L("📋 文件登記冊", "📋 Doc Register"))}</button>
               <a class="btn small ${bankNextBtn ? "" : "primary"}" href="${esc(m.docxHref)}" download>${esc(L("📄 下載初版審計報告 (.docx)", "📄 Draft Audit (.docx)"))}</a>
               <a class="btn small" href="${esc(m.pdfHref)}" target="_blank" rel="noopener">${esc(L("📑 法定報表 & BIR51 (.pdf)", "📑 StatPack (.pdf)"))}</a>
               ${m.openQueries > 0 ? `<button type="button" class="btn small" data-con-action="ask-ai">${esc(L(`💬 在對話中確認查詢 (${m.openQueries})`, `💬 Resolve Queries (${m.openQueries})`))}</button>` : ""}
@@ -702,8 +703,7 @@
         : (cnt > 0 && unanalysedCount === 0);
 
       const html = `
-        ${introLine}
-        <div style="${isInitial ? "margin-top:6px" : ""}">${esc(L(gs.prompt_tc(state.pbc), gs.prompt_en(state.pbc)))}</div>
+        <div>${esc(L(gs.prompt_tc(state.pbc), gs.prompt_en(state.pbc)))}</div>
         <div class="jb-con-acts">
           <button type="button" class="btn small primary" data-con-guided-upload="${esc(gs.key)}" data-con-next-after="${nextIdx}">${esc(L(`📎 上載${gs.title_tc.replace(/^\d+\.\s*/, "")}`, `📎 Upload ${gs.short_en.replace(/^\d+\.\s*/, "")}`))}</button>
           ${unanalysedCount > 0 ? `<button type="button" class="btn small" data-con-guided-analyze="${esc(gs.key)}" data-con-analyze-label="${esc(L(gs.title_tc, gs.title_en))}" data-con-next-after="${nextIdx}">${esc(L(`▶️ 繼續分析餘下 ${unanalysedCount} 份檔案`, `▶️ Resume ${unanalysedCount} Remaining`))}</button>` : ""}
@@ -777,14 +777,37 @@
       const firstTurn = appendTurn("ai", firstTurnHtml);
       wireFeedActions(firstTurn);
     } else {
+      // 1) Greeting as its own message bubble
+      appendTurn("ai", `<div>${esc(L(`您好！我是您的 AI 審計管家 😊 我會一步一步帶您完成 ${state.pbc.client_name}（${state.pbc.fy_start} 至 ${state.pbc.fy_end}）的審計資料收集與入賬。`, `Hi! I'm your AI Audit Concierge 😊 I'll guide you step-by-step through ${state.pbc.client_name}'s (${state.pbc.fy_start}–${state.pbc.fy_end}) audit.`))}</div>`);
+
       const firstIncomplete = GUIDED_STEPS.findIndex((gs) => {
         const b = (m0.buckets || []).find((x) => x.key === gs.key);
         const cnt = Number(b?.file_count || 0);
         if (cnt === 0) return true;
         if (gs.key === "bank_cash" && m0.missingMonths.length > 0) return true;
+        const inFy = (b?.files || []).filter((f) => !f.out_of_fy);
+        if (gs.key !== "bank_cash" && inFy.some((f) => !f.review_status || f.review_status === "unanalysed")) return true;
         return false;
       });
-      promptGuidedStep(firstIncomplete >= 0 ? firstIncomplete : 0, { isInitial: true });
+      const targetIdx = firstIncomplete >= 0 ? firstIncomplete : GUIDED_STEPS.length - 1;
+
+      // 2) Show each already-completed step as its own green-tick message bubble
+      for (let i = 0; i < targetIdx; i++) {
+        const gs = GUIDED_STEPS[i];
+        const b = (m0.buckets || []).find((x) => x.key === gs.key) || {};
+        const cnt = Number(b.file_count || 0);
+        const stepTitle = isTc() ? gs.title_tc.replace(/^\d+\.\s*/, "") : gs.title_en.replace(/^\d+\.\s*/, "");
+        const doneTurn = appendTurn("ai", `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <span style="color:#15803d;font-weight:600;">✅ ${esc(L(`步驟 ${i + 1} / 5 — ${stepTitle}（已完成 · ${cnt} 份本年度文件）`, `Step ${i + 1} / 5 — ${stepTitle} (Completed · ${cnt} in-FY file(s))`))}</span>
+            <button type="button" class="btn small" data-con-open-bucket="${esc(gs.key)}">${esc(L("檢視 / 補交", "View / Add"))}</button>
+          </div>
+        `);
+        wireFeedActions(doneTurn);
+      }
+
+      // 3) Show the current active step as its own new message bubble
+      promptGuidedStep(targetIdx);
     }
 
     // Auto-resume any currently running background batch job for this client
