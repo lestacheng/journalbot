@@ -113,6 +113,7 @@
 
     let selectedMode = initialMode || "auto"; // "auto" or one of BUCKETS[].key
     let uploadedItems = [];
+    let didMutate = false;
     let bucketCounts = {};
     let bucketStatuses = {};
     let bucketFiles = {};
@@ -138,10 +139,10 @@
       return b ? (isTc() ? b.tc : b.en) : key;
     };
 
-    const close = (didUpload) => {
+    const close = (shouldRefresh) => {
       const doneFiles = uploadedItems.filter((x) => x.state === "done");
       overlay.remove();
-      if (didUpload && typeof onDone === "function") onDone(doneFiles);
+      if ((shouldRefresh || didMutate) && typeof onDone === "function") onDone(doneFiles);
     };
 
     const render = () => {
@@ -269,12 +270,9 @@
       `;
 
       overlay.querySelector("#jbSuCloseTop").onclick = () => close(uploadedItems.some((x) => x.state === "done"));
-      overlay.querySelector("#jbSuDoneBtn").onclick = async () => {
-        const doneCount = uploadedItems.filter((x) => x.state === "done").length;
-        if (doneCount > 0) {
-          try { await fetch("/books/pbc-checklist?client=" + encodeURIComponent(client) + "&rescan=1"); } catch {}
-        }
-        close(doneCount > 0);
+      overlay.querySelector("#jbSuDoneBtn").onclick = () => {
+        const hasDone = uploadedItems.some((x) => x.state === "done");
+        close(hasDone || didMutate);
       };
       overlay.querySelector("#jbSuOpenFilesBtn").onclick = () => {
         close(false);
@@ -360,6 +358,7 @@
             item.bucket_key = nextBucket;
             item.folder_name = d.folder_name;
             item.reason = L("已手動調整類別", "Moved manually");
+            didMutate = true;
             await refreshPbcFromServer();
             if (typeof showNotice === "function") showNotice(L(`已移至「${bucketLabel(nextBucket)}」`, `Moved to ${bucketLabel(nextBucket)}`), true);
             render();
@@ -381,6 +380,7 @@
             });
             const d = await r.json();
             if (!r.ok) throw new Error(d.error || "Failed to move file");
+            didMutate = true;
             await refreshPbcFromServer();
             if (typeof showNotice === "function") showNotice(L(`已移至「${bucketLabel(nextBucket)}」`, `Moved to ${bucketLabel(nextBucket)}`), true);
             render();

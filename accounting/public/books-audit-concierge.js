@@ -142,20 +142,25 @@
         pbcData: state.pbc,
         initialMode,
         onDone: async (doneFiles = []) => {
-          if (!doneFiles.length) return;
-          const names = doneFiles.slice(0, 4).map((f) => f.name).join("、") + (doneFiles.length > 4 ? L(` 等 ${doneFiles.length} 份文件`, ` (+${doneFiles.length - 4} more)`) : "");
-          appendTurn("user", esc(L(`我已上載了 ${doneFiles.length} 份文件：${names}`, `I uploaded ${doneFiles.length} file(s): ${names}`)));
-
-          const typingTurn = appendTurn("ai", `<span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(L("正在核對您的新檔案並更新清單…", "Checking your new files & updating checklist…"))}`);
+          if (doneFiles.length) {
+            const names = doneFiles.slice(0, 4).map((f) => f.name).join("、") + (doneFiles.length > 4 ? L(` 等 ${doneFiles.length} 份文件`, ` (+${doneFiles.length - 4} more)`) : "");
+            appendTurn("user", esc(L(`我已上載了 ${doneFiles.length} 份文件：${names}`, `I uploaded ${doneFiles.length} file(s): ${names}`)));
+          }
+          const typingTurn = appendTurn("ai", `<span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(L("正在核對您的檔案並更新清單…", "Checking your files & updating checklist…"))}`);
           try {
             state = await fetchConciergeState(client);
             const m = computeMetrics(state);
-            paintHeaderAndStepper(m, state.pbc);
+            paintHeaderAndStepper(m);
             typingTurn.querySelector(".jb-con-bubble").innerHTML = `
-              <div>${esc(L(
-                `收到！我已經幫您把這 ${doneFiles.length} 份文件自動分類並存檔好 ✅ 接下來，點擊下方「🚀 一鍵自動處理」，我就會幫您解析銀行月結單並自動完成對賬入數！`,
-                `Got them! I've auto-classified and filed all ${doneFiles.length} file(s) ✅ Next, click "🚀 One-Click Auto-Process" and I'll import your bank statements and book them automatically!`
-              ))}</div>
+              <div>${esc(doneFiles.length
+                ? L(
+                    `收到！我已經幫您把這 ${doneFiles.length} 份文件自動分類並存檔好 ✅ 接下來，點擊下方「🚀 一鍵自動處理」，我就會幫您解析銀行月結單並自動完成對賬入數！`,
+                    `Got them! I've auto-classified and filed all ${doneFiles.length} file(s) ✅ Next, click "🚀 One-Click Auto-Process" and I'll import your bank statements and book them automatically!`
+                  )
+                : L(
+                    "已為您更新文件分類與審計清單 ✅ 接下來可以點擊「🚀 一鍵自動處理」開始處理！",
+                    "Updated your document categories & checklist ✅ Click \"🚀 One-Click Auto-Process\" when ready!"
+                  ))}</div>
               ${renderChipsHtml(m.buckets)}
               <div class="jb-con-acts">
                 <button type="button" class="btn small primary" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>
