@@ -181,7 +181,7 @@ async function resolveVisionPreset(db, preferredPresetId = "") {
 async function callVisionLlmOnImage(preset, imgBuf, mimeType = "image/jpeg", pageHint = "") {
   const b64 = imgBuf.toString("base64");
   const prompt = pageHint ? `${VISION_OCR_PROMPT}\n(${pageHint})` : VISION_OCR_PROMPT;
-  const timeout = AbortSignal.timeout(45000);
+  const timeout = AbortSignal.timeout(75000);
 
   if (preset.provider === "anthropic" || preset.provider === "anthropic_compatible") {
     const r = await fetch(`${preset.baseUrl}/messages`, {
@@ -238,8 +238,7 @@ async function callVisionLlmOnImage(preset, imgBuf, mimeType = "image/jpeg", pag
     },
     body: JSON.stringify({
       model: preset.model,
-      temperature: 0,
-      max_tokens: 2048,
+      max_tokens: 1400,
       messages: [{
         role: "user",
         content: [
@@ -385,7 +384,7 @@ export async function extractDocumentTextSmart(db, { diskPath, filename = "", mi
           return { text: `--- Image (Vision LLM OCR) ---\n${out}`.slice(0, 40000), pages: 1, isScanned: true, ocrUsed: true, engine: `tier2_vision_llm:${preset.model}` };
         }
       }
-    } catch {}
+    } catch (err) { console.warn("[vision-ocr] image error:", err?.message || err); }
   }
 
   if (cfg.enable_tesseract_fallback) {
