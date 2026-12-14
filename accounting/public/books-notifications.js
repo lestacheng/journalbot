@@ -113,7 +113,7 @@
                     <span style="font-size:11px;color:var(--muted,#64748b)">${esc(ts)}${stats ? ` · ${esc(stats)}` : ""}</span>
                     <div style="display:flex;gap:5px">
                       ${isActive ? `<button type="button" class="btn small" data-bell-cancel="${esc(j.id)}">${esc(L("取消", "Cancel"))}</button>` : ""}
-                      ${j.status === "completed" && j.kind === "bucket_analyze" && p.bucket_key !== "bank_cash" ? `<button type="button" class="btn small" data-bell-jump="audit_workbench">${esc(L("文件登記冊", "Doc Register"))}</button>` : ""}
+                      ${j.status === "completed" && j.kind === "bucket_analyze" && p.bucket_key !== "bank_cash" ? `<button type="button" class="btn small" data-bell-jump="document_register">${esc(L("文件登記冊", "Doc Register"))}</button>` : ""}
                     </div>
                   </div>
                 </div>

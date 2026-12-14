@@ -314,7 +314,7 @@
               <div>${esc(doneMsg)}</div>
               ${renderChipsHtml(m.buckets, m.missingMonths)}
               <div class="jb-con-acts">
-                <button type="button" class="btn small primary" data-con-jump="audit_workbench">${esc(L("📋 前往文件登記冊檢視", "📋 View in Doc Register"))}</button>
+                <button type="button" class="btn small primary" data-con-jump="document_register">${esc(L("📋 前往文件登記冊檢視", "📋 View in Doc Register"))}</button>
                 ${m.allRequiredUploaded ? `<button type="button" class="btn small" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>` : ""}
               </div>
             `;
