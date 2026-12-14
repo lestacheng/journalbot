@@ -20,6 +20,7 @@ import {
 import { buildInvoicePdf, buildStatementPdf, buildFinancialReportPdf } from "./pdf-generator.mjs";
 import { parseBankStatementText } from "./bank-pdf-parser.mjs";
 import { computeHkStatPack, saveHkStatPackMeta, buildHkStatPackPdf } from "./hk-statpack.mjs";
+import { computePbcChecklist, updatePbcItem, resolveFyRange } from "./pbc-checker.mjs";
 import { sendEmail, sendTestEmail } from "./mailer.mjs";
 
 function runTesseractOcr(imgPath) {
@@ -828,6 +829,38 @@ createServer(async (req, res) => {
       const allFiles = await ledger.db.all("SELECT id, name, mime, size, created_at FROM client_files WHERE client_id=? ORDER BY created_at DESC", client.id);
       const unanalysed_files = allFiles.filter((f) => !analysedFileIds.has(f.id));
       return json(res, 200, { client_id: client.id, documents, exceptions, unanalysed_files });
+    }
+    if (path === "/pbc-checklist" && req.method === "GET") {
+      const client = await ledger.getClient(url.searchParams.get("client"));
+      await assertClientAllowed(req, client.id);
+      const fyEndParam = url.searchParams.get("fy_end") || "";
+      const forceRescan = url.searchParams.get("rescan") === "1";
+      const extractFn = (f) => {
+        const diskPath = join(fileDir, f.id);
+        const mime = String(f.mime || "").toLowerCase();
+        if (mime === "application/pdf" || String(f.name || "").toLowerCase().endsWith(".pdf")) {
+          return extractPdfTextWithOcr(diskPath, 6);
+        }
+        return { text: readFileSync(diskPath, "utf8").slice(0, 80000) };
+      };
+      const data = await computePbcChecklist(ledger, { clientId: client.id, fyEndParam, forceRescan, extractTextFn: extractFn });
+      return json(res, 200, data);
+    }
+    if (path === "/pbc-checklist/item" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+      const itemKey = String(body.item_key || "").trim();
+      if (!itemKey) return json(res, 400, { error: "item_key is required" });
+      const org = (await ledger.db.get("SELECT financial_year_end FROM org_settings WHERE client_id=?", client.id)) || {};
+      const { fy_start, fy_end } = resolveFyRange(body.fy_end, org.financial_year_end || "03-31");
+      const status = body.status === undefined ? undefined : String(body.status || "").trim();
+      const note = body.note === undefined ? undefined : String(body.note || "").trim().slice(0, 500);
+      await updatePbcItem(ledger.db, { clientId: client.id, fyStart: fy_start, fyEnd: fy_end, itemKey, status, note });
+      await logActionAudit(client.id, "update_pbc_item", actor, `Updated PBC item ${itemKey} (FY ${fy_end}) -> ${status || "auto"}`);
+      return json(res, 200, { ok: true, fy_start, fy_end, item_key: itemKey });
     }
     if (path === "/hk-statpack" && req.method === "GET") {
       const client = await ledger.getClient(url.searchParams.get("client"));

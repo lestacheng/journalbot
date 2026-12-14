@@ -72,6 +72,7 @@
     // --- Accounting & Enterprise Sub-tabs ---
     "Bank accounts": "銀行賬戶",
     "Doc register": "文件登記冊",
+    "PBC checklist": "審計資料清單 (PBC)",
     "All files": "所有檔案",
     "Needs review": "需覆核",
     "Conversion Details": "轉換設定",

@@ -31,7 +31,7 @@ const sections = [
     ["audit_log","Audit log"]
   ]},
   { id:"tax", label:"Tax", tabs:[["tax_rates","Tax rates"],["tax_settings","Tax settings"],["sales_tax","Sales tax summary"],["sales_tax_audit","Sales tax audit"],["tax_returns","Tax returns"],["profits_tax","Profits tax provision"]] },
-  { id:"files", label:"Files", tabs:[["files","All files"],["document_register","Doc register"]] },
+  { id:"files", label:"Files", tabs:[["files","All files"],["document_register","Doc register"],["pbc_checklist","PBC checklist"]] },
   { id:"contacts", label:"Contacts", tabs:[
     ["contacts_all","All contacts"],["customers","Customers"],["suppliers","Suppliers"],
     ["contacts_archived","Archived"],["contact_groups","Groups"]

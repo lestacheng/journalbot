@@ -940,3 +940,13 @@ CREATE TABLE IF NOT EXISTS document_change_history (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS document_history_lookup ON document_change_history(client_id, kind, number, id);
+
+CREATE TABLE IF NOT EXISTS pbc_engagements (
+  client_id BIGINT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  fy_end TEXT NOT NULL,
+  fy_start TEXT NOT NULL,
+  items_json TEXT NOT NULL DEFAULT '{}',
+  bank_scans_json TEXT NOT NULL DEFAULT '[]',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (client_id, fy_end)
+);
