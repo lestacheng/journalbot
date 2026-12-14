@@ -411,7 +411,7 @@
     document.getElementById("main").innerHTML = acctShell(
       "Bank reconciliation",
       "Match statement lines to the books, create spend or receive entries, record transfers, or leave a note to discuss. Credit cards are included.",
-      acctActionRow('<button type="button" class="btn" data-acct-act="import-pdf-stmt">Import PDF statement</button><button type="button" class="btn" data-acct-act="auto-match">Auto-match</button><button type="button" class="btn" data-acct-act="apply-rules">Apply rules</button><button type="button" class="btn" data-jump="bank_rules">Bank rules</button>') +
+      acctActionRow('<button type="button" class="btn" data-acct-act="import-pdf-stmt">Import PDF statement</button><button type="button" class="btn" data-acct-act="auto-post-unmatched">Auto-post unmatched</button><button type="button" class="btn" data-acct-act="auto-match">Auto-match</button><button type="button" class="btn" data-acct-act="apply-rules">Apply rules</button><button type="button" class="btn" data-jump="bank_rules">Bank rules</button>') +
       acctFilters("bank", bankSel, "Search description, amount or status", list.length, all.length) +
       (lines.error ? '<p class="bad">' + acctEsc(lines.error) + "</p>" : "") + body,
       '<button type="button" class="btn primary" data-crud="add-bank-lines">Add statement lines</button>',
@@ -990,6 +990,7 @@
       if (act === "close-rules-preview") { __acctRulesPreview = null; return renderAcctBankRules(client); }
       if (act === "apply-rules") { const r = await acctWrite("apply_bank_rules", { client, bank_account: bank }); acctNotice("Rules applied" + (r && r.applied != null ? ": " + r.applied : "")); return renderAcctBankRec(client); }
       if (act === "import-pdf-stmt") return typeof window.jbOpenBankPdfImport === "function" && window.jbOpenBankPdfImport(client, bank, () => renderAcctBankRec(client));
+      if (act === "auto-post-unmatched") return typeof window.jbOpenBulkBankAutoPost === "function" && window.jbOpenBulkBankAutoPost(client, bank, () => renderAcctBankRec(client));
       if (act === "auto-match") { const r = await acctWrite("auto_match_bank_statement", { client, bank_account: bank }); acctNotice("Auto-matched " + ((r && r.matched) || 0)); return renderAcctBankRec(client); }
       if (act === "unmatch") { await acctWrite("unmatch_bank_statement_line", { client, bank_account: bank, statement_line: Number(btn.dataset.id) }); return renderAcctBankRec(client); }
       if (act === "discuss") return acctOpenDiscuss(client, bank, btn.dataset.id);

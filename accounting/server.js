@@ -21,6 +21,9 @@ import { buildInvoicePdf, buildStatementPdf, buildFinancialReportPdf } from "./p
 import { parseBankStatementText } from "./bank-pdf-parser.mjs";
 import { computeHkStatPack, saveHkStatPackMeta, buildHkStatPackPdf } from "./hk-statpack.mjs";
 import { computePbcChecklist, updatePbcItem, resolveFyRange } from "./pbc-checker.mjs";
+import { BankRec } from "./bankrec.js";
+import { BankRules } from "./bankrules.js";
+import { previewBulkBankAutoPost, executeBulkBankAutoPost } from "./bank-autopost.mjs";
 import { sendEmail, sendTestEmail } from "./mailer.mjs";
 
 function runTesseractOcr(imgPath) {
@@ -951,6 +954,42 @@ createServer(async (req, res) => {
       });
       await logActionAudit(client.id, "import_bank_statement_pdf", actor, `Imported ${result.added} statement line(s) (${result.skipped_duplicates} skipped) into ${bankAccount}${body.filename ? ` from ${body.filename}` : ""}`);
       return json(res, 200, { ok: true, ...result });
+    }
+    if (path === "/bank-statement/auto-post/preview" && req.method === "POST") {
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+      const bankrec = new BankRec(ledger);
+      const rulesEngine = new BankRules(ledger, bankrec);
+      const auditRules = await getOpsSetting(ledger.db, `audit_rules:${client.id}`, DEFAULT_AUDIT_RULES);
+      const data = await previewBulkBankAutoPost(ledger, bankrec, rulesEngine, {
+        clientId: client.id,
+        bankAccount: String(body.bank_account || "1010"),
+        from: String(body.from || ""),
+        to: String(body.to || ""),
+        defaultInAccount: String(body.default_in_account || "4000"),
+        defaultOutAccount: String(body.default_out_account || "5300"),
+        auditRules,
+      });
+      return json(res, 200, data);
+    }
+    if (path === "/bank-statement/auto-post/execute" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+      const bankAccount = String(body.bank_account || "1010");
+      const items = Array.isArray(body.items) ? body.items : [];
+      if (!items.length) return json(res, 400, { error: "No statement lines selected to auto-post" });
+      const bankrec = new BankRec(ledger);
+      const result = await executeBulkBankAutoPost(ledger, bankrec, {
+        clientId: client.id,
+        bankAccount,
+        items,
+      });
+      await logActionAudit(client.id, "bulk_bank_auto_post", actor, `Auto-posted ${result.posted_count} bank line(s) (${result.flagged_count} flagged [待核實], ${result.skipped_count} skipped) on ${bankAccount}`);
+      return json(res, 200, result);
     }
     if (path === "/doc-prompts" && req.method === "GET") {
       const lang = url.searchParams.get("lang") === "en" ? "en" : "tc";

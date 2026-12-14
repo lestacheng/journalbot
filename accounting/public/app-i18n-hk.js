@@ -79,6 +79,7 @@
     "Closing Entry Settings": "年結分錄設定",
     "Lock period through year-end date after posting (prevents backdated edits)": "過賬後鎖定至年結日（防止追溯修改）",
     "Import PDF statement": "匯入 PDF 對帳單",
+    "Auto-post unmatched": "一鍵批量智能入賬",
     "HKSAR Statutory & BIR51 Pack": "香港法定報表 & BIR51 稅表",
     "Bank rules": "銀行規則",
     "Bank reconciliation": "銀行對賬",
