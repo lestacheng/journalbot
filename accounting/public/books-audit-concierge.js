@@ -589,18 +589,22 @@
     // Initial natural AI greeting turn (progressive disclosure based on current client stage)
     let firstTurnHtml = "";
     if (!m0.stage1Done) {
-      const missNames = m0.missingBuckets.map((b) => (isTc() ? b.title_tc.replace(/^\d+\.\s*/, "").replace(/\s*\([^)]*\)$/, "") : b.title_en.replace(/^\d+\.\s*/, ""))).join("、");
+      const unUpNames = m0.unUploadedBuckets.map((b) => (isTc() ? b.title_tc.replace(/^\d+\.\s*/, "").replace(/\s*\([^)]*\)$/, "") : b.title_en.replace(/^\d+\.\s*/, ""))).join("、");
       const moText = m0.missingMonths.length
         ? L(`（銀行月結單尚欠 ${m0.missingMonths.length} 個月，如 ${m0.missingMonths.slice(0, 3).join("、")}${m0.missingMonths.length > 3 ? " 等" : ""}）`, ` (${m0.missingMonths.length} missing bank months, e.g. ${m0.missingMonths.slice(0, 3).join(", ")})`)
         : "";
+      const statusPrompt = !m0.allRequiredUploaded
+        ? L(`我剛檢查了客戶資料夾，目前還需要補充：${unUpNames}${moText}。請點擊下方「📎 上載文件」一次拖放所有檔案，我會自動幫您分類整理！`, `I checked your folder and still need: ${unUpNames}${moText}. Click "📎 Upload Docs" below to drop all your files at once — I'll sort them automatically!`)
+        : L(`我剛檢查了客戶資料夾，全部 5 大類審計文件均已上載齊全${moText} ✅ 請依照下方「📌 目前待辦事項」完成審核或直接點擊「🚀 一鍵自動處理」繼續！`, `I checked your folder — all 5 required audit document categories are uploaded${moText} ✅ Follow the Outstanding Items below or click "🚀 One-Click Auto-Process"!`);
       firstTurnHtml = `
         <div>${esc(L(`您好！我是您的 AI 審計管家 😊 我現正為 ${state.pbc.client_name} 準備 ${state.pbc.fy_start} 至 ${state.pbc.fy_end} 的審計報告。`, `Hi! I'm your AI Audit Concierge 😊 I'm preparing the ${state.pbc.fy_start}–${state.pbc.fy_end} audit report for ${state.pbc.client_name}.`))}</div>
-        <div style="margin-top:6px">${esc(L(`我剛檢查了客戶資料夾，目前還需要補充：${missNames || "銀行月結單"}${moText}。請點擊下方「📎 上載文件」一次拖放所有檔案，我會自動幫您分類整理！`, `I checked your folder and still need: ${missNames || "bank statements"}${moText}. Click "📎 Upload Docs" below to drop all your files at once — I'll sort them automatically!`))}</div>
+        <div style="margin-top:6px">${esc(statusPrompt)}</div>
         ${renderChipsHtml(m0.buckets, m0.missingMonths)}
         ${renderOutstandingBox(m0)}
         <div class="jb-con-acts">
-          <button type="button" class="btn small primary" data-con-action="upload">${esc(L("📎 上載文件", "📎 Upload Docs"))}</button>
-          <button type="button" class="btn small" data-con-action="next">${esc(L("下一步 →", "Next →"))}</button>
+          ${m0.allRequiredUploaded
+            ? `<button type="button" class="btn small primary" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button><button type="button" class="btn small" data-con-action="upload">${esc(L("📎 補充文件", "📎 Upload More"))}</button>`
+            : `<button type="button" class="btn small primary" data-con-action="upload">${esc(L("📎 上載文件", "📎 Upload Docs"))}</button><button type="button" class="btn small" data-con-action="next">${esc(L("下一步 →", "Next →"))}</button>`}
         </div>
       `;
     } else if (m0.stage4Done) {
