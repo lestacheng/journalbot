@@ -1515,6 +1515,91 @@ createServer(async (req, res) => {
       await logActionAudit(client.id, "bulk_bank_auto_post", actor, `Auto-posted ${result.posted_count} bank line(s) (${result.flagged_count} flagged [待核實], ${result.skipped_count} skipped) on ${bankAccount}`);
       return json(res, 200, result);
     }
+    if (path === "/admin/clear-all-data" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole !== "admin") return json(res, 403, { error: "Admin access required" });
+      await ledger.db.exec(`
+        TRUNCATE TABLE
+          ai_batch_jobs,
+          pbc_engagements,
+          document_change_history,
+          document_analysis_reviews,
+          record_file_links,
+          client_files,
+          file_folders,
+          whatsapp_requests,
+          whatsapp_contacts,
+          action_audit_log,
+          audit_notes,
+          saved_reports,
+          budgets,
+          homepage_widgets,
+          repeating_schedules,
+          expenses,
+          project_documents,
+          project_expenses,
+          time_entries,
+          project_tasks,
+          project_staff,
+          staff_cost_rates,
+          projects,
+          credit_allocations,
+          credit_note_lines,
+          credit_notes,
+          purchase_order_lines,
+          purchase_orders,
+          quote_lines,
+          quotes,
+          products,
+          tracking_options,
+          tracking_categories,
+          fx_rates,
+          currencies,
+          contact_archive,
+          tax_returns,
+          tax_components,
+          tax_rates,
+          org_settings,
+          depreciation_run_lines,
+          depreciation_runs,
+          fixed_assets,
+          asset_types,
+          bank_rule_lines,
+          bank_rule_conditions,
+          bank_rules,
+          bank_match_allocations,
+          bank_matches,
+          bank_statement_lines,
+          overpayment_allocations,
+          payment_overpayments,
+          advance_allocations,
+          contact_advances,
+          document_payments,
+          document_lines,
+          documents,
+          contact_group_members,
+          contact_groups,
+          contact_people,
+          contacts,
+          journal_lines,
+          journal_entries,
+          accounts,
+          user_clients,
+          clients
+        RESTART IDENTITY CASCADE;
+      `);
+      await ledger.db.run("DELETE FROM ops_settings WHERE key LIKE 'hk_statpack:%' OR key LIKE 'audit_rules:%' OR key LIKE 'docx_template:%'");
+      let filesRemoved = 0;
+      try {
+        for (const entry of readdirSync(fileDir)) {
+          try {
+            rmSync(join(fileDir, entry), { recursive: true, force: true });
+            filesRemoved++;
+          } catch {}
+        }
+      } catch {}
+      return json(res, 200, { ok: true, files_removed: filesRemoved });
+    }
     if (path === "/ocr-settings" && req.method === "GET") {
       const settings = await getOcrSettings(ledger.db);
       const presets = await ledger.db.all(

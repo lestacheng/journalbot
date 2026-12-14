@@ -177,6 +177,11 @@
                 </tr>`).join("")}
               </tbody>
             </table></div>` : `<p class="hint">No backups created yet. Click "Run backup now" to create your first verified snapshot.</p>`}
+          <div class="admin-section-title" style="margin-top:22px;color:#b91c1c">🗑️ ${typeof language !== "undefined" && language === "en" ? "Danger Zone — Clear All Data" : "危險操作 — 清除全部資料"}</div>
+          <div class="admin-settings-group" style="padding:14px 16px;border-color:#fecaca;background:#fef2f2">
+            <p class="admin-settings-help" style="margin:0 0 12px;color:#7f1d1d">${typeof language !== "undefined" && language === "en" ? "Permanently delete all accounting clients, journals, invoices, bills, bank statements, PBC checklists, reports, and uploaded files so the app starts fresh. Login accounts, AI presets, and OCR settings are preserved." : "永久刪除全部會計客戶、日記賬、發票/帳單、銀行流水、審計清單、報表及已上載檔案，還原至全新空白狀態（保留登入帳號、AI 模型及 OCR 設定）。"}</p>
+            <button type="button" class="btn danger" id="opsClearAllDataBtn">🗑️ ${typeof language !== "undefined" && language === "en" ? "Clear All Accounting Data" : "清除全部會計及報表資料"}</button>
+          </div>
         `;
         mount.querySelector("#opsBackupForm").onsubmit = async (ev) => {
           ev.preventDefault();
@@ -202,6 +207,25 @@
             showNotice(res.summary || "Backup completed.", true);
             await reload();
           } catch (e) { showNotice(e.message, false); ev.target.disabled = false; }
+        };
+        mount.querySelector("#opsClearAllDataBtn").onclick = async (ev) => {
+          const isEn = typeof language !== "undefined" && language === "en";
+          const msg = isEn
+            ? "Are you sure you want to permanently clear ALL clients, journals, reports, bank statements, and uploaded files? (Login accounts & AI/OCR settings will be kept.)"
+            : "確定要永久清除全部客戶、日記賬、銀行流水、審計報表及已上載檔案嗎？（登入帳號、AI 模型及 OCR 設定會保留。）";
+          if (!confirm(msg)) return;
+          const btn = ev.target;
+          btn.disabled = true;
+          try {
+            const r = await fetch("/books/admin/clear-all-data", { method: "POST" });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(d.error || "Clear failed");
+            showNotice(isEn ? `All data cleared (${d.files_removed || 0} files removed). Reloading…` : `已清除全部資料（已刪除 ${d.files_removed || 0} 個檔案），正在重新載入…`, true);
+            setTimeout(() => location.reload(), 600);
+          } catch (e) {
+            showNotice(e.message || String(e), false);
+            btn.disabled = false;
+          }
         };
         mount.querySelectorAll("[data-restore-drill]").forEach((btn) => {
           btn.onclick = async () => {
