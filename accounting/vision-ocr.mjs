@@ -33,10 +33,11 @@ const VISION_OCR_PROMPT = [
 
 function parseAuditJsonFromVisionText(raw) {
   const s = String(raw || "");
-  const idx = s.lastIndexOf("AUDIT_JSON:");
-  if (idx < 0) return { cleanText: s.trim(), structured: null };
+  const mTag = s.match(/(?:\*{0,2})AUDIT_JSON(?:\*{0,2})\s*:/i);
+  if (!mTag || mTag.index === undefined) return { cleanText: s.trim(), structured: null };
+  const idx = mTag.index;
   const before = s.slice(0, idx).trim();
-  const after = s.slice(idx + "AUDIT_JSON:".length).trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+  const after = s.slice(idx + mTag[0].length).trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
   const m = after.match(/\{[\s\S]*\}/);
   if (!m) return { cleanText: before || s.trim(), structured: null };
   try {
@@ -270,7 +271,7 @@ async function callVisionLlmOnImage(preset, imgBuf, mimeType = "image/jpeg", pag
     },
     body: JSON.stringify({
       model: preset.model,
-      max_tokens: 1400,
+      max_tokens: 2400,
       messages: [{
         role: "user",
         content: [
