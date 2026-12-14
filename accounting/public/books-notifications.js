@@ -1,0 +1,225 @@
+/* Global Top-Nav Bell Notification for Background AI Processing Tasks
+ * Stays alive across all modules so users can navigate freely while AI batch jobs run on the server.
+ */
+(() => {
+  const esc = (s) => String(s ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+  const isTc = () => typeof language === "undefined" || language !== "en";
+  const L = (tc, en) => (isTc() ? tc : en);
+
+  function ensureBellStyles() {
+    if (document.getElementById("jb-bell-styles")) return;
+    const st = document.createElement("style");
+    st.id = "jb-bell-styles";
+    st.textContent = `
+      @keyframes jbBellPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.14); } }
+      .jb-bell-wrap { position: relative; display: inline-flex; align-items: center; }
+      .jb-bell-badge { position: absolute; top: 2px; right: 2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; color: #fff; background: var(--accent, #2563eb); box-shadow: 0 0 0 2px var(--card, #fff); pointer-events: none; }
+      .jb-bell-badge.running { background: #168351; animation: jbBellPulse 1.6s infinite; }
+      .jb-bell-badge.done { background: #168351; min-width: 9px; height: 9px; padding: 0; top: 5px; right: 5px; }
+      .jb-bell-badge[hidden] { display: none !important; }
+      .jb-bell-panel { position: absolute; top: calc(100% + 8px); right: 0; width: min(370px, 92vw); max-height: 460px; background: var(--card, #fff); border: 1px solid var(--border, #e5e7eb); border-radius: 14px; box-shadow: 0 18px 48px rgba(15,23,42,.18); z-index: 1200; display: flex; flex-direction: column; overflow: hidden; }
+      .jb-bell-panel[hidden] { display: none !important; }
+      .jb-bell-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 11px 14px; border-bottom: 1px solid var(--border, #e5e7eb); font-size: 13px; font-weight: 700; }
+      .jb-bell-list { overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 7px; max-height: 390px; }
+      .jb-bell-item { border: 1px solid var(--border, #e5e7eb); border-radius: 10px; padding: 9px 11px; background: var(--bg-subtle, #f8fafc); display: flex; flex-direction: column; gap: 5px; }
+      .jb-bell-item-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12.5px; font-weight: 600; }
+      .jb-bell-item-sub { font-size: 11.5px; color: var(--muted, #64748b); line-height: 1.4; }
+      .jb-bell-track { width: 100%; height: 5px; border-radius: 999px; background: rgba(15,23,42,.08); overflow: hidden; }
+      .jb-bell-fill { height: 100%; border-radius: 999px; background: var(--accent, #168351); transition: width .25s ease; }
+      .jb-bell-pill { font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
+      .jb-bell-pill.running { background: #dcfce7; color: #15803d; }
+      .jb-bell-pill.queued { background: #fef3c7; color: #b45309; }
+      .jb-bell-pill.completed { background: #e0f2fe; color: #0369a1; }
+      .jb-bell-pill.failed { background: #fee2e2; color: #b91c1c; }
+      .jb-bell-pill.cancelled { background: #f1f5f9; color: #475569; }
+      .jb-bell-acts { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 2px; }
+    `;
+    document.head.appendChild(st);
+  }
+
+  let knownStatuses = new Map();
+  let unreadDone = false;
+  let pollTimer = null;
+  let latestJobs = [];
+  let panelOpen = false;
+
+  const getActiveClient = () => document.getElementById("client")?.value || "";
+
+  function jobTitle(j) {
+    const p = j.progress || {};
+    if (p.title) return p.title;
+    if (j.kind === "bucket_analyze") return L("AI 分類文件分析", "AI Category Analysis");
+    return L("一鍵自動處理", "One-Click Auto-Process");
+  }
+
+  function statusBadge(j) {
+    if (j.status === "running") return `<span class="jb-bell-pill running">${esc(L(`處理中 ${j.progress_pct}%`, `Running ${j.progress_pct}%`))}</span>`;
+    if (j.status === "queued") return `<span class="jb-bell-pill queued">${esc(L("排隊中", "Queued"))}</span>`;
+    if (j.status === "completed") return `<span class="jb-bell-pill completed">${esc(L("已完成", "Completed"))}</span>`;
+    if (j.status === "cancelled") return `<span class="jb-bell-pill cancelled">${esc(L("已取消", "Cancelled"))}</span>`;
+    return `<span class="jb-bell-pill failed">${esc(L("失敗", "Failed"))}</span>`;
+  }
+
+  function renderBellUi() {
+    const badge = document.getElementById("aiJobsBellBadge");
+    const panel = document.getElementById("aiJobsBellPanel");
+    if (!badge || !panel) return;
+
+    const activeCount = latestJobs.filter((j) => j.status === "queued" || j.status === "running").length;
+    if (activeCount > 0) {
+      badge.hidden = false;
+      badge.className = "jb-bell-badge running";
+      badge.textContent = String(activeCount);
+    } else if (unreadDone) {
+      badge.hidden = false;
+      badge.className = "jb-bell-badge done";
+      badge.textContent = "";
+    } else {
+      badge.hidden = true;
+    }
+
+    if (!panelOpen) {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    panel.innerHTML = `
+      <div class="jb-bell-head">
+        <span>🔔 ${esc(L("AI 後台處理任務", "AI Background Tasks"))}</span>
+        <span style="font-size:11.5px;color:var(--muted,#64748b);font-weight:500;">${activeCount > 0 ? esc(L(`${activeCount} 項進行中`, `${activeCount} running`)) : esc(L("全部就緒", "All idle"))}</span>
+      </div>
+      <div class="jb-bell-list">
+        ${latestJobs.length
+          ? latestJobs.map((j) => {
+              const p = j.progress || {};
+              const isActive = j.status === "queued" || j.status === "running";
+              const stats = j.kind === "bucket_analyze" && p.bucket_key !== "bank_cash"
+                ? L(`已分析 ${p.files_processed || 0}/${p.files_total || 0} 份檔案`, `Analysed ${p.files_processed || 0}/${p.files_total || 0} file(s)`)
+                : L(`月結單 ${p.bank_pdfs_processed || 0}/${p.bank_pdfs_total || 0} · 匯入 ${p.bank_lines_added || 0} · 入賬 ${p.auto_posted_count || 0}`, `PDFs ${p.bank_pdfs_processed || 0}/${p.bank_pdfs_total || 0} · Imported ${p.bank_lines_added || 0} · Booked ${p.auto_posted_count || 0}`);
+              const ts = j.created_at ? new Date(j.created_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : "";
+              return `
+                <div class="jb-bell-item">
+                  <div class="jb-bell-item-top">
+                    <span>✨ ${esc(jobTitle(j))}</span>
+                    ${statusBadge(j)}
+                  </div>
+                  <div class="jb-bell-item-sub">${esc(j.current_label || stats)}</div>
+                  ${isActive ? `<div class="jb-bell-track"><div class="jb-bell-fill" style="width:${Number(j.progress_pct || 0)}%"></div></div>` : ""}
+                  ${j.status === "failed" && j.error ? `<div class="jb-bell-item-sub bad">${esc(j.error)}</div>` : ""}
+                  <div class="jb-bell-acts">
+                    <span style="font-size:11px;color:var(--muted,#64748b)">${esc(ts)}${stats ? ` · ${esc(stats)}` : ""}</span>
+                    <div style="display:flex;gap:5px">
+                      ${isActive ? `<button type="button" class="btn small" data-bell-cancel="${esc(j.id)}">${esc(L("取消", "Cancel"))}</button>` : ""}
+                      ${j.status === "completed" && j.kind === "bucket_analyze" && p.bucket_key !== "bank_cash" ? `<button type="button" class="btn small" data-bell-jump="audit_workbench">${esc(L("文件登記冊", "Doc Register"))}</button>` : ""}
+                    </div>
+                  </div>
+                </div>
+              `;
+            }).join("")
+          : `<p class="muted" style="font-size:12.5px;text-align:center;margin:18px 8px;">${esc(L("目前未有 AI 後台處理記錄。切換至其他模組時，正在執行的 AI 分析仍會在後台持續運作。", "No AI background tasks yet. Active AI jobs keep running safely even when you switch modules."))}</p>`}
+      </div>
+    `;
+
+    panel.querySelectorAll("[data-bell-cancel]").forEach((btn) => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        await fetch("/books/batch-jobs/" + encodeURIComponent(btn.dataset.bellCancel) + "/cancel", { method: "POST" }).catch(() => {});
+        pollNow();
+      };
+    });
+    panel.querySelectorAll("[data-bell-jump]").forEach((btn) => {
+      btn.onclick = () => {
+        panelOpen = false;
+        renderBellUi();
+        if (typeof selectTab === "function") selectTab(btn.dataset.bellJump);
+      };
+    });
+  }
+
+  async function pollNow() {
+    const client = getActiveClient();
+    if (!client) return;
+    try {
+      const r = await fetch("/books/batch-jobs?client=" + encodeURIComponent(client) + "&limit=10");
+      if (!r.ok) return;
+      const d = await r.json();
+      const jobs = Array.isArray(d.jobs) ? d.jobs : [];
+      for (const j of jobs) {
+        const prev = knownStatuses.get(j.id);
+        if ((prev === "queued" || prev === "running") && j.status === "completed") {
+          unreadDone = true;
+          if (typeof showNotice === "function") {
+            showNotice(L(`✅ ${jobTitle(j)}已完成！`, `✅ ${jobTitle(j)} completed!`), true);
+          }
+          window.dispatchEvent(new CustomEvent("jb-batch-job-finished", { detail: { job: j } }));
+        } else if ((prev === "queued" || prev === "running") && j.status === "failed") {
+          unreadDone = true;
+          if (typeof showNotice === "function") {
+            showNotice(L(`❌ ${jobTitle(j)}失敗：${j.error || ""}`, `❌ ${jobTitle(j)} failed: ${j.error || ""}`), false);
+          }
+        }
+        knownStatuses.set(j.id, j.status);
+      }
+      latestJobs = jobs;
+      renderBellUi();
+
+      const hasActive = jobs.some((j) => j.status === "queued" || j.status === "running");
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+      if (hasActive) {
+        pollTimer = setTimeout(pollNow, 2000);
+      }
+    } catch {
+      // Retry quietly on transient network hiccups
+      if (pollTimer) clearTimeout(pollTimer);
+      pollTimer = setTimeout(pollNow, 3500);
+    }
+  }
+
+  function initBell() {
+    ensureBellStyles();
+    const btn = document.getElementById("aiJobsBellBtn");
+    const wrap = document.getElementById("aiJobsBellWrap");
+    if (!btn || !wrap) return;
+
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      panelOpen = !panelOpen;
+      if (panelOpen) unreadDone = false;
+      btn.setAttribute("aria-expanded", String(panelOpen));
+      renderBellUi();
+      if (panelOpen) pollNow();
+    });
+
+    document.addEventListener("click", (ev) => {
+      if (panelOpen && !wrap.contains(ev.target)) {
+        panelOpen = false;
+        btn.setAttribute("aria-expanded", "false");
+        renderBellUi();
+      }
+    });
+
+    window.addEventListener("jb-batch-job-started", (ev) => {
+      const j = ev?.detail?.job;
+      if (j?.id) knownStatuses.set(j.id, j.status || "queued");
+      pollNow();
+    });
+
+    const clientSel = document.getElementById("client");
+    clientSel?.addEventListener("change", () => {
+      latestJobs = [];
+      knownStatuses.clear();
+      unreadDone = false;
+      renderBellUi();
+      setTimeout(pollNow, 300);
+    });
+
+    // Initial check once clients load
+    setTimeout(pollNow, 1200);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initBell);
+  } else {
+    initBell();
+  }
+})();

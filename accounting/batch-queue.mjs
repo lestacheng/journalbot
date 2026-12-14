@@ -8,7 +8,44 @@ import { computePbcChecklist, isLikelyBankStatementFile, resolveFyRange, buildEx
 import { BankRec } from "./bankrec.js";
 import { BankRules } from "./bankrules.js";
 import { getOpsSetting } from "./ops-scheduler.mjs";
-import { DEFAULT_AUDIT_RULES } from "./doc-prompts.mjs";
+import { DEFAULT_AUDIT_RULES, classifyDocument } from "./doc-prompts.mjs";
+
+const BUCKET_META = {
+  bank_cash: { label_tc: "1. 銀行及現金", label_en: "1. Bank & Cash", default_cat: "02_BANKING" },
+  revenue: { label_tc: "2. 收入與應收", label_en: "2. Revenue & Receivables", default_cat: "03_REVENUE" },
+  expenses_payroll: { label_tc: "3. 費用、應付及薪酬", label_en: "3. Expenses & Payroll", default_cat: "04_EXPENSE" },
+  prior_audit_tax: { label_tc: "4. 上年度審計及報稅資料", label_en: "4. Prior Audit & Tax", default_cat: "07_PRIOR_YEAR" },
+  statutory: { label_tc: "5. 法定公司文件", label_en: "5. Statutory Documents", default_cat: "01_STATUTORY" },
+};
+
+function extractQuickAuditSummary(fileName, rawText, category, bucketKey) {
+  const text = String(rawText || "");
+  const amounts = [];
+  const amtMatches = [...text.matchAll(/(?:HK\$|HKD|USD|\$)\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.\d{2})?)/gi)].slice(0, 8);
+  for (const m of amtMatches) amounts.push(m[0].trim());
+  const dates = [...new Set([...text.matchAll(/\b(20\d{2}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+20\d{2})\b/gi)].map((m) => m[1]))].slice(0, 5);
+  const brMatch = text.match(/(?:Business Registration|商業登記)[^\n]{0,40}?(\d{8})/i);
+  const crMatch = text.match(/(?:Company Number|No\.|公司編號)[^\n]{0,20}?(\d{6,8})/i);
+
+  const lines = [
+    `### 自動文件分析摘要：${fileName}`,
+    `- **分類**：\`${category}\`（${BUCKET_META[bucketKey]?.label_tc || bucketKey}）`,
+    `- **提取字數**：${text.replace(/\s+/g, "").length} 字`,
+  ];
+  if (dates.length) lines.push(`- **偵測日期**：${dates.join("、")}`);
+  if (amounts.length) lines.push(`- **偵測金額**：${amounts.join("、")}`);
+  if (brMatch) lines.push(`- **商業登記號碼 (BR)**：${brMatch[1]}`);
+  if (crMatch) lines.push(`- **公司註冊編號 (CR)**：${crMatch[1]}`);
+  const snippet = text.replace(/\s+/g, " ").trim().slice(0, 320);
+  if (snippet) lines.push(`\n**內容摘錄**：\n> ${snippet}${text.length > 320 ? "…" : ""}`);
+  else lines.push(`\n> ⚠️ 此檔案未能提取文字（可能為模糊掃描檔），建議人工覆核。`);
+
+  const needsReview = text.replace(/\s+/g, "").length < 15 ? 1 : 0;
+  const exceptions = needsReview
+    ? [{ description: "掃描檔未能提取足夠文字，請人工核對原檔", source: fileName, resolution: "開啟原檔確認內容" }]
+    : [];
+  return { analysis: lines.join("\n"), needsReview, exceptions };
+}
 
 const yieldLoop = () => new Promise((r) => setImmediate(r));
 
@@ -53,19 +90,31 @@ export class BatchQueue {
     this.cancelledIds = new Set();
   }
 
-  async enqueue({ clientId, kind = "audit_auto_process", bankAccount = "1010", sectionFilter = "current", actorName = "" }) {
-    // If an active queued/running job already exists for this client, return it instead of stacking duplicates
-    const existing = await this.db.get(
-      "SELECT * FROM ai_batch_jobs WHERE client_id=? AND status IN ('queued','running') ORDER BY created_at DESC LIMIT 1",
-      clientId
+  async enqueue({ clientId, kind = "audit_auto_process", bucketKey = "", bankAccount = "1010", sectionFilter = "current", actorName = "" }) {
+    const cleanBucket = bucketKey && BUCKET_META[bucketKey] ? bucketKey : "";
+    const effectiveKind = cleanBucket ? "bucket_analyze" : kind;
+
+    // Deduplicate only against an active job of the same kind + bucket_key so users can queue separate categories sequentially
+    const activeRows = await this.db.all(
+      "SELECT * FROM ai_batch_jobs WHERE client_id=? AND kind=? AND status IN ('queued','running') ORDER BY created_at DESC",
+      clientId, effectiveKind
     );
+    const existing = activeRows.find((r) => {
+      if (effectiveKind !== "bucket_analyze") return true;
+      const p = parseJsonSafe(r.progress_json, {});
+      return p.bucket_key === cleanBucket;
+    });
     if (existing) {
       this.#kick();
       return { job: formatJobRow(existing), reused: true };
     }
 
     const id = randomUUID();
+    const bMeta = cleanBucket ? BUCKET_META[cleanBucket] : null;
+    const jobTitle = bMeta ? `AI 分析：${bMeta.label_tc}` : "一鍵自動處理";
     const initProgress = {
+      title: jobTitle,
+      bucket_key: cleanBucket,
       bank_account: bankAccount,
       section_filter: sectionFilter,
       bank_pdfs_total: 0,
@@ -74,12 +123,15 @@ export class BatchQueue {
       bank_lines_skipped: 0,
       auto_posted_count: 0,
       flagged_count: 0,
+      files_total: 0,
+      files_processed: 0,
+      reviews_created: 0,
       errors: [],
     };
     await this.db.run(
       `INSERT INTO ai_batch_jobs (id, client_id, kind, status, total_steps, completed_steps, current_label, progress_json, created_by)
-       VALUES (?, ?, ?, 'queued', 3, 0, '排隊等待處理…', ?, ?)`,
-      id, clientId, kind, JSON.stringify(initProgress), String(actorName || "").slice(0, 120)
+       VALUES (?, ?, ?, 'queued', 3, 0, ?, ?, ?)`,
+      id, clientId, effectiveKind, `排隊等待：${jobTitle}…`, JSON.stringify(initProgress), String(actorName || "").slice(0, 120)
     );
     const row = await this.db.get("SELECT * FROM ai_batch_jobs WHERE id=?", id);
     this.#kick();
@@ -145,8 +197,13 @@ export class BatchQueue {
     const id = jobRow.id;
     const clientId = Number(jobRow.client_id);
     const progress = parseJsonSafe(jobRow.progress_json, {});
+    const bucketKey = String(progress.bucket_key || "");
     const bankAccount = String(progress.bank_account || "1010");
     const secFilter = String(progress.section_filter || "current").toLowerCase();
+
+    if (jobRow.kind === "bucket_analyze" && bucketKey && bucketKey !== "bank_cash") {
+      return this.#runBucketDocAnalysis(jobRow, clientId, bucketKey, progress);
+    }
 
     await this.db.run("UPDATE ai_batch_jobs SET status='running', started_at=NOW(), current_label='正在準備檔案清單…' WHERE id=?", id);
 
@@ -298,6 +355,105 @@ export class BatchQueue {
     } catch (e) {
       await this.db.run(
         "UPDATE ai_batch_jobs SET status='failed', error=?, current_label='處理失敗', progress_json=?, finished_at=NOW() WHERE id=?",
+        String(e.message || e).slice(0, 500), JSON.stringify(progress), id
+      );
+    } finally {
+      this.cancelledIds.delete(id);
+    }
+  }
+
+  async #runBucketDocAnalysis(jobRow, clientId, bucketKey, progress) {
+    const id = jobRow.id;
+    const bMeta = BUCKET_META[bucketKey] || { label_tc: bucketKey, default_cat: "04_EXPENSE" };
+    await this.db.run(
+      "UPDATE ai_batch_jobs SET status='running', started_at=NOW(), current_label=? WHERE id=?",
+      `正在讀取「${bMeta.label_tc}」檔案清單…`, id
+    );
+    try {
+      const pbcInit = await computePbcChecklist(this.ledger, { clientId, forceRescan: false });
+      const bucket = (pbcInit.buckets || []).find((b) => b.key === bucketKey);
+      const allBucketFiles = bucket?.files || [];
+      const inFyFiles = allBucketFiles.filter((f) => !f.out_of_fy);
+      const skippedOutOfFy = allBucketFiles.length - inFyFiles.length;
+
+      progress.files_total = inFyFiles.length;
+      progress.files_processed = 0;
+      progress.reviews_created = 0;
+      progress.skipped_out_of_fy_count = skippedOutOfFy;
+
+      const totalSteps = Math.max(1, inFyFiles.length + 1);
+      let completedSteps = 0;
+      await this.#update(id, {
+        total_steps: totalSteps,
+        completed_steps: 0,
+        current_label: inFyFiles.length
+          ? `準備分析 ${inFyFiles.length} 份「${bMeta.label_tc}」文件…`
+          : `「${bMeta.label_tc}」目前未有可分析的本年度文件`,
+        progress,
+      });
+
+      for (let i = 0; i < inFyFiles.length; i++) {
+        if (await this.#isCancelled(id)) return;
+        const bf = inFyFiles[i];
+        await this.#update(id, {
+          completed_steps: completedSteps,
+          current_label: `正在分析「${bMeta.label_tc}」(${i + 1}/${inFyFiles.length})：${bf.name}`,
+          progress,
+        });
+        await yieldLoop();
+        try {
+          const fileRow = await this.db.get("SELECT id, name, mime, size FROM client_files WHERE id=?", bf.file_id);
+          if (!fileRow) continue;
+          const ex = await this.extractFileText(fileRow);
+          const rawText = typeof ex === "string" ? ex : String(ex?.text || "");
+          const det = classifyDocument({ filename: fileRow.name, text: rawText });
+          const cat = det?.category || bMeta.default_cat;
+          const { analysis, needsReview, exceptions } = extractQuickAuditSummary(fileRow.name, rawText, cat, bucketKey);
+
+          const existingRev = await this.db.get(
+            "SELECT id, status FROM document_analysis_reviews WHERE client_id=? AND file_id=? ORDER BY created_at DESC LIMIT 1",
+            clientId, fileRow.id
+          );
+          if (!existingRev) {
+            const revId = randomUUID();
+            await this.db.run(
+              `INSERT INTO document_analysis_reviews
+               (id, client_id, file_id, thread_id, status, analysis, category, ref_id, needs_review, exceptions, updated_at)
+               VALUES (?, ?, ?, 'batch-ai', 'pending', ?, ?, ?, ?, ?, NOW())`,
+              revId, clientId, fileRow.id, analysis, cat, fileRow.name.slice(0, 120), needsReview, JSON.stringify(exceptions)
+            );
+            progress.reviews_created = (progress.reviews_created || 0) + 1;
+          } else if (existingRev.status !== "approved") {
+            await this.db.run(
+              `UPDATE document_analysis_reviews
+               SET analysis=?, category=?, needs_review=?, exceptions=?, updated_at=NOW()
+               WHERE id=?`,
+              analysis, cat, needsReview, JSON.stringify(exceptions), existingRev.id
+            );
+            progress.reviews_created = (progress.reviews_created || 0) + 1;
+          }
+          progress.files_processed = (progress.files_processed || 0) + 1;
+        } catch (e) {
+          progress.errors = [...(progress.errors || []).slice(-19), `${bf.name}: ${e.message || String(e)}`];
+        }
+        completedSteps++;
+        await this.#update(id, { completed_steps: completedSteps, progress });
+      }
+
+      if (await this.#isCancelled(id)) return;
+      await this.#update(id, { completed_steps: completedSteps, current_label: `正在更新「${bMeta.label_tc}」審計清單…`, progress });
+      await yieldLoop();
+      const pbcFinal = await computePbcChecklist(this.ledger, { clientId, forceRescan: false });
+      progress.pbc_readiness_pct = pbcFinal.readiness_pct;
+      completedSteps = totalSteps;
+
+      await this.db.run(
+        "UPDATE ai_batch_jobs SET status='completed', completed_steps=?, total_steps=?, current_label=?, progress_json=?, finished_at=NOW() WHERE id=? AND status='running'",
+        completedSteps, totalSteps, `${bMeta.label_tc} AI 分析完成（已處理 ${progress.files_processed} 份）`, JSON.stringify(progress), id
+      );
+    } catch (e) {
+      await this.db.run(
+        "UPDATE ai_batch_jobs SET status='failed', error=?, current_label='分析失敗', progress_json=?, finished_at=NOW() WHERE id=?",
         String(e.message || e).slice(0, 500), JSON.stringify(progress), id
       );
     } finally {

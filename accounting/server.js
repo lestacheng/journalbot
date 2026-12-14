@@ -121,8 +121,15 @@ const batchQueue = new BatchQueue({
   extractFileText: async (f) => {
     const diskPath = join(fileDir, f.id);
     const mime = String(f.mime || "").toLowerCase();
-    if (mime === "application/pdf" || String(f.name || "").toLowerCase().endsWith(".pdf")) {
+    const lower = String(f.name || "").toLowerCase();
+    if (mime === "application/pdf" || lower.endsWith(".pdf")) {
       return extractPdfTextWithOcrAsync(diskPath, 6);
+    }
+    if (mime.startsWith("image/") || /\.(png|jpe?g|webp|bmp|tiff?)$/i.test(lower)) {
+      return { text: (await runTesseractOcrAsync(diskPath)) || "" };
+    }
+    if (lower.endsWith(".xlsx")) {
+      return extractXlsxText(diskPath, 40000);
     }
     return { text: readFileSync(diskPath, "utf8").slice(0, 80000) };
   },
@@ -1167,6 +1174,7 @@ createServer(async (req, res) => {
       const { job, reused } = await batchQueue.enqueue({
         clientId: client.id,
         kind: String(body.kind || "audit_auto_process"),
+        bucketKey: String(body.bucket_key || "").trim(),
         bankAccount: String(body.bank_account || "1010"),
         sectionFilter: String(body.section_filter || "current"),
         actorName: actor.actorName || "",

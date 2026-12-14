@@ -36,7 +36,11 @@
       [data-theme="dark"] .jb-con-turn.ai .jb-con-bubble { background: #2a2d33; color: #eef1f5; }
       .jb-con-turn.user .jb-con-bubble { background: #636973; color: #ffffff; border-bottom-right-radius: 6px; }
       .jb-con-buckets { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
-      .jb-con-chip { font-size: 12.5px; font-weight: 600; padding: 6px 11px; border-radius: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .jb-con-chip-row { display: flex; align-items: stretch; gap: 6px; }
+      .jb-con-chip { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600; padding: 6px 11px; border-radius: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .jb-con-ai-btn { flex-shrink: 0; border: 1px solid var(--border, #d1d5db); background: var(--card, #fff); color: var(--fg, #1f2937); border-radius: 10px; padding: 0 10px; font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; transition: border-color .15s, background .15s, color .15s; font-family: inherit; }
+      .jb-con-ai-btn:hover:not(:disabled) { border-color: var(--accent, #2563eb); color: var(--accent, #2563eb); background: #eff6ff; }
+      .jb-con-ai-btn:disabled { opacity: .42; cursor: not-allowed; }
       .jb-con-chip.ok { background: #dcfce7; color: #15803d; }
       .jb-con-chip.warn { background: #fef3c7; color: #b45309; }
       .jb-con-chip.bad { background: #fee2e2; color: #b91c1c; }
@@ -138,7 +142,7 @@
             ? L(`已上載 (${cnt}) · 欠 ${missingMonths.length} 個月`, `Uploaded (${cnt}) · ${missingMonths.length} mo missing`)
             : L("欠交", "Missing");
       const shortTitle = (isTc() ? b.title_tc : b.title_en).replace(/\s*\([^)]*\)$/, "");
-      return `<button type="button" class="jb-con-chip ${cls}" data-con-open-bucket="${esc(b.key)}" style="border:0;width:100%;cursor:pointer;text-align:left;font-family:inherit;"><span>${icon} ${esc(shortTitle)}</span><span style="font-size:11.5px;opacity:.85">${esc(statusText)} ›</span></button>`;
+      return `<div class="jb-con-chip-row"><button type="button" class="jb-con-chip ${cls}" data-con-open-bucket="${esc(b.key)}" style="border:0;cursor:pointer;text-align:left;font-family:inherit;"><span>${icon} ${esc(shortTitle)}</span><span style="font-size:11.5px;opacity:.85">${esc(statusText)} ›</span></button><button type="button" class="jb-con-ai-btn" data-con-analyze-bucket="${esc(b.key)}" data-con-analyze-label="${esc(shortTitle)}" ${cnt === 0 ? `disabled title="${esc(L("請先上載此類別文件", "Upload files in this category first"))}"` : `title="${esc(L(`單獨進行「${shortTitle}」AI 分析`, `Run AI analysis for ${shortTitle}`))}"`}>✨ ${esc(L("AI 分析", "AI"))}</button></div>`;
     }).join("")}</div>`;
 
     const paintHeaderAndStepper = (m) => {
@@ -235,9 +239,13 @@
       const renderProgress = (j) => {
         const pct = Number(j.progress_pct || 0);
         const p = j.progress || {};
+        const isDocBucket = j.kind === "bucket_analyze" && p.bucket_key && p.bucket_key !== "bank_cash";
         const skipTxt = p.skipped_out_of_fy_count
           ? L(` · 已自動略過 ${p.skipped_out_of_fy_count} 份非本年度檔案`, ` · Skipped ${p.skipped_out_of_fy_count} out-of-FY`)
           : "";
+        const statsLine = isDocBucket
+          ? L(`已分析 ${p.files_processed || 0}/${p.files_total || 0} 份檔案 · 建立/更新 ${p.reviews_created || 0} 份覆核報告${skipTxt}`, `Analysed ${p.files_processed || 0}/${p.files_total || 0} file(s) · ${p.reviews_created || 0} review(s)${skipTxt}`)
+          : L(`已解析 ${p.bank_pdfs_processed || 0}/${p.bank_pdfs_total || 0} 份本年度月結單 · 新匯入 ${p.bank_lines_added || 0} 筆 · 已自動入賬 ${p.auto_posted_count || 0} 筆${skipTxt}`, `Parsed ${p.bank_pdfs_processed || 0}/${p.bank_pdfs_total || 0} in-FY PDFs · Imported ${p.bank_lines_added || 0} · Auto-booked ${p.auto_posted_count || 0}${skipTxt}`);
         bubble.innerHTML = `
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
             <span><span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(j.current_label || L("後台排隊處理中…", "Processing in background…"))}</span>
@@ -245,9 +253,10 @@
           </div>
           <div class="jb-con-prog-track"><div class="jb-con-prog-fill" style="width:${pct}%"></div></div>
           <div style="font-size:12px;color:var(--muted,#64748b);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-            <span>${esc(L(`已解析 ${p.bank_pdfs_processed || 0}/${p.bank_pdfs_total || 0} 份本年度月結單 · 新匯入 ${p.bank_lines_added || 0} 筆 · 已自動入賬 ${p.auto_posted_count || 0} 筆${skipTxt}`, `Parsed ${p.bank_pdfs_processed || 0}/${p.bank_pdfs_total || 0} in-FY PDFs · Imported ${p.bank_lines_added || 0} · Auto-booked ${p.auto_posted_count || 0}${skipTxt}`))}</span>
+            <span>${esc(statsLine)}</span>
             <button type="button" class="btn small" id="jbConCancelJobBtn">${esc(L("取消", "Cancel"))}</button>
           </div>
+          <div style="font-size:11px;color:var(--muted,#94a3b8);margin-top:4px;">${esc(L("💡 任務正在後台執行，您可以安心切換至其他頁面，右上角 🔔 通知鈴會即時顯示進度。", "💡 Running in background — you can switch modules freely; check 🔔 in the top bar for live progress."))}</div>
         `;
         bubble.querySelector("#jbConCancelJobBtn")?.addEventListener("click", async () => {
           await fetch("/books/batch-jobs/" + encodeURIComponent(j.id) + "/cancel", { method: "POST" }).catch(() => {});
@@ -293,9 +302,27 @@
           const m = computeMetrics(state);
           paintHeaderAndStepper(m);
           const p = j.progress || {};
+          const isDocBucket = j.kind === "bucket_analyze" && p.bucket_key && p.bucket_key !== "bank_cash";
           const skipDoneNote = p.skipped_out_of_fy_count
             ? L(`（已自動識別並略過 ${p.skipped_out_of_fy_count} 份非本財政年度檔案，不納入本年度審計報告）`, ` (auto-skipped ${p.skipped_out_of_fy_count} out-of-FY file(s) from this audit report)`)
             : "";
+          if (isDocBucket) {
+            const doneMsg = L(
+              `✅ 「${p.title || p.bucket_key}」完成！共分析 ${p.files_processed || 0} 份本年度文件，已生成/更新 ${p.reviews_created || 0} 份審計覆核摘要${skipDoneNote}。`,
+              `✅ ${p.title || p.bucket_key} complete! Analysed ${p.files_processed || 0} in-FY file(s) and updated ${p.reviews_created || 0} audit review(s)${skipDoneNote}.`
+            );
+            bubble.innerHTML = `
+              <div>${esc(doneMsg)}</div>
+              ${renderChipsHtml(m.buckets, m.missingMonths)}
+              <div class="jb-con-acts">
+                <button type="button" class="btn small primary" data-con-jump="audit_workbench">${esc(L("📋 前往文件登記冊檢視", "📋 View in Doc Register"))}</button>
+                ${m.allRequiredUploaded ? `<button type="button" class="btn small" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>` : ""}
+              </div>
+            `;
+            wireFeedActions(aiTurn);
+            if (typeof showNotice === "function") showNotice(doneMsg, true);
+            return;
+          }
           const summaryLine = L(
             `✅ 後台自動處理完成！我已解析 ${p.bank_pdfs_processed || 0} 份本年度月結單、新匯入 ${p.bank_lines_added || 0} 筆銀行流水，並自動入賬及對賬了 ${p.auto_posted_count || 0} 筆交易${p.flagged_count ? `（其中 ${p.flagged_count} 筆已標記 [待核實]）` : ""}${skipDoneNote}。`,
             `✅ Background auto-processing complete! Parsed ${p.bank_pdfs_processed || 0} in-FY PDF(s), imported ${p.bank_lines_added || 0} bank line(s), and auto-booked ${p.auto_posted_count || 0} transaction(s)${p.flagged_count ? ` (${p.flagged_count} flagged [待核實])` : ""}${skipDoneNote}.`
@@ -341,6 +368,30 @@
           throw new Error(rawTxt.slice(0, 140) || `HTTP ${r.status}`);
         }
         if (!r.ok || !d.job) throw new Error(d.error || "Could not queue background job");
+        window.dispatchEvent(new CustomEvent("jb-batch-job-started", { detail: { job: d.job } }));
+        watchBatchJob(d.job, aiTurn);
+      } catch (e) {
+        aiTurn.querySelector(".jb-con-bubble").innerHTML = `<span class="bad">${esc(e.message || String(e))}</span>`;
+      }
+    };
+
+    const runBucketAnalyzeFlow = async (bucketKey, bucketLabel) => {
+      if (!bucketKey) return;
+      appendTurn("user", esc(L(`✨ 請單獨幫我 AI 分析「${bucketLabel}」`, `✨ Please run AI analysis for "${bucketLabel}"`)));
+      const aiTurn = appendTurn("ai", `<span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(L(`好的！正在將「${bucketLabel}」加入後台 AI 分析佇列…`, `Queuing background AI analysis for "${bucketLabel}"…`))}`);
+      try {
+        const r = await fetch("/books/batch-jobs", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ client, kind: "bucket_analyze", bucket_key: bucketKey, bank_account: "1010", section_filter: "current" }),
+        });
+        const rawTxt = await r.text();
+        let d;
+        try { d = JSON.parse(rawTxt); } catch {
+          throw new Error(rawTxt.slice(0, 140) || `HTTP ${r.status}`);
+        }
+        if (!r.ok || !d.job) throw new Error(d.error || "Could not queue category analysis");
+        window.dispatchEvent(new CustomEvent("jb-batch-job-started", { detail: { job: d.job } }));
         watchBatchJob(d.job, aiTurn);
       } catch (e) {
         aiTurn.querySelector(".jb-con-bubble").innerHTML = `<span class="bad">${esc(e.message || String(e))}</span>`;
@@ -409,6 +460,12 @@
       scope.querySelectorAll('[data-con-action="auto-run"]').forEach((b) => { b.onclick = runAutoProcessFlow; });
       scope.querySelectorAll('[data-con-action="ask-ai"]').forEach((b) => { b.onclick = askAiFlow; });
       scope.querySelectorAll('[data-con-open-bucket]').forEach((b) => { b.onclick = () => openUploadFlow(b.dataset.conOpenBucket); });
+      scope.querySelectorAll('[data-con-analyze-bucket]').forEach((b) => {
+        b.onclick = () => runBucketAnalyzeFlow(b.dataset.conAnalyzeBucket, b.dataset.conAnalyzeLabel || b.dataset.conAnalyzeBucket);
+      });
+      scope.querySelectorAll('[data-con-jump]').forEach((b) => {
+        b.onclick = () => { if (typeof selectTab === "function") selectTab(b.dataset.conJump); };
+      });
     };
 
     // Initial natural AI greeting turn (progressive disclosure based on current client stage)
