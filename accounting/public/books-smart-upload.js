@@ -1,0 +1,292 @@
+/* Two-Pane Smart Document Upload Modal (Left: 5 HK CPA Document Categories, Right: Drag & Drop + AI Auto-Classify)
+ * Stores files in the exact same client_files & file_folders hierarchy as the Files module.
+ */
+(() => {
+  const esc = (s) => String(s ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+  const isTc = () => typeof language === "undefined" || language !== "en";
+  const L = (tc, en) => (isTc() ? tc : en);
+
+  const BUCKETS = [
+    { key: "bank_cash", tc: "銀行及現金", en: "Bank & Cash", sub_tc: "12+1 個月銀行月結單、定期/貸款", sub_en: "12+1 mo bank statements, loans" },
+    { key: "revenue", tc: "收入與應收", en: "Revenue & Receivables", sub_tc: "銷售發票、合約、收據", sub_en: "Sales invoices, contracts, receipts" },
+    { key: "expenses_payroll", tc: "費用、應付及薪酬", en: "Expenses & Payroll", sub_tc: "租金/水電單、IR56B、MPF", sub_en: "Rent/utilities, IR56B, MPF" },
+    { key: "prior_audit_tax", tc: "上年度審計及報稅", en: "Prior Audit & Tax", sub_tc: "上年度審計報告、BIR51、稅務計算表", sub_en: "Prior audited FS, BIR51, tax comp" },
+    { key: "statutory", tc: "法定公司文件", en: "Statutory Documents", sub_tc: "BR、CI、NAR1、董事股東名單", sub_en: "BR, CI, NAR1, directors list" },
+  ];
+
+  function ensureSmartUploadStyles() {
+    if (document.getElementById("jb-su-styles")) return;
+    const st = document.createElement("style");
+    st.id = "jb-su-styles";
+    st.textContent = `
+      .jb-su-bg { position: fixed; inset: 0; background: rgba(15,23,42,.48); z-index: 1250; display: flex; align-items: center; justify-content: center; padding: 18px; }
+      .jb-su-dlg { width: min(960px, 95vw); max-height: 88vh; background: var(--card, #fff); border-radius: 16px; box-shadow: 0 24px 64px rgba(15,23,42,.24); display: flex; flex-direction: column; overflow: hidden; }
+      .jb-su-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border, #e5e7eb); }
+      .jb-su-head h3 { margin: 0; font-size: 16.5px; font-weight: 700; }
+      .jb-su-head p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted, #64748b); }
+      .jb-su-body { display: grid; grid-template-columns: 270px minmax(0, 1fr); min-height: 430px; max-height: 66vh; overflow: hidden; }
+      @media (max-width: 720px) { .jb-su-body { grid-template-columns: 1fr; overflow: auto; } }
+      .jb-su-left { border-right: 1px solid var(--border, #e5e7eb); background: var(--bg-subtle, #f8fafc); padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+      .jb-su-cat { width: 100%; text-align: left; border: 1px solid transparent; background: transparent; border-radius: 11px; padding: 10px 11px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; transition: background .15s, border-color .15s; color: var(--fg, #0f172a); }
+      .jb-su-cat:hover { background: var(--card, #fff); border-color: var(--border, #e2e8f0); }
+      .jb-su-cat.on { background: var(--card, #fff); border-color: var(--accent, #2563eb); box-shadow: 0 2px 8px rgba(37,99,235,.08); }
+      .jb-su-cat-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 13px; font-weight: 600; }
+      .jb-su-cat-sub { font-size: 11.5px; color: var(--muted, #64748b); line-height: 1.35; }
+      .jb-su-cnt { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: #e2e8f0; color: #334155; }
+      .jb-su-cnt.ok { background: #dcfce7; color: #15803d; }
+      .jb-su-cnt.warn { background: #fef3c7; color: #b45309; }
+
+      .jb-su-right { padding: 16px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+      .jb-su-drop { border: 2px dashed var(--border, #cbd5e1); border-radius: 14px; padding: 26px 18px; text-align: center; background: var(--bg-subtle, #f8fafc); transition: border-color .15s, background .15s; cursor: pointer; }
+      .jb-su-drop.over { border-color: var(--accent, #2563eb); background: #eff6ff; }
+      .jb-su-drop-title { font-size: 14.5px; font-weight: 700; color: var(--fg, #0f172a); margin-bottom: 4px; }
+      .jb-su-drop-sub { font-size: 12.5px; color: var(--muted, #64748b); margin-bottom: 12px; }
+
+      .jb-su-list { display: flex; flex-direction: column; gap: 8px; }
+      .jb-su-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--border, #e5e7eb); border-radius: 10px; background: var(--card, #fff); flex-wrap: wrap; }
+      .jb-su-item-info { min-width: 0; flex: 1; }
+      .jb-su-item-name { font-size: 13px; font-weight: 600; word-break: break-all; }
+      .jb-su-item-meta { font-size: 11.5px; color: var(--muted, #64748b); margin-top: 2px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .jb-su-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 20px; border-top: 1px solid var(--border, #e5e7eb); background: var(--card, #fff); }
+    `;
+    document.head.appendChild(st);
+  }
+
+  async function openSmartUploadModal({ client, pbcData = null, onDone = null }) {
+    ensureSmartUploadStyles();
+    document.getElementById("jbSmartUploadOverlay")?.remove();
+
+    const overlay = document.createElement("div");
+    overlay.id = "jbSmartUploadOverlay";
+    overlay.className = "jb-su-bg";
+
+    let selectedMode = "auto"; // "auto" or one of BUCKETS[].key
+    let uploadedItems = [];
+    let bucketCounts = {};
+    let bucketStatuses = {};
+
+    const syncCountsFromPbc = (pbc) => {
+      for (const b of pbc?.buckets || []) {
+        bucketCounts[b.key] = b.file_count || 0;
+        bucketStatuses[b.key] = b.status || "missing";
+      }
+    };
+    if (pbcData) syncCountsFromPbc(pbcData);
+    else {
+      try {
+        const r = await fetch("/books/pbc-checklist?client=" + encodeURIComponent(client));
+        if (r.ok) syncCountsFromPbc(await r.json());
+      } catch {}
+    }
+
+    const bucketLabel = (key) => {
+      const b = BUCKETS.find((x) => x.key === key);
+      return b ? (isTc() ? b.tc : b.en) : key;
+    };
+
+    const close = (didUpload) => {
+      overlay.remove();
+      if (didUpload && typeof onDone === "function") onDone();
+    };
+
+    const render = () => {
+      const modeTitle = selectedMode === "auto"
+        ? L("✨ AI 自動識別並歸類文件（拖入全部檔案即可）", "✨ AI Auto-Classify (Drop all mixed files here)")
+        : L(`直接上載至：${bucketLabel(selectedMode)}`, `Upload directly to: ${bucketLabel(selectedMode)}`);
+
+      overlay.innerHTML = `
+        <div class="jb-su-dlg" role="dialog" aria-modal="true">
+          <div class="jb-su-head">
+            <div>
+              <h3>${esc(L("智能上載及自動分類審計文件", "Smart Document Upload & Auto-Classification"))}</h3>
+              <p>${esc(L("左側檢視 5 大文件類別，右側一次拖放所有 PDF、圖片或 Excel，系統會自動識別文件類型並歸類至對應資料夾。", "View the 5 PBC categories on the left; drag & drop mixed PDFs, images, or Excel files on the right for automatic AI classification."))}</p>
+            </div>
+            <button type="button" class="btn small" id="jbSuCloseTop">${esc(L("關閉", "Close"))}</button>
+          </div>
+
+          <div class="jb-su-body">
+            <aside class="jb-su-left">
+              <button type="button" class="jb-su-cat ${selectedMode === "auto" ? "on" : ""}" data-su-mode="auto">
+                <div class="jb-su-cat-top">
+                  <span>✨ ${esc(L("AI 自動識別分類", "AI Auto-Classify"))}</span>
+                  <span class="jb-su-cnt ok">${esc(L("推薦", "Smart"))}</span>
+                </div>
+                <div class="jb-su-cat-sub">${esc(L("拖入任何單據、月結單或稅表，自動讀取內容分類", "Drop any mix of statements, bills, or tax docs"))}</div>
+              </button>
+              <div style="height:1px;background:var(--border,#e2e8f0);margin:4px 0"></div>
+              ${BUCKETS.map((b) => {
+                const cnt = bucketCounts[b.key] || 0;
+                const st = bucketStatuses[b.key] || "missing";
+                const cntCls = st === "verified" ? "ok" : cnt > 0 ? "warn" : "";
+                const icon = st === "verified" ? "✓ " : "";
+                return `<button type="button" class="jb-su-cat ${selectedMode === b.key ? "on" : ""}" data-su-mode="${esc(b.key)}">
+                  <div class="jb-su-cat-top">
+                    <span>${icon}${esc(isTc() ? b.tc : b.en)}</span>
+                    <span class="jb-su-cnt ${cntCls}">${cnt}</span>
+                  </div>
+                  <div class="jb-su-cat-sub">${esc(isTc() ? b.sub_tc : b.sub_en)}</div>
+                </button>`;
+              }).join("")}
+            </aside>
+
+            <section class="jb-su-right">
+              <div class="jb-su-drop" id="jbSuDropZone">
+                <div style="font-size:26px;margin-bottom:6px">📂</div>
+                <div class="jb-su-drop-title">${esc(modeTitle)}</div>
+                <div class="jb-su-drop-sub">${esc(L("支援拖放多個 PDF、PNG/JPG、Excel (.xlsx) 或 CSV 檔案（單檔上限 20 MB）", "Drag & drop multiple PDF, PNG/JPG, Excel (.xlsx), or CSV files (max 20 MB each)"))}</div>
+                <label class="btn primary small" style="cursor:pointer;margin:0">
+                  ${esc(L("選擇檔案上載", "Browse Files"))}
+                  <input type="file" id="jbSuFileInput" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.csv,.txt" hidden>
+                </label>
+              </div>
+
+              <div>
+                <div style="font-size:12.5px;font-weight:700;color:var(--muted,#64748b);margin-bottom:8px;display:flex;justify-content:space-between;">
+                  <span>${esc(L("本次智能上載及分類結果", "Uploaded & Auto-Classified Files"))} (${uploadedItems.length})</span>
+                  ${uploadedItems.length ? `<span style="color:#15803d">${esc(L("已自動存檔至客戶檔案庫資料夾", "Saved to client Files folders"))}</span>` : ""}
+                </div>
+                <div class="jb-su-list" id="jbSuList">
+                  ${uploadedItems.length
+                    ? uploadedItems.map((it, idx) => `
+                        <div class="jb-su-item">
+                          <div class="jb-su-item-info">
+                            <div class="jb-su-item-name">${it.state === "uploading" ? "⏳ " : it.state === "error" ? "❌ " : "✅ "}${esc(it.name)}</div>
+                            <div class="jb-su-item-meta">
+                              ${it.state === "uploading"
+                                ? `<span>${esc(L("AI 正在讀取內容並識別文件類型…", "AI reading content & classifying…"))}</span>`
+                                : it.state === "error"
+                                  ? `<span class="bad">${esc(it.error)}</span>`
+                                  : `<span class="ios-badge" style="background:#dcfce7;color:#15803d;">${esc(it.reason || L("已分類", "Classified"))}</span><span>→ ${esc(it.folder_name || bucketLabel(it.bucket_key))}</span>`}
+                            </div>
+                          </div>
+                          ${it.state === "done" ? `
+                            <select class="jb-su-recat" data-idx="${idx}" style="font-size:12px;height:30px;border-radius:8px;padding:0 8px">
+                              ${BUCKETS.map((b) => `<option value="${esc(b.key)}"${b.key === it.bucket_key ? " selected" : ""}>${esc(isTc() ? b.tc : b.en)}</option>`).join("")}
+                            </select>
+                          ` : ""}
+                        </div>
+                      `).join("")
+                    : `<p class="muted" style="font-size:12.5px;margin:4px 0">${esc(L("尚未拖入檔案。您可以一次將銀行月結單、發票、IR56B、商業登記證及稅表全部拖入上方區域，系統會自動分門別類。", "No files dropped yet. Drop bank statements, invoices, IR56B, BR/NAR1, or tax comps together — AI will sort each into the right category."))}</p>`}
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <div class="jb-su-foot">
+            <span class="muted" style="font-size:12.5px">${esc(L(`已成功上載 ${uploadedItems.filter((x) => x.state === "done").length} 份文件`, `${uploadedItems.filter((x) => x.state === "done").length} file(s) uploaded`))}</span>
+            <div style="display:flex;gap:8px">
+              <button type="button" class="btn" id="jbSuOpenFilesBtn">${esc(L("前往檔案庫檢視", "Open Files Module"))}</button>
+              <button type="button" class="btn primary" id="jbSuDoneBtn">${esc(L("完成並更新進度", "Done & Refresh"))}</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      overlay.querySelector("#jbSuCloseTop").onclick = () => close(uploadedItems.some((x) => x.state === "done"));
+      overlay.querySelector("#jbSuDoneBtn").onclick = async () => {
+        const doneCount = uploadedItems.filter((x) => x.state === "done").length;
+        if (doneCount > 0) {
+          try { await fetch("/books/pbc-checklist?client=" + encodeURIComponent(client) + "&rescan=1"); } catch {}
+        }
+        close(doneCount > 0);
+      };
+      overlay.querySelector("#jbSuOpenFilesBtn").onclick = () => {
+        close(false);
+        if (typeof selectTab === "function") selectTab("files");
+      };
+
+      overlay.querySelectorAll("[data-su-mode]").forEach((btn) => {
+        btn.onclick = () => {
+          selectedMode = btn.dataset.suMode;
+          render();
+        };
+      });
+
+      const handleFiles = async (fileList) => {
+        const files = [...(fileList || [])];
+        if (!files.length) return;
+        const startIdx = uploadedItems.length;
+        for (const f of files) {
+          uploadedItems.push({ name: f.name, state: "uploading", bucket_key: "", reason: "", folder_name: "", id: "" });
+        }
+        render();
+
+        for (let i = 0; i < files.length; i++) {
+          const f = files[i];
+          const slot = uploadedItems[startIdx + i];
+          try {
+            const qs = new URLSearchParams({ client: String(client), name: f.name });
+            if (selectedMode !== "auto") qs.set("bucket", selectedMode);
+            const r = await fetch("/books/files/smart-upload?" + qs.toString(), {
+              method: "POST",
+              headers: { "content-type": f.type || "application/octet-stream" },
+              body: f,
+            });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || "Upload failed");
+            slot.state = "done";
+            slot.id = d.id;
+            slot.bucket_key = d.bucket_key;
+            slot.reason = d.reason;
+            slot.folder_name = d.folder_name;
+            bucketCounts[d.bucket_key] = (bucketCounts[d.bucket_key] || 0) + 1;
+            if (!bucketStatuses[d.bucket_key] || bucketStatuses[d.bucket_key] === "missing") {
+              bucketStatuses[d.bucket_key] = "uploaded";
+            }
+          } catch (e) {
+            slot.state = "error";
+            slot.error = e.message || String(e);
+          }
+          render();
+        }
+      };
+
+      const dz = overlay.querySelector("#jbSuDropZone");
+      const fi = overlay.querySelector("#jbSuFileInput");
+      fi?.addEventListener("change", (ev) => handleFiles(ev.target.files));
+      dz?.addEventListener("dragover", (ev) => { ev.preventDefault(); dz.classList.add("over"); });
+      dz?.addEventListener("dragleave", () => dz.classList.remove("over"));
+      dz?.addEventListener("drop", (ev) => {
+        ev.preventDefault();
+        dz.classList.remove("over");
+        handleFiles(ev.dataTransfer?.files);
+      });
+
+      overlay.querySelectorAll(".jb-su-recat").forEach((sel) => {
+        sel.onchange = async () => {
+          const idx = Number(sel.dataset.idx);
+          const item = uploadedItems[idx];
+          const oldBucket = item.bucket_key;
+          const nextBucket = sel.value;
+          try {
+            const r = await fetch("/books/files/recategorize", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ file_id: item.id, bucket_key: nextBucket }),
+            });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || "Failed to move file");
+            item.bucket_key = nextBucket;
+            item.folder_name = d.folder_name;
+            item.reason = L("已手動調整類別", "Moved manually");
+            bucketCounts[oldBucket] = Math.max(0, (bucketCounts[oldBucket] || 1) - 1);
+            bucketCounts[nextBucket] = (bucketCounts[nextBucket] || 0) + 1;
+            if (typeof showNotice === "function") showNotice(L(`已移至「${bucketLabel(nextBucket)}」`, `Moved to ${bucketLabel(nextBucket)}`), true);
+            render();
+          } catch (e) {
+            if (typeof showNotice === "function") showNotice(e.message || String(e), false);
+          }
+        };
+      });
+    };
+
+    overlay.addEventListener("click", (ev) => {
+      if (ev.target === overlay) close(uploadedItems.some((x) => x.state === "done"));
+    });
+
+    document.body.appendChild(overlay);
+    render();
+  }
+
+  window.jbOpenSmartUploadModal = openSmartUploadModal;
+})();

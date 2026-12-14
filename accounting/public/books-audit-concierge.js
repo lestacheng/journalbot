@@ -141,10 +141,7 @@
         </div>
 
         <div class="jb-con-acts">
-          <label class="btn small primary" style="cursor:pointer;margin:0">
-            ${esc(L("📎 上載文件 (PDF/圖片)", "📎 Upload Docs"))}
-            <input type="file" id="jbConUploadInput" multiple accept=".pdf,.png,.jpg,.jpeg,.xlsx,.csv" hidden>
-          </label>
+          <button type="button" class="btn small primary" id="jbConUploadBtn">${esc(L("📎 上載文件 (PDF/圖片)", "📎 Upload Docs"))}</button>
           <button type="button" class="btn small" id="jbConAutoRunBtn">${esc(L("🚀 一鍵自動匯入及入賬", "🚀 Auto-Import & Book"))}</button>
           <button type="button" class="btn small" id="jbConAskAiBtn">${esc(openQueries > 0 ? L(`💬 在對話中確認查詢 (${openQueries})`, `💬 Resolve Queries (${openQueries})`) : L("💬 讓 AI 逐步引導我", "💬 Guide Me in Chat"))}</button>
           <a class="btn small" href="${esc(docxHref)}" download>${esc(L("📄 初版審計報告 (.docx)", "📄 Draft Audit (.docx)"))}</a>
@@ -157,26 +154,14 @@
 
     const statusEl = container.querySelector("#jbConStatus");
 
-    // 1. Direct Multi-File Upload straight from Home Chat
-    container.querySelector("#jbConUploadInput")?.addEventListener("change", async (ev) => {
-      const files = [...(ev.target.files || [])];
-      if (!files.length) return;
-      statusEl.textContent = L(`正在上載 ${files.length} 份檔案並自動核對 PBC 清單…`, `Uploading ${files.length} file(s) and updating PBC checklist…`);
-      try {
-        for (const f of files) {
-          const r = await fetch("/books/files?client=" + encodeURIComponent(client) + "&name=" + encodeURIComponent(f.name), {
-            method: "POST",
-            headers: { "content-type": f.type || "application/octet-stream" },
-            body: f,
-          });
-          const d = await r.json().catch(() => ({}));
-          if (!r.ok) throw new Error(d.error || `Upload failed: ${f.name}`);
-        }
-        await fetch("/books/pbc-checklist?client=" + encodeURIComponent(client) + "&rescan=1");
-        if (typeof showNotice === "function") showNotice(L(`已成功上載 ${files.length} 份檔案並更新審計清單！`, `Uploaded ${files.length} file(s) and updated PBC checklist!`), true);
-        mountAuditConcierge({ container, client, onAskAi });
-      } catch (e) {
-        statusEl.textContent = e.message || String(e);
+    // 1. Open Two-Pane Smart Upload Modal (Left: 5 Categories, Right: Drag & Drop + AI Auto-Classify)
+    container.querySelector("#jbConUploadBtn")?.addEventListener("click", () => {
+      if (typeof window.jbOpenSmartUploadModal === "function") {
+        window.jbOpenSmartUploadModal({
+          client,
+          pbcData: pbc,
+          onDone: () => mountAuditConcierge({ container, client, onAskAi }),
+        });
       }
     });
 

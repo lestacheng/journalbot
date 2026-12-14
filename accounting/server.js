@@ -670,6 +670,125 @@ createServer(async (req, res) => {
       catch (error) { unlinkSync(join(fileDir, id)); throw error; }
       return json(res, 201, { id, name, size, client_id: clientId, source });
     }
+    if (path === "/files/smart-upload" && req.method === "POST") {
+      const client = await ledger.getClient(url.searchParams.get("client"));
+      await assertClientAllowed(req, client.id);
+      const forcedBucket = String(url.searchParams.get("bucket") || "").trim();
+      const name = String(url.searchParams.get("name") || "file").replace(/[\\/\x00-\x1f]/g, "_").slice(0, 180);
+      const chunks = []; let size = 0;
+      for await (const chunk of req) { size += chunk.length; if (size > 20 * 1024 * 1024) return json(res, 413, { error: "File exceeds 20 MB" }); chunks.push(chunk); }
+      if (!size) return json(res, 400, { error: "File is empty" });
+      const id = randomUUID();
+      const mime = String(req.headers["content-type"] || "application/octet-stream").slice(0, 100);
+      const diskPath = join(fileDir, id);
+      writeFileSync(diskPath, Buffer.concat(chunks), { mode: 0o600 });
+
+      const BUCKET_FOLDERS = {
+        bank_cash: { folder: "02_銀行及現金 (Bank & Cash)", doc_cat: "02_BANKING" },
+        revenue: { folder: "03_收入與應收 (Revenue)", doc_cat: "03_REVENUE" },
+        expenses_payroll: { folder: "04_費用及薪酬 (Expenses & Payroll)", doc_cat: "04_EXPENSE" },
+        prior_audit_tax: { folder: "05_上年度審計及報稅 (Prior Audit & Tax)", doc_cat: "07_PRIOR_YEAR" },
+        statutory: { folder: "01_法定公司文件 (Statutory)", doc_cat: "01_STATUTORY" },
+      };
+      const DOC_TO_BUCKET = {
+        "01_STATUTORY": "statutory",
+        "02_BANKING": "bank_cash",
+        "02_LOAN": "bank_cash",
+        "03_REVENUE": "revenue",
+        "04_EXPENSE": "expenses_payroll",
+        "05_PAYROLL": "expenses_payroll",
+        "06_FIXED_ASSET": "expenses_payroll",
+        "07_PRIOR_YEAR": "prior_audit_tax",
+      };
+
+      let bucketKey = forcedBucket && BUCKET_FOLDERS[forcedBucket] ? forcedBucket : "";
+      let docCategory = bucketKey ? BUCKET_FOLDERS[bucketKey].doc_cat : "";
+      let reason = bucketKey ? "手動指定類別" : "";
+
+      if (!bucketKey) {
+        let extractedText = "";
+        try {
+          const lower = name.toLowerCase();
+          if (mime === "application/pdf" || lower.endsWith(".pdf")) {
+            extractedText = extractPdfTextWithOcr(diskPath, 2).text || "";
+          } else if (mime.startsWith("image/") || /\.(png|jpe?g|webp|bmp|tiff?)$/i.test(lower)) {
+            extractedText = runTesseractOcr(diskPath) || "";
+          } else if (lower.endsWith(".xlsx")) {
+            extractedText = extractXlsxText(diskPath, 8000).text || "";
+          } else if (/\.(csv|txt)$/i.test(lower)) {
+            extractedText = readFileSync(diskPath, "utf8").slice(0, 8000);
+          }
+        } catch {}
+
+        const det = classifyDocument({ filename: name, text: extractedText });
+        const detected = det?.category || "";
+        if (detected && DOC_TO_BUCKET[detected]) {
+          docCategory = detected;
+          bucketKey = DOC_TO_BUCKET[detected];
+          reason = extractedText.trim().length > 20 ? `AI 內容識別 (${detected})` : `檔名識別 (${detected})`;
+        } else {
+          bucketKey = "expenses_payroll";
+          docCategory = "04_EXPENSE";
+          reason = "預設歸類（可手動調整）";
+        }
+      }
+
+      // Ensure client category folder exists in file_folders (same hierarchy as Files module)
+      const folderMeta = BUCKET_FOLDERS[bucketKey] || BUCKET_FOLDERS.expenses_payroll;
+      let folderRow = await ledger.db.get("SELECT id, name FROM file_folders WHERE client_id=? AND name=?", client.id, folderMeta.folder);
+      if (!folderRow) {
+        const fid = randomUUID();
+        await ledger.db.run("INSERT INTO file_folders(id, name, parent_id, client_id) VALUES(?, ?, NULL, ?)", fid, folderMeta.folder, client.id);
+        folderRow = { id: fid, name: folderMeta.folder };
+      }
+
+      try {
+        await ledger.db.run(
+          "INSERT INTO client_files(id,client_id,name,mime,size,source,contact_id,folder_id) VALUES(?,?,?,?,?,'portal',NULL,?)",
+          id, client.id, name, mime, size, folderRow.id
+        );
+      } catch (error) {
+        unlinkSync(diskPath);
+        throw error;
+      }
+
+      return json(res, 201, {
+        ok: true,
+        id,
+        name,
+        size,
+        client_id: client.id,
+        bucket_key: bucketKey,
+        doc_category: docCategory,
+        folder_id: folderRow.id,
+        folder_name: folderRow.name,
+        reason,
+      });
+    }
+    if (path === "/files/recategorize" && req.method === "POST") {
+      const body = JSON.parse(await readBody(req) || "{}");
+      const fileId = String(body.file_id || "").trim();
+      const bucketKey = String(body.bucket_key || "").trim();
+      const BUCKET_FOLDERS = {
+        bank_cash: "02_銀行及現金 (Bank & Cash)",
+        revenue: "03_收入與應收 (Revenue)",
+        expenses_payroll: "04_費用及薪酬 (Expenses & Payroll)",
+        prior_audit_tax: "05_上年度審計及報稅 (Prior Audit & Tax)",
+        statutory: "01_法定公司文件 (Statutory)",
+      };
+      if (!fileId || !BUCKET_FOLDERS[bucketKey]) return json(res, 400, { error: "Valid file_id and bucket_key required" });
+      const f = await ledger.db.get("SELECT id, client_id, name FROM client_files WHERE id=?", fileId);
+      if (!f) return json(res, 404, { error: "File not found" });
+      await assertFileAllowed(req, f);
+      let folderRow = await ledger.db.get("SELECT id, name FROM file_folders WHERE client_id=? AND name=?", f.client_id, BUCKET_FOLDERS[bucketKey]);
+      if (!folderRow) {
+        const fid = randomUUID();
+        await ledger.db.run("INSERT INTO file_folders(id, name, parent_id, client_id) VALUES(?, ?, NULL, ?)", fid, BUCKET_FOLDERS[bucketKey], f.client_id);
+        folderRow = { id: fid, name: BUCKET_FOLDERS[bucketKey] };
+      }
+      await ledger.db.run("UPDATE client_files SET folder_id=? WHERE id=?", folderRow.id, f.id);
+      return json(res, 200, { ok: true, file_id: f.id, bucket_key: bucketKey, folder_id: folderRow.id, folder_name: folderRow.name });
+    }
     if (path === "/files" && req.method === "DELETE") {
       const data = JSON.parse(await readBody(req));
       const ids = [...new Set(Array.isArray(data.ids) ? data.ids.map(String) : [])];

@@ -443,7 +443,13 @@ export async function computePbcChecklist(ledger, { clientId, fyEndParam, forceR
 
   // Load client files & document analysis reviews
   const [files, reviews, bankLines, draftJournals, openingEntries, invoicesCountRow, billsCountRow] = await Promise.all([
-    db.all("SELECT id, name, mime, size, source, folder_id, created_at FROM client_files WHERE client_id=? ORDER BY created_at DESC", client.id),
+    db.all(
+      `SELECT f.id, f.name, f.mime, f.size, f.source, f.folder_id, ff.name AS folder_name, f.created_at
+       FROM client_files f
+       LEFT JOIN file_folders ff ON ff.id = f.folder_id
+       WHERE f.client_id=? ORDER BY f.created_at DESC`,
+      client.id
+    ),
     db.all("SELECT * FROM document_analysis_reviews WHERE client_id=? ORDER BY created_at DESC", client.id),
     db.all(
       `SELECT l.id, l.date, l.money_in, l.money_out, l.description,
@@ -511,7 +517,8 @@ export async function computePbcChecklist(ledger, { clientId, fyEndParam, forceR
     for (const f of files) {
       const rev = reviewByFile.get(f.id);
       const revBucket = rev?.category ? CAT_TO_BUCKET[rev.category] : null;
-      const inferred = revBucket || inferBucketFromFilename(f.name);
+      const folderBucket = f.folder_name ? inferBucketFromFilename(f.folder_name) : null;
+      const inferred = revBucket || folderBucket || inferBucketFromFilename(f.name);
       if (inferred === b.key) {
         matchedFiles.push({
           file_id: f.id,
