@@ -255,7 +255,7 @@
             ? L(`已上載 (${cnt}) · 欠 ${missingMonths.length} 個月`, `Uploaded (${cnt}) · ${missingMonths.length} mo missing`)
             : L("欠交", "Missing");
       const shortTitle = (isTc() ? b.title_tc : b.title_en).replace(/\s*\([^)]*\)$/, "");
-      return `<div class="jb-con-chip-row"><button type="button" class="jb-con-chip ${cls}" data-con-open-bucket="${esc(b.key)}" style="border:0;cursor:pointer;text-align:left;font-family:inherit;"><span>${icon} ${esc(shortTitle)}</span><span style="font-size:11.5px;opacity:.85">${esc(statusText)} ›</span></button><button type="button" class="jb-con-ai-btn" data-con-analyze-bucket="${esc(b.key)}" data-con-analyze-label="${esc(shortTitle)}" ${cnt === 0 ? `disabled title="${esc(L("請先上載此類別文件", "Upload files in this category first"))}"` : `title="${esc(L(`單獨進行「${shortTitle}」AI 分析`, `Run AI analysis for ${shortTitle}`))}"`}>✨ ${esc(L("AI 分析", "AI"))}</button></div>`;
+      return `<button type="button" class="jb-con-chip ${cls}" data-con-open-bucket="${esc(b.key)}" style="border:0;width:100%;cursor:pointer;text-align:left;font-family:inherit;"><span>${icon} ${esc(shortTitle)}</span><span style="font-size:11.5px;opacity:.85">${esc(statusText)} ›</span></button>`;
     }).join("")}</div>`;
 
     const GUIDED_STEPS = [
@@ -265,8 +265,8 @@
         short_en: "1. Bank Statements",
         title_tc: "1. 銀行及現金",
         title_en: "1. Bank & Cash",
-        prompt_tc: (pbc) => `步驟 1 / 5 — 銀行月結單：請先上載 ${pbc.client_name} 本年度（${pbc.fy_start} 至 ${pbc.fy_end} 及結算日後首月）的銀行月結單（支援 PDF、CSV 及手機拍攝相片 JPG/PNG）。上載完成後，我會立即自動解析流水（相片自動啟用 Vision LLM 識別）、匯入系統、自動入賬及核對 13 個月結餘連續性！`,
-        prompt_en: (pbc) => `Step 1 / 5 — Bank Statements: Upload ${pbc.client_name}'s bank statements for ${pbc.fy_start}–${pbc.fy_end} (+ 1st post-YE month). Supports PDF, CSV, and mobile photos (JPG/PNG via Vision LLM). Once uploaded, I'll immediately extract lines, auto-book transactions, and check 13-month continuity!`,
+        prompt_tc: (pbc) => `步驟 1 / 5 — 銀行月結單：請先上載 ${pbc.client_name} 本年度（${pbc.fy_start} 至 ${pbc.fy_end} 及結算日後首月）的銀行月結單（支援 PDF、CSV 及手機拍攝相片 JPG/PNG）。上載完成後，我會立即為您解析流水、自動入賬及核對 13 個月結餘連續性！`,
+        prompt_en: (pbc) => `Step 1 / 5 — Bank Statements: Upload ${pbc.client_name}'s bank statements for ${pbc.fy_start}–${pbc.fy_end} (+ 1st post-YE month). Supports PDF, CSV, and mobile photos (JPG/PNG). Once uploaded, I'll immediately extract lines, auto-book transactions, and check 13-month continuity!`,
       },
       {
         key: "revenue",
@@ -274,8 +274,8 @@
         short_en: "2. Revenue",
         title_tc: "2. 收入與應收",
         title_en: "2. Revenue & Receivables",
-        prompt_tc: () => "步驟 2 / 5 — 收入與應收：請上載本年度的銷售發票、收據或合約（支援拖入整個資料夾及 WhatsApp 相片）。上載後我會自動用 Vision LLM / 原生識別提取日期與金額，並即時建立審計覆核記錄！",
-        prompt_en: () => "Step 2 / 5 — Revenue & Receivables: Upload sales invoices, receipts, or contracts (folders & WhatsApp photos supported). I'll automatically run Vision LLM / native extraction and create review records right away!",
+        prompt_tc: () => "步驟 2 / 5 — 收入與應收：請上載本年度的銷售發票、收據或合約（支援拖入整個資料夾及 WhatsApp 相片）。",
+        prompt_en: () => "Step 2 / 5 — Revenue & Receivables: Please upload this year's sales invoices, receipts, or contracts (folders & WhatsApp photos supported).",
       },
       {
         key: "expenses_payroll",
@@ -308,28 +308,12 @@
 
     let activeGuidedIdx = 0;
 
-    const paintHeaderAndStepper = (m) => {
-      const stepEl = container.querySelector("#jbConStepperSlot");
-      if (stepEl) {
-        stepEl.innerHTML = GUIDED_STEPS.map((gs, i) => {
-          const b = (m.buckets || []).find((x) => x.key === gs.key);
-          const cnt = Number(b?.file_count || 0);
-          const isBankInc = gs.key === "bank_cash" && m.missingMonths.length > 0 && b?.status !== "verified" && b?.status !== "waived";
-          const done = b && (b.status === "verified" || b.status === "waived" || (cnt > 0 && !isBankInc));
-          const isAct = i === activeGuidedIdx;
-          return `<button type="button" class="jb-con-step ${done ? "done" : isAct ? "active" : ""}" data-con-step-idx="${i}" style="cursor:pointer;font-family:inherit;">${done ? "✓" : "•"} ${esc(L(gs.short_tc, gs.short_en))}</button>`;
-        }).join("");
-        stepEl.querySelectorAll("[data-con-step-idx]").forEach((btn) => {
-          btn.onclick = () => promptGuidedStep(Number(btn.dataset.conStepIdx));
-        });
-      }
-    };
+    const paintHeaderAndStepper = () => {};
 
     const m0 = computeMetrics(state);
     const nowTime = new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
     container.innerHTML = `
       <div class="jb-con-card">
-        <div class="jb-con-stepper" id="jbConStepperSlot"></div>
         <div class="jb-con-ts">${esc(L("今天 ", "Today ") + nowTime)}</div>
         <div class="jb-con-feed" id="jbConFeed"></div>
       </div>
@@ -513,16 +497,21 @@
             `✅ 後台自動處理完成！我已解析 ${p.bank_pdfs_processed || 0} 份本年度月結單、新匯入 ${p.bank_lines_added || 0} 筆銀行流水、自動入賬及對賬了 ${p.auto_posted_count || 0} 筆交易${p.flagged_count ? `（其中 ${p.flagged_count} 筆已標記 [待核實]）` : ""}${docDoneNote}${skipDoneNote}。`,
             `✅ Background auto-processing complete! Parsed ${p.bank_pdfs_processed || 0} in-FY PDF(s), imported ${p.bank_lines_added || 0} bank line(s), and auto-booked ${p.auto_posted_count || 0} transaction(s)${p.flagged_count ? ` (${p.flagged_count} flagged [待核實])` : ""}${docDoneNote}${skipDoneNote}.`
           );
+          const bankStepComplete = m.missingMonths.length === 0;
           const nextLine = m.stage4Done
             ? L("🎉 資產負債表已借貸平衡且銀行結餘 0.00 差異！您可以直接下載初版審計報告：", "🎉 Balance Sheet is balanced & Bank tied out (0.00 variance)! Your Draft Audit Report is ready:")
             : nextStepAfter !== null && nextStepAfter < GUIDED_STEPS.length
-              ? L(`銀行月結單步驟已完成！接下來請點擊下方進入「${GUIDED_STEPS[nextStepAfter].short_tc}」：`, `Bank statement step complete! Continue to "${GUIDED_STEPS[nextStepAfter].short_en}" below:`)
+              ? (bankStepComplete
+                  ? L(`✅ 步驟 1（銀行月結單）已全部齊全！請點擊下方進入「${GUIDED_STEPS[nextStepAfter].short_tc}」：`, `✅ Step 1 (Bank Statements) complete! Continue to "${GUIDED_STEPS[nextStepAfter].short_en}" below:`)
+                  : L(`銀行月結單尚欠 ${m.missingMonths.length} 個月（如 ${m.missingMonths.slice(0, 3).join("、")}${m.missingMonths.length > 3 ? " 等" : ""}），請先補齊後再進入下一步：`, `${m.missingMonths.length} bank month(s) still missing (e.g. ${m.missingMonths.slice(0, 3).join(", ")}) — please upload them before moving to Step 2:`))
               : m.openQueries > 0
                 ? L(`目前還有 ${m.openQueries} 項待確認查詢，您可以點擊「💬 在對話中確認查詢」逐項回覆我，或先下載初版審計報告預覽：`, `There are ${m.openQueries} item(s) to clarify in chat, or you can preview the draft audit report below:`)
                 : L("您可以繼續補交其餘檔案，或立即下載目前的初版審計報告：", "You can upload any remaining files or download the current draft audit report:");
 
           const bankNextBtn = nextStepAfter !== null && nextStepAfter < GUIDED_STEPS.length
-            ? `<button type="button" class="btn small primary" data-con-go-step="${nextStepAfter}">${esc(L(`繼續下一步：${GUIDED_STEPS[nextStepAfter].short_tc} →`, `Next: ${GUIDED_STEPS[nextStepAfter].short_en} →`))}</button>`
+            ? (bankStepComplete
+                ? `<button type="button" class="btn small primary" data-con-go-step="${nextStepAfter}">${esc(L(`繼續下一步：${GUIDED_STEPS[nextStepAfter].short_tc} →`, `Next: ${GUIDED_STEPS[nextStepAfter].short_en} →`))}</button>`
+                : `<button type="button" class="btn small primary" data-con-guided-upload="bank_cash" data-con-next-after="${nextStepAfter}">${esc(L("📎 補交欠缺月結單", "📎 Upload Missing Bank Months"))}</button>`)
             : "";
 
           bubble.innerHTML = `
@@ -667,17 +656,19 @@
         ? `<div>${esc(L(`您好！我是您的 AI 審計管家 😊 我會一步一步帶您完成 ${state.pbc.client_name}（${state.pbc.fy_start} 至 ${state.pbc.fy_end}）的審計資料收集與入賬。`, `Hi! I'm your AI Audit Concierge 😊 I'll guide you step-by-step through ${state.pbc.client_name}'s (${state.pbc.fy_start}–${state.pbc.fy_end}) audit.`))}</div>`
         : "";
 
+      const isStepDone = gs.key === "bank_cash"
+        ? (cnt > 0 && m.missingMonths.length === 0)
+        : (cnt > 0 && (b.files || []).filter((f) => !f.out_of_fy).every((f) => f.review_status && f.review_status !== "unanalysed"));
+
       const html = `
         ${introLine}
         <div style="${isInitial ? "margin-top:6px" : ""}">${esc(L(gs.prompt_tc(state.pbc), gs.prompt_en(state.pbc)))}</div>
         <div style="margin-top:6px;font-size:12px;color:var(--muted,#64748b);font-weight:600;">📂 ${esc(L(gs.title_tc, gs.title_en))}：${esc(stepStatus)}</div>
         <div class="jb-con-acts">
           <button type="button" class="btn small primary" data-con-guided-upload="${esc(gs.key)}" data-con-next-after="${nextIdx}">${esc(L(`📎 上載${gs.title_tc.replace(/^\d+\.\s*/, "")}`, `📎 Upload ${gs.short_en.replace(/^\d+\.\s*/, "")}`))}</button>
-          ${cnt > 0 ? `<button type="button" class="btn small" data-con-guided-analyze="${esc(gs.key)}" data-con-analyze-label="${esc(L(gs.title_tc, gs.title_en))}" data-con-next-after="${nextIdx}">✨ ${esc(L("立即 AI 分析", "Run AI Now"))}</button>` : ""}
-          ${nextIdx < GUIDED_STEPS.length
+          ${isStepDone ? (nextIdx < GUIDED_STEPS.length
             ? `<button type="button" class="btn small" data-con-go-step="${nextIdx}">${esc(L(`下一步 (${nextIdx + 1}/5) →`, `Next (${nextIdx + 1}/5) →`))}</button>`
-            : `<button type="button" class="btn small" data-con-action="show-summary">${esc(L("完成並檢視報告 →", "Finish & View Report →"))}</button>`}
-          <button type="button" class="btn small" data-con-action="show-overview">${esc(L("📋 檢視全部 5 項清單", "📋 All 5 Steps"))}</button>
+            : `<button type="button" class="btn small" data-con-action="show-summary">${esc(L("完成並檢視報告 →", "Finish & View Report →"))}</button>`) : ""}
         </div>
       `;
       const turn = appendTurn("ai", html);

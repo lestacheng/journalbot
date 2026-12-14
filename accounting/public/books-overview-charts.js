@@ -687,7 +687,7 @@
       if (!file) return;
       if (triggerEl) triggerEl.style.pointerEvents = "none";
       appendBubble("user", esc(L(`📎 已上載公司文件：${file.name}`, `📎 Uploaded company document: ${file.name}`)));
-      const aiWait = appendBubble("ai", `⏳ ${esc(L("正在透過 Vision LLM / 原生識別讀取公司名稱及註冊資料，並自動建立會計客戶…", "Reading company name & registration details via Vision LLM / native extraction and creating client…"))}`);
+      const aiWait = appendBubble("ai", `⏳ ${esc(L("正在讀取公司名稱及註冊資料，並自動建立會計客戶…", "Reading company name & registration details and creating client…"))}`);
       try {
         const r = await fetch("/books/clients/auto-create-from-doc?name=" + encodeURIComponent(file.name), {
           method: "POST",
@@ -736,7 +736,7 @@
         <div id="${boxId}" style="margin-top:10px;border:2px dashed #cbd5e1;border-radius:14px;padding:18px 14px;text-align:center;background:#fff;cursor:pointer;">
           <div style="font-size:22px;margin-bottom:4px">🏢</div>
           <div style="font-weight:700;font-size:13px;margin-bottom:4px">${esc(L("拖放公司文件到此處（BR / CI / NAR1 / 審計報告）", "Drop company document here (BR / CI / NAR1 / FS)"))}</div>
-          <div style="font-size:12px;color:#64748b;margin-bottom:10px">${esc(L("系統將自動以 Vision LLM / 原生識別讀取公司名稱並建立客戶", "Auto-extracts company name via Vision LLM / native text & creates client"))}</div>
+          <div style="font-size:12px;color:#64748b;margin-bottom:10px">${esc(L("系統將自動讀取公司名稱並建立客戶", "Auto-extracts company name & creates client"))}</div>
           <label class="btn small primary" style="cursor:pointer;margin:0">
             📎 ${esc(L("選擇公司文件上載", "Upload Company Document"))}
             <input type="file" id="${inputId}" accept=".pdf,.png,.jpg,.jpeg,.webp,.docx" hidden>
