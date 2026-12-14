@@ -226,8 +226,10 @@ export function inferMonthFromFilename(filename = "") {
  */
 export function checkFileFyScope({ filename = "", detectedYm = "", fyStart = "", fyEnd = "", bucketKey = "" }) {
   const ym = detectedYm || inferMonthFromFilename(filename);
-  // Prior audit/tax & statutory company docs legitimately carry prior-year dates
-  if (bucketKey === "prior_audit_tax" || bucketKey === "statutory") {
+  // Only bank statements are strictly filtered by FY month window (12+1 months).
+  // Revenue/expense/prior-year/statutory uploads (e.g. Jan 2025 contracts/WhatsApp photos for FY25/26 payouts)
+  // are explicitly chosen by the user and must always remain in-scope.
+  if (bucketKey !== "bank_cash") {
     return { in_scope: true, detected_ym: ym, reason_tc: "", reason_en: "" };
   }
   if (!ym || !fyStart || !fyEnd) {

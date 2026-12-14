@@ -182,7 +182,7 @@
     overlay.id = "jbSmartUploadOverlay";
     overlay.className = "jb-su-bg";
 
-    let selectedMode = initialMode || "auto"; // "auto" or one of BUCKETS[].key
+    let selectedMode = (initialMode && initialMode !== "auto" && BUCKETS.some((b) => b.key === initialMode)) ? initialMode : "bank_cash";
     let uploadedItems = [];
     let didMutate = false;
     let bucketCounts = {};
@@ -221,27 +221,17 @@
     };
 
     const render = () => {
-      const modeTitle = selectedMode === "auto"
-        ? L("✨ AI 自動識別並歸類文件（拖入全部檔案即可）", "✨ AI Auto-Classify (Drop all mixed files here)")
-        : L(`直接上載至：${bucketLabel(selectedMode)}`, `Upload directly to: ${bucketLabel(selectedMode)}`);
+      const modeTitle = L(`直接上載至：${bucketLabel(selectedMode)}`, `Upload directly to: ${bucketLabel(selectedMode)}`);
 
       overlay.innerHTML = `
         <div class="jb-su-dlg" role="dialog" aria-modal="true">
           <div class="jb-su-head">
-            <h3>${esc(L("智能上載及自動分類審計文件", "Smart Document Upload & Auto-Classification"))}</h3>
+            <h3>${esc(L("上載審計文件", "Upload Audit Documents"))}</h3>
             <button type="button" class="btn small" id="jbSuCloseTop">${esc(L("關閉", "Close"))}</button>
           </div>
 
           <div class="jb-su-body">
             <aside class="jb-su-left">
-              <button type="button" class="jb-su-cat ${selectedMode === "auto" ? "on" : ""}" data-su-mode="auto">
-                <div class="jb-su-cat-top">
-                  <span>✨ ${esc(L("AI 自動識別分類", "AI Auto-Classify"))}</span>
-                  <span class="jb-su-cnt ok">${esc(L("推薦", "Smart"))}</span>
-                </div>
-                <div class="jb-su-cat-sub">${esc(L("拖入任何單據、月結單或稅表，自動讀取內容分類", "Drop any mix of statements, bills, or tax docs"))}</div>
-              </button>
-              <div style="height:1px;background:var(--border,#e2e8f0);margin:4px 0"></div>
               ${BUCKETS.map((b) => {
                 const cnt = bucketCounts[b.key] || 0;
                 const st = bucketStatuses[b.key] || "missing";
@@ -317,13 +307,13 @@
                     </div>
                   `;
                 })() : ""}
+                ${uploadedItems.length ? `
                 <div style="font-size:12.5px;font-weight:700;color:var(--muted,#64748b);margin-bottom:8px;display:flex;justify-content:space-between;">
-                  <span>${esc(L("本次智能上載及分類結果", "Uploaded & Auto-Classified Files"))} (${uploadedItems.length})</span>
-                  ${uploadedItems.length ? `<span style="color:#15803d">${esc(L("已自動存檔至客戶檔案庫資料夾", "Saved to client Files folders"))}</span>` : ""}
+                  <span>${esc(L("本次上載記錄", "Uploaded This Session"))} (${uploadedItems.length})</span>
+                  <span style="color:#15803d">${esc(L("已存檔至所選資料夾", "Saved to selected folder"))}</span>
                 </div>
                 <div class="jb-su-list" id="jbSuList">
-                  ${uploadedItems.length
-                    ? uploadedItems.map((it, idx) => `
+                  ${uploadedItems.map((it, idx) => `
                         <div class="jb-su-item ${it.state === "done" ? "clickable" : ""}">
                           <div class="jb-su-item-info">
                             ${it.state === "done"
@@ -331,10 +321,10 @@
                               : `<div class="jb-su-item-name">${it.state === "uploading" ? "⏳ " : "❌ "}${esc(it.name)}</div>`}
                             <div class="jb-su-item-meta">
                               ${it.state === "uploading"
-                                ? `<span>${esc(L("AI 正在讀取內容並識別文件類型…", "AI reading content & classifying…"))}</span>`
+                                ? `<span>${esc(L("正在上載…", "Uploading…"))}</span>`
                                 : it.state === "error"
                                   ? `<span class="bad">${esc(it.error)}</span>`
-                                  : `<span class="ios-badge" style="${it.out_of_fy ? "background:#f1f5f9;color:#475569;" : it.duplicate ? "background:#fef3c7;color:#b45309;" : "background:#dcfce7;color:#15803d;"}">${esc(it.out_of_fy ? L(`非本年度 (${it.detected_ym}) · 不納入審計`, `Out of FY (${it.detected_ym}) · Skipped`) : (it.reason || L("已分類", "Classified")))}</span><span>→ ${esc(it.folder_name || bucketLabel(it.bucket_key))}</span>`}
+                                  : `<span class="ios-badge" style="${it.out_of_fy ? "background:#f1f5f9;color:#475569;" : it.duplicate ? "background:#fef3c7;color:#b45309;" : "background:#dcfce7;color:#15803d;"}">${esc(it.out_of_fy ? L(`非本年度 (${it.detected_ym}) · 不納入審計`, `Out of FY (${it.detected_ym}) · Skipped`) : (it.duplicate ? L("已存在", "Existing") : L("已上載", "Uploaded")))}</span><span>→ ${esc(it.folder_name || bucketLabel(it.bucket_key))}</span>`}
                             </div>
                           </div>
                           ${it.state === "done" ? `
@@ -346,9 +336,8 @@
                             </div>
                           ` : ""}
                         </div>
-                      `).join("")
-                    : `<p class="muted" style="font-size:12.5px;margin:4px 0">${esc(L("尚未拖入檔案。您可以一次將銀行月結單、發票、IR56B、商業登記證及稅表全部拖入上方區域，系統會自動分門別類。", "No files dropped yet. Drop bank statements, invoices, IR56B, BR/NAR1, or tax comps together — AI will sort each into the right category."))}</p>`}
-                </div>
+                      `).join("")}
+                </div>` : ""}
               </div>
             </section>
           </div>
