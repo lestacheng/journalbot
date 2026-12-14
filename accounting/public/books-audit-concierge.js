@@ -124,10 +124,19 @@
       return { buckets, missingBuckets, unUploadedBuckets, allRequiredUploaded, missingMonths, openQueries, pfs, period, stage1Done, stage2Done, stage4Done, steps, firstPendingIdx, docxHref, pdfHref, xlsxHref };
     };
 
-    const renderChipsHtml = (buckets) => `<div class="jb-con-buckets">${buckets.map((b) => {
-      const cls = b.status === "verified" || b.status === "waived" ? "ok" : (b.status === "uploaded" || b.status === "partial") ? "warn" : "bad";
+    const renderChipsHtml = (buckets, missingMonths = []) => `<div class="jb-con-buckets">${buckets.map((b) => {
+      const cnt = Number(b.file_count || 0);
+      const isBankIncomplete = b.key === "bank_cash" && missingMonths.length > 0 && b.status !== "verified" && b.status !== "waived";
+      const isOk = b.status === "verified" || b.status === "waived" || (cnt > 0 && !isBankIncomplete);
+      const cls = isOk ? "ok" : cnt > 0 ? "warn" : "bad";
       const icon = cls === "ok" ? "✓" : cls === "warn" ? "!" : "×";
-      const statusText = cls === "ok" ? L("已核實", "Verified") : cls === "warn" ? L(`已上載 (${b.file_count || 0})`, `Uploaded (${b.file_count || 0})`) : L("欠交", "Missing");
+      const statusText = b.status === "verified" || b.status === "waived"
+        ? L("已核實", "Verified")
+        : isOk
+          ? L(`已齊全 (${cnt})`, `Uploaded (${cnt})`)
+          : isBankIncomplete
+            ? L(`已上載 (${cnt}) · 欠 ${missingMonths.length} 個月`, `Uploaded (${cnt}) · ${missingMonths.length} mo missing`)
+            : L("欠交", "Missing");
       const shortTitle = (isTc() ? b.title_tc : b.title_en).replace(/\s*\([^)]*\)$/, "");
       return `<button type="button" class="jb-con-chip ${cls}" data-con-open-bucket="${esc(b.key)}" style="border:0;width:100%;cursor:pointer;text-align:left;font-family:inherit;"><span>${icon} ${esc(shortTitle)}</span><span style="font-size:11.5px;opacity:.85">${esc(statusText)} ›</span></button>`;
     }).join("")}</div>`;
@@ -187,7 +196,7 @@
                       `已為您更新文件清單。目前仍欠交以下必備類別：${unUpNames}，請補交後再點擊「下一步 →」。`,
                       `Checklist updated. Still missing required categories: ${unUpNames}. Please upload them before proceeding.`
                     ))}</div>
-                ${renderChipsHtml(m.buckets)}
+                ${renderChipsHtml(m.buckets, m.missingMonths)}
                 <div class="jb-con-acts">
                   <button type="button" class="btn small primary" data-con-action="upload">${esc(L("📎 補交欠缺文件", "📎 Upload Missing Docs"))}</button>
                   <button type="button" class="btn small" data-con-action="next">${esc(L("下一步 →", "Next →"))}</button>
@@ -204,7 +213,7 @@
                       "已為您更新審計清單，全部 5 大必備文件類別已齊全 ✅ 接下來可以點擊「🚀 一鍵自動處理」開始處理！",
                       "Checklist updated — all 5 required categories are complete ✅ Click \"🚀 One-Click Auto-Process\" when ready!"
                     ))}</div>
-                ${renderChipsHtml(m.buckets)}
+                ${renderChipsHtml(m.buckets, m.missingMonths)}
                 <div class="jb-con-acts">
                   <button type="button" class="btn small primary" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>
                   <button type="button" class="btn small" data-con-action="upload">${esc(L("📎 補充其他文件", "📎 Upload More"))}</button>
@@ -360,7 +369,7 @@
               `經核對，目前尚欠以下必備文件類別：${unUpNames}${moNote}。請先補齊所有必備文件，齊全後再點擊「下一步 →」，即可進入「🚀 一鍵自動處理」！`,
               `After reviewing your folder, required categories are still missing: ${unUpNames}${moNote}. Please upload all required documents first, then click "Next →" to unlock "🚀 One-Click Auto-Process"!`
             ))}</div>
-            ${renderChipsHtml(m.buckets)}
+            ${renderChipsHtml(m.buckets, m.missingMonths)}
             <div class="jb-con-acts">
               <button type="button" class="btn small primary" data-con-action="upload">${esc(L("📎 補交欠缺文件", "📎 Upload Missing Docs"))}</button>
               <button type="button" class="btn small" data-con-action="next">${esc(L("🔄 重新檢查", "🔄 Re-check"))}</button>
@@ -375,7 +384,7 @@
               `✅ 核對完成！全部 5 大必備審計文件類別均已上載齊全${moNote}。請點擊下方「🚀 一鍵自動處理」，我就會幫您解析銀行月結單、自動對賬入數並生成初版審計報表！`,
               `✅ Review passed! All 5 required audit document categories have been uploaded${moNote}. Click "🚀 One-Click Auto-Process" below to parse bank statements, auto-book transactions, and generate your draft audit report!`
             ))}</div>
-            ${renderChipsHtml(m.buckets)}
+            ${renderChipsHtml(m.buckets, m.missingMonths)}
             <div class="jb-con-acts">
               <button type="button" class="btn small primary" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>
               <button type="button" class="btn small" data-con-action="upload">${esc(L("📎 補充其他文件", "📎 Upload More"))}</button>
@@ -406,7 +415,7 @@
       firstTurnHtml = `
         <div>${esc(L(`您好！我是您的 AI 審計管家 😊 我現正為 ${state.pbc.client_name} 準備 ${state.pbc.fy_start} 至 ${state.pbc.fy_end} 的審計報告。`, `Hi! I'm your AI Audit Concierge 😊 I'm preparing the ${state.pbc.fy_start}–${state.pbc.fy_end} audit report for ${state.pbc.client_name}.`))}</div>
         <div style="margin-top:6px">${esc(L(`我剛檢查了客戶資料夾，目前還需要補充：${missNames || "銀行月結單"}${moText}。請點擊下方「📎 上載文件」一次拖放所有檔案，我會自動幫您分類整理！`, `I checked your folder and still need: ${missNames || "bank statements"}${moText}. Click "📎 Upload Docs" below to drop all your files at once — I'll sort them automatically!`))}</div>
-        ${renderChipsHtml(m0.buckets)}
+        ${renderChipsHtml(m0.buckets, m0.missingMonths)}
         <div class="jb-con-acts">
           <button type="button" class="btn small primary" data-con-action="upload">${esc(L("📎 上載文件", "📎 Upload Docs"))}</button>
           <button type="button" class="btn small" data-con-action="next">${esc(L("下一步 →", "Next →"))}</button>
@@ -416,7 +425,7 @@
       firstTurnHtml = `
         <div>${esc(L(`您好！好消息 🎉 ${state.pbc.client_name}（${m0.period.from} 至 ${m0.period.to}）的所有必備資料、13 個月銀行連續性及報表核對已全部通過（0.00 差異）！`, `Hi! Great news 🎉 All required PBC docs, 13-month bank continuity, and Pre-FS checks for ${state.pbc.client_name} (${m0.period.from}–${m0.period.to}) have passed (0.00 variance)!`))}</div>
         <div style="margin-top:6px">${esc(L("您可以直接下載初版審計報告 (.docx / .pdf)，或在對話中與我核對剩餘的客戶查詢項目：", "You can download your Draft Audit Report (.docx / .pdf) directly below, or review any open client queries with me:"))}</div>
-        ${renderChipsHtml(m0.buckets)}
+        ${renderChipsHtml(m0.buckets, m0.missingMonths)}
         <div class="jb-con-acts">
           <a class="btn small primary" href="${esc(m0.docxHref)}" download>${esc(L("📄 下載初版審計報告 (.docx)", "📄 Draft Audit (.docx)"))}</a>
           <a class="btn small" href="${esc(m0.pdfHref)}" target="_blank" rel="noopener">${esc(L("📑 法定報表 & BIR51 (.pdf)", "📑 StatPack (.pdf)"))}</a>
@@ -427,7 +436,7 @@
     } else {
       firstTurnHtml = `
         <div>${esc(L(`您好！${state.pbc.client_name} 的主要審計資料已收到 ✅ 點擊「🚀 一鍵自動處理」即可完成銀行對賬入數並準備初版審計報告。`, `Hi! Key audit documents for ${state.pbc.client_name} are in ✅ Click "🚀 One-Click Auto-Process" to run bank bookkeeping and prepare the draft audit report.`))}</div>
-        ${renderChipsHtml(m0.buckets)}
+        ${renderChipsHtml(m0.buckets, m0.missingMonths)}
         <div class="jb-con-acts">
           <button type="button" class="btn small primary" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>
           <button type="button" class="btn small" data-con-action="upload">${esc(L("📎 上載文件", "📎 Upload Docs"))}</button>

@@ -19,14 +19,14 @@
     const st = document.createElement("style");
     st.id = "jb-su-styles";
     st.textContent = `
-      .jb-su-bg { position: fixed; inset: 0; background: rgba(15,23,42,.48); z-index: 1250; display: flex; align-items: center; justify-content: center; padding: 18px; }
-      .jb-su-dlg { width: min(960px, 95vw); max-height: 88vh; background: var(--card, #fff); border-radius: 16px; box-shadow: 0 24px 64px rgba(15,23,42,.24); display: flex; flex-direction: column; overflow: hidden; }
-      .jb-su-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border, #e5e7eb); }
+      .jb-su-bg { position: fixed; inset: 0; background: rgba(15,23,42,.48); z-index: 1250; display: flex; align-items: center; justify-content: center; padding: 18px; overscroll-behavior: contain; }
+      .jb-su-dlg { width: min(960px, 95vw); height: min(760px, 88vh); max-height: 88vh; background: var(--card, #fff); border-radius: 16px; box-shadow: 0 24px 64px rgba(15,23,42,.24); display: flex; flex-direction: column; overflow: hidden; }
+      .jb-su-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border, #e5e7eb); flex-shrink: 0; }
       .jb-su-head h3 { margin: 0; font-size: 16.5px; font-weight: 700; }
       .jb-su-head p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted, #64748b); }
-      .jb-su-body { display: grid; grid-template-columns: 270px minmax(0, 1fr); min-height: 430px; max-height: 66vh; overflow: hidden; }
-      @media (max-width: 720px) { .jb-su-body { grid-template-columns: 1fr; overflow: auto; } }
-      .jb-su-left { border-right: 1px solid var(--border, #e5e7eb); background: var(--bg-subtle, #f8fafc); padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+      .jb-su-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 270px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); overflow: hidden; }
+      @media (max-width: 720px) { .jb-su-body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); overflow-y: auto; } }
+      .jb-su-left { border-right: 1px solid var(--border, #e5e7eb); background: var(--bg-subtle, #f8fafc); padding: 12px; min-height: 0; height: 100%; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; }
       .jb-su-cat { width: 100%; text-align: left; border: 1px solid transparent; background: transparent; border-radius: 11px; padding: 10px 11px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; transition: background .15s, border-color .15s; color: var(--fg, #0f172a); }
       .jb-su-cat:hover { background: var(--card, #fff); border-color: var(--border, #e2e8f0); }
       .jb-su-cat.on { background: var(--card, #fff); border-color: var(--accent, #2563eb); box-shadow: 0 2px 8px rgba(37,99,235,.08); }
@@ -36,7 +36,7 @@
       .jb-su-cnt.ok { background: #dcfce7; color: #15803d; }
       .jb-su-cnt.warn { background: #fef3c7; color: #b45309; }
 
-      .jb-su-right { padding: 16px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+      .jb-su-right { padding: 16px 18px; min-height: 0; height: 100%; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 12px; box-sizing: border-box; }
       .jb-su-drop { border: 2px dashed var(--border, #cbd5e1); border-radius: 14px; padding: 26px 18px; text-align: center; background: var(--bg-subtle, #f8fafc); transition: border-color .15s, background .15s; cursor: pointer; }
       .jb-su-drop.over { border-color: var(--accent, #2563eb); background: #eff6ff; }
       .jb-su-drop-title { font-size: 14.5px; font-weight: 700; color: var(--fg, #0f172a); margin-bottom: 4px; }
@@ -143,8 +143,12 @@
       return b ? (isTc() ? b.tc : b.en) : key;
     };
 
+    const prevBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
     const close = (shouldRefresh) => {
       const doneFiles = uploadedItems.filter((x) => x.state === "done");
+      document.body.style.overflow = prevBodyOverflow;
       overlay.remove();
       if ((shouldRefresh || didMutate) && typeof onDone === "function") onDone(doneFiles);
     };
@@ -174,8 +178,10 @@
               ${BUCKETS.map((b) => {
                 const cnt = bucketCounts[b.key] || 0;
                 const st = bucketStatuses[b.key] || "missing";
-                const cntCls = st === "verified" ? "ok" : cnt > 0 ? "warn" : "";
-                const icon = st === "verified" ? "✓ " : "";
+                const bankMissing = Number(pbcData?.bank_continuity?.summary?.missing_months_count || 0);
+                const isReady = st === "verified" || st === "waived" || (cnt > 0 && (b.key !== "bank_cash" || bankMissing === 0));
+                const cntCls = isReady ? "ok" : cnt > 0 ? "warn" : "";
+                const icon = isReady ? "✓ " : "";
                 return `<button type="button" class="jb-su-cat ${selectedMode === b.key ? "on" : ""}" data-su-mode="${esc(b.key)}">
                   <div class="jb-su-cat-top">
                     <span>${icon}${esc(isTc() ? b.tc : b.en)}</span>
