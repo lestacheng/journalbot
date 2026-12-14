@@ -4,6 +4,12 @@ import { BankRec } from "./bankrec.js";
 import { createBooksModules } from "./books-modules.js";
 import { BankRules } from "./bankrules.js";
 import { FixedAssets } from "./assets.js";
+import { computePbcChecklist } from "./pbc-checker.mjs";
+import { previewBulkBankAutoPost, executeBulkBankAutoPost } from "./bank-autopost.mjs";
+import { buildClientQueryList } from "./client-queries.mjs";
+import { computeHkStatPack } from "./hk-statpack.mjs";
+import { getOpsSetting } from "./ops-scheduler.mjs";
+import { DEFAULT_AUDIT_RULES } from "./doc-prompts.mjs";
 
 // Invoices/bills/ageing and bank reconciliation are built on top of the journal ledger.
 const extras = new WeakMap();
@@ -258,6 +264,10 @@ export const TOOLS = [
   { name: "set_fx_rate", description: "Set a dated exchange rate (1 foreign unit = rate base units).", inputSchema: { type: "object", properties: { client: { type: "string" }, currency: { type: "string" }, date: { type: "string" }, rate: { type: "number" } }, required: ["client", "currency", "rate"] } },
   { name: "get_fx_rate", description: "Look up the effective exchange rate for a currency as of a date.", inputSchema: { type: "object", properties: { client: { type: "string" }, currency: { type: "string" }, date: { type: "string" } }, required: ["client", "currency"] } },
   { name: "revalue_foreign_currency", description: "Preview or post period-end unrealized FX revaluation for open foreign-currency AR/AP.", inputSchema: { type: "object", properties: { client: { type: "string" }, as_of: { type: "string" }, rates: { type: "object" }, post: { type: "boolean" }, auto_reverse_date: { type: "string" }, memo: { type: "string" } }, required: ["client", "as_of"] } },
+  { name: "get_pbc_checklist", description: "Check Stage 1 PBC document completeness (5 HK CPA buckets), 12+1 month bank statement continuity, opening balances, and unresolved items for a client and financial year.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, fy_end: { type: "string", description: "Optional FY end YYYY-MM-DD (defaults to client FYE)" } }, required: ["client"] } },
+  { name: "run_bank_autopost", description: "Stage 2 Track B: Preview (post=false) or execute (post=true) bulk auto-bookkeeping for unmatched bank statement lines using bank rules, HK vendor dictionary, and SOP [待核實] fallback.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, bank_account: { type: "string", description: "Bank account code, default 1010" }, default_in_account: { type: "string", description: "Default revenue account for unknown inflows, default 4000" }, default_out_account: { type: "string", description: "Default expense account for unknown outflows, default 5300" }, post: { type: "boolean", description: "false to preview only, true to post & reconcile" } }, required: ["client"] } },
+  { name: "get_client_queries", description: "Stage 3: Get unified Client Query & Exception List merging [待核實]/unreconciled bank lines and document audit exceptions with PII-masked polite client questions and .xlsx download link.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, lang: { type: "string", enum: ["tc", "en"], description: "Language for client questions, default tc" } }, required: ["client"] } },
+  { name: "get_audit_pack_summary", description: "Stage 4 & 5: Run Pre-FS bank tie-out sanity check, comparative P&L/BS summary, BIR51 two-tiered HK Profits Tax computation, and return direct download links for Draft Audit Report (.docx & .pdf).", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, from: { type: "string", description: "Optional FY start YYYY-MM-DD" }, to: { type: "string", description: "Optional FY end YYYY-MM-DD" } }, required: ["client"] } },
 ];
 
 export async function callTool(ledger, name, a = {}) {
@@ -443,6 +453,83 @@ export async function callTool(ledger, name, a = {}) {
     case "list_saved_reports": return mods(ledger).books.list_saved_reports(a.client, a);
     case "save_saved_report": return mods(ledger).books.save_saved_report(a.client, a);
     case "delete_saved_report": return mods(ledger).books.delete_saved_report(a.client, a.id);
+    case "get_pbc_checklist": {
+      const c = await ledger.getClient(a.client);
+      const data = await computePbcChecklist(ledger, { clientId: c.id, fyEndParam: a.fy_end || "" });
+      const missingBuckets = data.buckets.filter((b) => b.status === "missing" || b.status === "uploaded" || b.status === "partial").map((b) => ({ key: b.key, title: b.title_tc, status: b.status, file_count: b.file_count }));
+      const missingMonths = (data.bank_continuity?.accounts?.[0]?.timeline || []).filter((m) => m.status === "missing").map((m) => m.ym);
+      return {
+        client: data.client_name,
+        client_id: data.client_id,
+        fy_start: data.fy_start,
+        fy_end: data.fy_end,
+        readiness_pct: data.readiness_pct,
+        passed_checks: data.passed_checks,
+        total_checks: data.total_checks,
+        missing_or_pending_buckets: missingBuckets,
+        bank_continuity_summary: data.bank_continuity.summary,
+        missing_bank_months: missingMonths,
+        opening_balances_status: data.opening_balances.status,
+        unresolved: data.unresolved,
+      };
+    }
+    case "run_bank_autopost": {
+      const c = await ledger.getClient(a.client);
+      const m = mods(ledger);
+      const auditRules = await getOpsSetting(ledger.db, `audit_rules:${c.id}`, DEFAULT_AUDIT_RULES);
+      const prev = await previewBulkBankAutoPost(ledger, m.bank, m.rules, {
+        clientId: c.id,
+        bankAccount: String(a.bank_account || "1010"),
+        defaultInAccount: String(a.default_in_account || "4000"),
+        defaultOutAccount: String(a.default_out_account || "5300"),
+        auditRules,
+      });
+      if (!a.post) {
+        return { mode: "preview", client: c.name, bank_account: prev.bank_account, summary: prev.summary, sample_proposals: prev.proposals.slice(0, 20) };
+      }
+      const exec = await executeBulkBankAutoPost(ledger, m.bank, { clientId: c.id, bankAccount: prev.bank_account, items: prev.proposals });
+      return { mode: "posted", client: c.name, ...exec };
+    }
+    case "get_client_queries": {
+      const c = await ledger.getClient(a.client);
+      const lang = a.lang === "en" ? "en" : "tc";
+      const q = await buildClientQueryList(ledger, { clientId: c.id, lang });
+      return {
+        client: q.client_name,
+        summary: q.summary,
+        xlsx_download_url: `/books/client-queries/xlsx?client=${c.id}&lang=${lang}`,
+        client_message: q.client_message,
+        items: q.items.slice(0, 25),
+      };
+    }
+    case "get_audit_pack_summary": {
+      const c = await ledger.getClient(a.client);
+      const pack = await computeHkStatPack(ledger, { client: c.id, from: a.from || undefined, to: a.to || undefined });
+      const qs = `client=${c.id}&from=${encodeURIComponent(pack.period.from)}&to=${encodeURIComponent(pack.period.to)}`;
+      return {
+        client: pack.company.legal_name,
+        currency: pack.currency,
+        period: pack.period,
+        pre_fs_check: pack.pre_fs_check,
+        income_statement_totals: {
+          revenue_cy: pack.income_statement.total_income.current,
+          expenses_cy: pack.income_statement.total_expenses.current,
+          profit_before_tax_cy: pack.income_statement.profit_before_tax.current,
+          net_profit_cy: pack.income_statement.net_profit.current,
+        },
+        balance_sheet_totals: {
+          total_assets_cy: pack.balance_sheet.total_assets.current,
+          total_liabilities_cy: pack.balance_sheet.total_liabilities.current,
+          total_equity_cy: pack.balance_sheet.total_equity.current,
+        },
+        bir51_tax: pack.bir51_computation,
+        download_links: {
+          draft_audit_report_docx: `/books/hk-statpack/docx?${qs}`,
+          draft_statpack_bir51_pdf: `/books/hk-statpack/pdf?${qs}`,
+          client_queries_xlsx: `/books/client-queries/xlsx?client=${c.id}&lang=tc`,
+        },
+      };
+    }
     case "setup_guide_status": return mods(ledger).books.setup_guide_status(a.client);
     default: throw new Error(`Unknown tool ${name}`);
   }

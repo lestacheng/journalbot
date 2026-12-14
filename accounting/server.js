@@ -106,6 +106,7 @@ const REPORTS = new Set([
   "list_projects", "get_project", "list_time_entries", "staff_time_overview", "list_staff_cost_rates", "list_expenses", "list_bank_rules", "list_fixed_assets",
   "list_tax_rates", "get_tax_settings", "sales_tax_report", "sales_tax_summary", "sales_tax_audit", "list_tax_returns", "get_tax_return", "list_repeating", "list_currencies", "get_fx_rate", "list_tracking_categories",
   "journal_report", "cash_summary", "business_snapshot", "short_term_cash_flow", "cash_flow_statement", "list_budgets", "list_saved_reports", "get_lock_date", "preview_bank_rules", "list_audit_notes", "list_asset_types", "preview_depreciation",
+  "get_pbc_checklist", "get_client_queries", "get_audit_pack_summary",
 ]);
 
 // Writes restricted to admin users when called through the authenticated web gateway.
@@ -119,6 +120,7 @@ const ADMIN_ONLY_WRITES = new Set([
 const MCP_DRAFT_WRITES = new Set([
   "draft_journal_entry", "update_draft_entry", "draft_invoice", "update_draft_invoice",
   "draft_bill", "update_draft_bill", "draft_quote", "draft_purchase_order", "draft_credit_note",
+  "run_bank_autopost",
 ]);
 
 function allowedClientsFromReq(req) {

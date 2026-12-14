@@ -317,6 +317,7 @@
           <div class="ov-prompts">
             ${suggestions.map((q) => `<button type="button" class="ov-prompt-chip" data-ov-prompt="${esc(q)}">${esc(q)}</button>`).join("")}
           </div>
+          <div id="ovAuditConcierge" style="width:100%"></div>
         </div>
       </div>`;
 
@@ -345,6 +346,20 @@
         input.focus();
       });
     });
+
+    const conEl = document.getElementById("ovAuditConcierge");
+    if (conEl && typeof window.jbMountAuditConcierge === "function") {
+      window.jbMountAuditConcierge({
+        container: conEl,
+        client,
+        onAskAi: (promptText) => {
+          if (!input || !form) return;
+          input.value = promptText;
+          autoGrow();
+          form.requestSubmit();
+        },
+      });
+    }
 
     form?.addEventListener("submit", async (ev) => {
       ev.preventDefault();
