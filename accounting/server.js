@@ -1086,6 +1086,51 @@ createServer(async (req, res) => {
       await logActionAudit(client.id, "update_audit_rules", actorFromReq(req, "web"), `Updated audit rules (cap ${cap}, ${related_parties.length} related parties, ${vendor_dictionary.length} vendors)`);
       return json(res, 200, { ok: true, client_id: client.id, rules: saved });
     }
+    if (path === "/document-register/bulk-approve" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+      const ids = Array.isArray(body.ids) ? body.ids.map(String).filter(Boolean) : [];
+      const cleanOnly = Boolean(body.clean_only);
+      const reviewer = actor.actorName || "auditor";
+
+      let rowsToApprove = [];
+      if (ids.length) {
+        const allPending = await ledger.db.all(
+          "SELECT id FROM document_analysis_reviews WHERE client_id=? AND status IN ('pending','reviewed')",
+          client.id
+        );
+        const idSet = new Set(ids);
+        rowsToApprove = allPending.filter((r) => idSet.has(String(r.id)));
+      } else if (cleanOnly) {
+        const allPending = await ledger.db.all(
+          "SELECT id, needs_review, exceptions FROM document_analysis_reviews WHERE client_id=? AND status IN ('pending','reviewed')",
+          client.id
+        );
+        rowsToApprove = allPending.filter((r) => {
+          if (Number(r.needs_review || 0) !== 0) return false;
+          try {
+            const ex = JSON.parse(r.exceptions || "[]");
+            return !Array.isArray(ex) || ex.length === 0;
+          } catch {
+            return true;
+          }
+        });
+      }
+
+      for (const r of rowsToApprove) {
+        await ledger.db.run(
+          "UPDATE document_analysis_reviews SET status='approved', reviewed_by=?, updated_at=NOW() WHERE id=? AND client_id=?",
+          reviewer, r.id, client.id
+        );
+      }
+      if (rowsToApprove.length) {
+        await logActionAudit(client.id, "bulk_approve_document_reviews", actor, `Bulk approved ${rowsToApprove.length} document review(s)${cleanOnly ? " (clean only)" : ""}`);
+      }
+      return json(res, 200, { ok: true, approved_count: rowsToApprove.length });
+    }
     if (path === "/document-register" && req.method === "GET") {
       const client = await ledger.getClient(url.searchParams.get("client"));
       await assertClientAllowed(req, client.id);

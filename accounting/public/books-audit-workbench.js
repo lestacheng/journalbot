@@ -87,7 +87,7 @@
         });
 
         const bodyEl = main.querySelector("#awBody");
-        if (activeSubTab === "register") renderRegisterTab(bodyEl, docs);
+        if (activeSubTab === "register") renderRegisterTab(bodyEl, docs, client);
         else if (activeSubTab === "exceptions") renderExceptionsTab(bodyEl, queryRes, client);
         else if (activeSubTab === "batch") renderBatchTab(bodyEl, unanalysed, client);
         else if (activeSubTab === "rules") renderRulesTab(bodyEl, client, cur, rules);
@@ -99,7 +99,10 @@
     }
   }
 
-  function renderRegisterTab(container, docs) {
+  function renderRegisterTab(container, docs, client) {
+    const cleanPendingCount = docs.filter((d) => (d.status === "pending" || d.status === "reviewed") && !d.needs_review && Number(d.exceptions_count || 0) === 0).length;
+    const selectedIds = new Set();
+
     container.innerHTML = `
       <div class="ios-inv-filters">
         <label class="ios-inv-select">
@@ -130,10 +133,52 @@
           ${SEARCH_ICON}
           <input id="awRegSearch" type="search" placeholder="${h(L("搜尋 Ref ID、檔名或類別…", "Search Ref ID, filename, category…"))}" autocomplete="off">
         </label>
+        <button type="button" class="btn primary" id="awRegBulkApproveSelected" hidden></button>
+        ${cleanPendingCount > 0 ? `<button type="button" class="btn primary" id="awRegBulkApproveClean">✅ ${h(L(`一鍵批量批核無異常 (${cleanPendingCount})`, `Approve All Clean (${cleanPendingCount})`))}</button>` : ""}
         <button type="button" class="btn" id="awRegExportCsv">${h(L("匯出 CSV", "Export CSV"))}</button>
       </div>
       <div id="awRegTableWrap"></div>
     `;
+
+    const syncSelectedBtn = () => {
+      const btn = container.querySelector("#awRegBulkApproveSelected");
+      if (!btn) return;
+      if (selectedIds.size > 0) {
+        btn.hidden = false;
+        btn.textContent = `✅ ${L(`批核所選 (${selectedIds.size})`, `Approve Selected (${selectedIds.size})`)}`;
+      } else {
+        btn.hidden = true;
+      }
+    };
+
+    const runBulkApprove = async (payload, triggerBtn) => {
+      if (triggerBtn) triggerBtn.disabled = true;
+      try {
+        const r = await fetch("/books/document-register/bulk-approve", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ client, ...payload }),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || "Bulk approve failed");
+        if (typeof showNotice === "function") {
+          showNotice(L(`✅ 已批量批核 ${d.approved_count || 0} 份文件！`, `✅ Bulk approved ${d.approved_count || 0} document(s)!`), true);
+        }
+        if (typeof render === "function") await render();
+      } catch (e) {
+        if (triggerBtn) triggerBtn.disabled = false;
+        if (typeof showNotice === "function") showNotice(e.message || String(e), false);
+      }
+    };
+
+    const cleanBtn = container.querySelector("#awRegBulkApproveClean");
+    if (cleanBtn) {
+      cleanBtn.onclick = () => runBulkApprove({ clean_only: true }, cleanBtn);
+    }
+    const selBtn = container.querySelector("#awRegBulkApproveSelected");
+    if (selBtn) {
+      selBtn.onclick = () => runBulkApprove({ ids: [...selectedIds] }, selBtn);
+    }
 
     let filtered = docs;
     const paint = () => {
@@ -152,10 +197,13 @@
         wrap.innerHTML = `<div class="ios-card"><div class="ios-empty"><strong>${h(L("未找到符合條件的分析文件", "No analysed documents match this filter"))}</strong><p>${h(L("請在檔案庫上載並執行 AI 分析，或清除篩選條件。", "Upload files and run AI analysis in Files, or clear your filters."))}</p></div></div>`;
         return;
       }
+      const selectableFiltered = filtered.filter((d) => d.status !== "approved");
+      const allChecked = selectableFiltered.length > 0 && selectableFiltered.every((d) => selectedIds.has(d.id));
       wrap.innerHTML = `
         <div class="ios-table-wrap ios-inv-table acct-table">
           <table>
             <thead><tr>
+              <th style="width:34px"><input type="checkbox" id="awRegSelectAll" aria-label="${h(L("全選待批核", "Select all pending"))}" ${allChecked ? "checked" : ""} ${selectableFiltered.length ? "" : "disabled"}></th>
               <th>Ref ID</th>
               <th>${h(L("類別", "Category"))}</th>
               <th>${h(L("需覆核", "Needs review"))}</th>
@@ -167,6 +215,7 @@
             </tr></thead>
             <tbody>
               ${filtered.map((d) => `<tr>
+                <td>${d.status !== "approved" ? `<input type="checkbox" class="aw-reg-cb" data-aw-cb="${h(d.id)}" ${selectedIds.has(d.id) ? "checked" : ""}>` : ""}</td>
                 <td>
                   <code title="${h(d.ref_id || "")}">${h(truncRef(d.ref_id, 38))}</code>
                   <span class="acct-desc"><strong>${h(d.file_name)}</strong></span>
@@ -183,6 +232,24 @@
           </table>
         </div>
       `;
+      const selectAllEl = wrap.querySelector("#awRegSelectAll");
+      if (selectAllEl) {
+        selectAllEl.onchange = () => {
+          for (const d of selectableFiltered) {
+            if (selectAllEl.checked) selectedIds.add(d.id);
+            else selectedIds.delete(d.id);
+          }
+          wrap.querySelectorAll(".aw-reg-cb").forEach((cb) => { cb.checked = selectAllEl.checked; });
+          syncSelectedBtn();
+        };
+      }
+      wrap.querySelectorAll(".aw-reg-cb").forEach((cb) => {
+        cb.onchange = () => {
+          if (cb.checked) selectedIds.add(cb.dataset.awCb);
+          else selectedIds.delete(cb.dataset.awCb);
+          syncSelectedBtn();
+        };
+      });
       wrap.querySelectorAll("[data-aw-review]").forEach((b) => {
         b.onclick = () => {
           if (typeof openDocumentReviews === "function") {
@@ -190,6 +257,7 @@
           }
         };
       });
+      syncSelectedBtn();
     };
 
     container.querySelector("#awRegSearch").oninput = paint;
