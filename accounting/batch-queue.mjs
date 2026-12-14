@@ -19,7 +19,7 @@ const BUCKET_META = {
   statutory: { label_tc: "5. 法定公司文件", label_en: "5. Statutory Documents", default_cat: "01_STATUTORY" },
 };
 
-function extractQuickAuditSummary(fileName, rawText, category, bucketKey, structured = null) {
+export function extractQuickAuditSummary(fileName, rawText, category, bucketKey, structured = null) {
   const text = String(rawText || "");
   const s = structured && typeof structured === "object" ? structured : null;
   const defaultCur = String(s?.currency || (/USD/i.test(text) ? "USD" : "HKD")).toUpperCase();

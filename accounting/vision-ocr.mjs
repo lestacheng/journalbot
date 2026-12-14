@@ -2,10 +2,10 @@
 // Tier 1 (Toggleable): Native digital extraction for .pdf (pdftotext), .xlsx, .docx, .csv, .txt
 // Tier 2 (Toggleable): Vision LLM OCR for ALL non-(.pdf/.xlsx/.docx) image formats + scanned PDFs (or ALL PDFs when Tier 1 is disabled)
 // Tier 3 (Toggleable): Local Tesseract OCR fallback when Vision LLM is disabled, unconfigured, or fails
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { createDecipheriv } from "node:crypto";
-import { readFileSync, readdirSync, mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, readdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateRawSync } from "node:zlib";
@@ -164,14 +164,89 @@ async function discoverOpenAiCompatModel(baseUrl, apiKey) {
   return "";
 }
 
+function resolveOpenMausBotActiveModel() {
+  try {
+    const ombDir = process.env.OPENMAUSBOT_DIR || "/data/.openmausbot";
+    const botsPath = join(ombDir, "bots.json");
+    if (!existsSync(botsPath)) return null;
+    const botsRaw = JSON.parse(readFileSync(botsPath, "utf8"));
+    const bots = Array.isArray(botsRaw) ? botsRaw : Object.values(botsRaw || {});
+    let defBotId = "";
+    try {
+      const defCfg = JSON.parse(readFileSync(join(ombDir, "default-bot.json"), "utf8"));
+      defBotId = String(defCfg?.places?.[""] || "");
+    } catch {}
+    const bot =
+      bots.find((b) => defBotId && b?.id === defBotId) ||
+      bots.find((b) => String(b?.name || "").toLowerCase() === "journalbot") ||
+      bots[0];
+    if (!bot) return null;
+    const sel = bot.newThreadModel || bot.modelSelection || null;
+    if (!sel || !sel.instanceId) return null;
+    const instanceId = String(sel.instanceId);
+    const model = String(sel.model || "").trim();
+    if (instanceId === "codex" || instanceId === "chatgpt") {
+      const codexHome = process.env.CODEX_HOME || "/data/.codex";
+      if (existsSync(join(codexHome, "auth.json"))) {
+        return {
+          id: "openmausbot-codex",
+          name: `OpenMausBot (${model || "codex"})`,
+          provider: "codex_cli",
+          model: model || "gpt-6-luna",
+          codexHome,
+        };
+      }
+    }
+    // Check if instanceId points to a custom openai-compat provider in config.json
+    const cfgPath = process.env.OPENMAUSBOT_CONFIG || join(ombDir, "config.json");
+    if (existsSync(cfgPath)) {
+      const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+      const inst = cfg?.instances?.[instanceId];
+      if (inst?.driver === "openai-compat" && inst?.config?.url && inst?.config?.key) {
+        return {
+          id: `openmausbot-${instanceId}`,
+          name: inst.displayName || instanceId,
+          provider: "openai_compatible",
+          baseUrl: String(inst.config.url).replace(/\/+$/, ""),
+          model: model || "",
+          apiKey: String(inst.config.key).trim(),
+        };
+      }
+    }
+  } catch {}
+  return null;
+}
+
 async function resolveVisionPreset(db, preferredPresetId = "") {
   let row = null;
   if (preferredPresetId) {
     row = await db.get("SELECT * FROM ai_presets WHERE id=?", preferredPresetId);
+    if (row && row.secret && row.model && row.base_url) {
+      const apiKey = decryptPresetSecret(row.secret);
+      if (apiKey) {
+        return {
+          id: row.id,
+          name: row.name,
+          provider: String(row.provider || "openai"),
+          baseUrl: String(row.base_url || "").replace(/\/+$/, ""),
+          model: String(row.model || ""),
+          apiKey,
+        };
+      }
+    }
   }
-  if (!row) {
-    row = await db.get("SELECT * FROM ai_presets ORDER BY is_default DESC, name ASC LIMIT 1");
+
+  // Primary default: use the active OpenMausBot-connected LLM (e.g., Codex gpt-6-luna)
+  const ombActive = resolveOpenMausBotActiveModel();
+  if (ombActive) {
+    if (ombActive.provider === "openai_compatible" && !ombActive.model) {
+      ombActive.model = (await discoverOpenAiCompatModel(ombActive.baseUrl, ombActive.apiKey)) || "mimo-v2-omni";
+    }
+    return ombActive;
   }
+
+  // Secondary: default ai_presets row in PostgreSQL
+  row = await db.get("SELECT * FROM ai_presets ORDER BY is_default DESC, name ASC LIMIT 1");
   if (row && row.secret && row.model && row.base_url) {
     const apiKey = decryptPresetSecret(row.secret);
     if (apiKey) {
@@ -185,7 +260,8 @@ async function resolveVisionPreset(db, preferredPresetId = "") {
       };
     }
   }
-  // Fallback: read OpenMausBot's configured openaiCompat provider (/data/.openmausbot/config.json)
+
+  // Tertiary fallback: OpenMausBot config.json openaiCompat
   try {
     const ombPath = process.env.OPENMAUSBOT_CONFIG || "/data/.openmausbot/config.json";
     const cfg = JSON.parse(readFileSync(ombPath, "utf8"));
@@ -208,12 +284,63 @@ async function resolveVisionPreset(db, preferredPresetId = "") {
   return null;
 }
 
+function runCodexVisionCli({ model, codexHome, imgBuf, mimeType, prompt, timeoutMs = 90000 }) {
+  return new Promise((resolve, reject) => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "jb-codex-vocr-"));
+    const ext = mimeType === "image/png" ? "png" : mimeType === "image/webp" ? "webp" : "jpg";
+    const imgPath = join(tmpDir, `page.${ext}`);
+    const outPath = join(tmpDir, "out.txt");
+    writeFileSync(imgPath, imgBuf);
+
+    const args = [
+      "exec",
+      "--ephemeral",
+      "--skip-git-repo-check",
+      "-s", "read-only",
+      "-m", model,
+      "-i", imgPath,
+      "-o", outPath,
+      prompt,
+    ];
+    const child = spawn("codex", args, {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, CODEX_HOME: codexHome || "/data/.codex" },
+    });
+    let stderr = "";
+    child.stderr.on("data", (d) => { stderr = (stderr + d.toString("utf8")).slice(-2000); });
+    const timer = setTimeout(() => {
+      try { child.kill("SIGKILL"); } catch {}
+      try { rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+      reject(new Error(`Codex Vision timeout after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      try { rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+      reject(err);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      let text = "";
+      try {
+        if (existsSync(outPath)) text = readFileSync(outPath, "utf8").trim();
+      } catch {}
+      try { rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+      if (text) return resolve(text);
+      reject(new Error(`Codex Vision exited ${code}: ${stderr.slice(0, 260)}`));
+    });
+  });
+}
+
 /**
  * Call the configured Vision LLM with one base64 image buffer and return transcribed text.
  */
 async function callVisionLlmOnImage(preset, imgBuf, mimeType = "image/jpeg", pageHint = "") {
-  const b64 = imgBuf.toString("base64");
   const prompt = pageHint ? `${VISION_OCR_PROMPT}\n(${pageHint})` : VISION_OCR_PROMPT;
+  if (preset.provider === "codex_cli") {
+    return runCodexVisionCli({ model: preset.model, codexHome: preset.codexHome, imgBuf, mimeType, prompt, timeoutMs: 90000 });
+  }
+  const b64 = imgBuf.toString("base64");
   const timeout = AbortSignal.timeout(75000);
 
   if (preset.provider === "anthropic" || preset.provider === "anthropic_compatible") {
@@ -402,7 +529,7 @@ export async function extractDocumentTextSmart(db, { diskPath, filename = "", mi
               }
             }
             if (parts.length) {
-              return { text: parts.join("\n\n").slice(0, 40000), pages, isScanned: true, ocrUsed: true, engine: `tier2_vision_llm:${preset.model}`, structured: combinedStructured };
+              return { text: parts.join("\n\n").slice(0, 40000), pages, isScanned: true, ocrUsed: true, engine: `${preset.provider === "codex_cli" ? "openmausbot_codex" : "tier2_vision_llm"}:${preset.model}`, structured: combinedStructured };
             }
           }
         } catch (err) { console.warn("[vision-ocr] pdf error:", err?.message || err); }
@@ -439,7 +566,7 @@ export async function extractDocumentTextSmart(db, { diskPath, filename = "", mi
         const out = await callVisionLlmWithRetry(preset, imgBuf, imgMime, `Image document: ${filename}`, 1);
         if (out) {
           const { cleanText, structured } = parseAuditJsonFromVisionText(out);
-          return { text: `--- Image (Vision LLM OCR) ---\n${cleanText}`.slice(0, 40000), pages: 1, isScanned: true, ocrUsed: true, engine: `tier2_vision_llm:${preset.model}`, structured };
+          return { text: `--- Image (Vision LLM OCR) ---\n${cleanText}`.slice(0, 40000), pages: 1, isScanned: true, ocrUsed: true, engine: `${preset.provider === "codex_cli" ? "openmausbot_codex" : "tier2_vision_llm"}:${preset.model}`, structured };
         }
       }
     } catch (err) { console.warn("[vision-ocr] image error:", err?.message || err); }

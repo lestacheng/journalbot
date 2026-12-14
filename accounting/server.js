@@ -28,7 +28,7 @@ import { BankRec } from "./bankrec.js";
 import { BankRules } from "./bankrules.js";
 import { previewBulkBankAutoPost, executeBulkBankAutoPost } from "./bank-autopost.mjs";
 import { buildClientQueryList, buildQueryListXlsx } from "./client-queries.mjs";
-import { BatchQueue } from "./batch-queue.mjs";
+import { BatchQueue, extractQuickAuditSummary } from "./batch-queue.mjs";
 import { getOcrSettings, saveOcrSettings, extractDocumentTextSmart } from "./vision-ocr.mjs";
 import { sendEmail, sendTestEmail } from "./mailer.mjs";
 
@@ -1120,6 +1120,73 @@ createServer(async (req, res) => {
         await logActionAudit(client.id, "bulk_approve_document_reviews", actor, `Bulk approved ${rowsToApprove.length} document review(s)${cleanOnly ? " (clean only)" : ""}`);
       }
       return json(res, 200, { ok: true, approved_count: rowsToApprove.length });
+    }
+    if (path === "/document-register/bulk-delete" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+      const ids = Array.isArray(body.ids) ? body.ids.map(String).filter(Boolean) : [];
+      if (!ids.length) return json(res, 400, { error: "No records selected" });
+      let deleted = 0;
+      for (const id of ids) {
+        const r = await ledger.db.run(
+          "DELETE FROM document_analysis_reviews WHERE id=? AND client_id=?",
+          id, client.id
+        );
+        deleted += Number(r?.changes || 0);
+      }
+      if (deleted) {
+        await logActionAudit(client.id, "bulk_delete_document_reviews", actor, `Deleted ${deleted} document review record(s)`);
+      }
+      return json(res, 200, { ok: true, deleted_count: deleted });
+    }
+    const reanalyzeMatch = path.match(/^\/document-register\/([^/]+)\/reanalyze$/);
+    if (reanalyzeMatch && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const revId = decodeURIComponent(reanalyzeMatch[1]);
+      const rev = await ledger.db.get(
+        "SELECT a.*, f.name AS file_name, f.mime AS file_mime FROM document_analysis_reviews a JOIN client_files f ON f.id=a.file_id WHERE a.id=?",
+        revId
+      );
+      if (!rev) return json(res, 404, { error: "Review record not found" });
+      await assertClientAllowed(req, rev.client_id);
+      const diskPath = join(fileDir, rev.file_id);
+      const ex = await extractDocumentTextSmart(ledger.db, {
+        diskPath,
+        filename: rev.file_name,
+        mime: rev.file_mime,
+        maxPages: 6,
+        forceVision: true,
+        disableTesseract: true,
+      });
+      const rawText = typeof ex === "string" ? ex : String(ex?.text || "");
+      const engine = typeof ex === "object" && ex?.engine ? String(ex.engine) : "";
+      const structured = typeof ex === "object" && ex?.structured ? ex.structured : null;
+      const catToBucket = {
+        "01_STATUTORY": "statutory",
+        "02_BANKING": "bank_cash",
+        "03_REVENUE": "revenue",
+        "04_EXPENSE": "expenses_payroll",
+        "05_PAYROLL": "expenses_payroll",
+        "07_PRIOR_YEAR": "prior_audit_tax",
+      };
+      const cat = rev.category || "03_REVENUE";
+      const bucketKey = catToBucket[cat] || "revenue";
+      const { analysis, needsReview, exceptions, taxFigures } = extractQuickAuditSummary(rev.file_name, rawText, cat, bucketKey, structured);
+      await ledger.db.run(
+        `UPDATE document_analysis_reviews
+         SET analysis=?, needs_review=?, tax_figures=?, exceptions=?, updated_at=NOW()
+         WHERE id=? AND client_id=?`,
+        analysis, needsReview, JSON.stringify(taxFigures), JSON.stringify(exceptions), rev.id, rev.client_id
+      );
+      const updated = await ledger.db.get(
+        "SELECT a.*, f.name AS file_name, f.mime AS file_mime, f.size AS file_size FROM document_analysis_reviews a JOIN client_files f ON f.id=a.file_id WHERE a.id=?",
+        rev.id
+      );
+      return json(res, 200, { ok: true, engine, review: updated });
     }
     if (path === "/document-register" && req.method === "GET") {
       const client = await ledger.getClient(url.searchParams.get("client"));

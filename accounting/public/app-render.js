@@ -804,7 +804,7 @@ async function openDocumentReviews(bannerMsg = '', opts = {}) {
           '<label>Category <select data-review-category><option value="">— Unclassified —</option><option value="01_STATUTORY">01_STATUTORY (法定文件)</option><option value="02_BANKING">02_BANKING (銀行月結單)</option><option value="02_LOAN">02_LOAN (貸款與融資)</option><option value="03_REVENUE">03_REVENUE (收入證明)</option><option value="04_EXPENSE">04_EXPENSE (採購與開支)</option><option value="05_PAYROLL">05_PAYROLL (人工與強積金)</option><option value="06_FIXED_ASSET">06_FIXED_ASSET (固定資產)</option><option value="07_PRIOR_YEAR">07_PRIOR_YEAR (過往基準/報稅)</option></select></label>' +
           '<label>Ref ID <input data-review-ref-id placeholder="07_PRIOR_YEAR_20260331_..."></label>' +
           '<label style="display:flex;align-items:center;gap:6px;padding-top:20px;color:var(--ink)"><input type="checkbox" data-review-needs-review style="width:auto;margin:0"> Flag [NEEDS_REVIEW]</label></div>' +
-          '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;margin-bottom:4px"><span style="font-size:12px;color:var(--muted);font-weight:500">Reviewed analysis</span><button type="button" class="btn small" data-toggle-raw-md>Edit text</button></div>' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;margin-bottom:4px"><span style="font-size:12px;color:var(--muted);font-weight:500">Reviewed analysis</span><div style="display:flex;gap:6px;align-items:center"><button type="button" class="btn small primary" data-review-ai-reanalyze>' + esc(language === 'en' ? '✨ AI Analysis' : '✨ AI 分析') + '</button><button type="button" class="btn small" data-toggle-raw-md>Edit text</button></div></div>' +
           '<div class="approved-analysis-box" data-review-preview></div>' +
           '<textarea data-review-text rows="10" style="display:none"></textarea></div>' +
           '<div class="review-section"><h3>2. Extracted Tax &amp; Audit Figures</h3><div data-tax-figures></div><button type="button" class="btn small" data-add-figure>+ Add figure</button></div>' +
@@ -837,6 +837,39 @@ async function openDocumentReviews(bannerMsg = '', opts = {}) {
             previewBox.style.display = editing ? 'none' : 'block';
             toggleBtn.textContent = editing ? 'Preview formatted' : 'Edit text';
             if (!editing) renderPreview();
+          };
+        }
+        const aiReanalyzeBtn=detail.querySelector('[data-review-ai-reanalyze]');
+        if (aiReanalyzeBtn) {
+          aiReanalyzeBtn.onclick=async ()=>{
+            const origTxt = aiReanalyzeBtn.textContent;
+            aiReanalyzeBtn.disabled = true;
+            aiReanalyzeBtn.textContent = language === 'en' ? '⏳ Analysing…' : '⏳ AI 識別中…';
+            const msgEl = detail.querySelector('[data-review-message]');
+            if (msgEl) msgEl.textContent = language === 'en' ? 'Running Vision LLM OCR on attached file…' : '正在使用 OpenMausBot Vision LLM 重新識別附件…';
+            try {
+              const r = await fetch('/books/document-register/' + encodeURIComponent(item.id) + '/reanalyze', { method: 'POST' });
+              const d = await r.json();
+              if (!r.ok || !d.review) throw new Error(d.error || 'AI analysis failed');
+              item.analysis = d.review.analysis || '';
+              item.tax_figures = d.review.tax_figures || '[]';
+              item.exceptions = d.review.exceptions || '[]';
+              item.needs_review = d.review.needs_review;
+              textarea.value = item.analysis;
+              renderPreview();
+              detail.querySelector('[data-review-needs-review]').checked = Boolean(item.needs_review);
+              figures.innerHTML = '';
+              parseArray(item.tax_figures).forEach(row => addRow(figures, fieldSets.figures, row));
+              exceptions.innerHTML = '';
+              parseArray(item.exceptions).forEach(row => addRow(exceptions, fieldSets.exceptions, row));
+              if (msgEl) msgEl.textContent = (language === 'en' ? '✅ AI analysis updated' : '✅ 已完成 Vision LLM 分析並更新數字') + (d.engine ? ' (' + d.engine + ')' : '');
+              if (typeof render === 'function') render();
+            } catch (e) {
+              if (msgEl) msgEl.textContent = e.message || String(e);
+            } finally {
+              aiReanalyzeBtn.disabled = false;
+              aiReanalyzeBtn.textContent = origTxt;
+            }
           };
         }
         const fieldSets={figures:[['label','Figure'],['amount','Amount'],['currency','Currency'],['period','Period'],['source','Source and page']],exceptions:[['description','Exception'],['source','Source and page'],['resolution','Resolution or follow-up']]};
