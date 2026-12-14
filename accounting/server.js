@@ -128,6 +128,38 @@ const batchQueue = new BatchQueue({
   },
 });
 
+async function ensureSubfolderChain(db, clientId, rootFolderId, rawSubpath) {
+  const parts = String(rawSubpath || "")
+    .replace(/\\/g, "/")
+    .split("/")
+    .map((s) => s.replace(/[\x00-\x1f]/g, "").trim())
+    .filter((s) => s && s !== "." && s !== "..")
+    .slice(0, 8);
+  let currentId = rootFolderId || null;
+  let currentName = "";
+  for (const seg of parts) {
+    const clean = seg.slice(0, 120);
+    const existing = await db.get(
+      `SELECT id, name FROM file_folders
+       WHERE client_id IS NOT DISTINCT FROM ? AND parent_id IS NOT DISTINCT FROM ? AND name=? LIMIT 1`,
+      clientId ?? null, currentId, clean
+    );
+    if (existing) {
+      currentId = existing.id;
+      currentName = existing.name;
+    } else {
+      const nid = randomUUID();
+      await db.run(
+        "INSERT INTO file_folders(id, name, parent_id, client_id) VALUES(?, ?, ?, ?)",
+        nid, clean, currentId, clientId ?? null
+      );
+      currentId = nid;
+      currentName = clean;
+    }
+  }
+  return { id: currentId, name: currentName, subpath: parts.join("/") };
+}
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = []; let size = 0;
@@ -721,18 +753,25 @@ createServer(async (req, res) => {
         const dup = await ledger.db.get("SELECT id, name, size, folder_id FROM client_files WHERE client_id=? AND sha256=? LIMIT 1", clientId, sha256);
         if (dup) return json(res, 200, { id: dup.id, name: dup.name, size: dup.size, client_id: clientId, source: "portal", duplicate: true });
       }
+      const subpath = String(url.searchParams.get("subpath") || "").trim();
+      let targetFolderId = folderId;
+      if (subpath) {
+        const leaf = await ensureSubfolderChain(ledger.db, clientId, folderId, subpath);
+        targetFolderId = leaf.id;
+      }
       const id = randomUUID(), mime = String(req.headers["content-type"] || "application/octet-stream").slice(0, 100), source = url.searchParams.get("source") === "whatsapp" ? "whatsapp" : "portal";
       const contactId = source === "whatsapp" ? url.searchParams.get("contact") : null;
       if (contactId && !(await ledger.db.get("SELECT id FROM whatsapp_contacts WHERE id=?", contactId))) return json(res, 400, { error: "Unknown contact" });
       writeFileSync(join(fileDir, id), buf, { mode: 0o600 });
-      try { await ledger.db.run("INSERT INTO client_files(id,client_id,name,mime,size,source,contact_id,folder_id,sha256) VALUES(?,?,?,?,?,?,?,?,?)", id, clientId, name, mime, size, source, contactId || null, folderId, sha256); }
+      try { await ledger.db.run("INSERT INTO client_files(id,client_id,name,mime,size,source,contact_id,folder_id,sha256) VALUES(?,?,?,?,?,?,?,?,?)", id, clientId, name, mime, size, source, contactId || null, targetFolderId, sha256); }
       catch (error) { unlinkSync(join(fileDir, id)); throw error; }
-      return json(res, 201, { id, name, size, client_id: clientId, source, sha256 });
+      return json(res, 201, { id, name, size, client_id: clientId, folder_id: targetFolderId, subpath, source, sha256 });
     }
     if (path === "/files/smart-upload" && req.method === "POST") {
       const client = await ledger.getClient(url.searchParams.get("client"));
       await assertClientAllowed(req, client.id);
       const forcedBucket = String(url.searchParams.get("bucket") || "").trim();
+      const subpath = String(url.searchParams.get("subpath") || "").trim();
       const name = String(url.searchParams.get("name") || "file").replace(/[\\/\x00-\x1f]/g, "_").slice(0, 180);
       const chunks = []; let size = 0;
       for await (const chunk of req) { size += chunk.length; if (size > 20 * 1024 * 1024) return json(res, 413, { error: "File exceeds 20 MB" }); chunks.push(chunk); }
@@ -819,19 +858,26 @@ createServer(async (req, res) => {
         }
       }
 
-      // Ensure client category folder exists in file_folders (same hierarchy as Files module)
+      // Ensure client category folder (and any dropped subfolder chain) exists in file_folders
       const folderMeta = BUCKET_FOLDERS[bucketKey] || BUCKET_FOLDERS.expenses_payroll;
-      let folderRow = await ledger.db.get("SELECT id, name FROM file_folders WHERE client_id=? AND name=?", client.id, folderMeta.folder);
+      let folderRow = await ledger.db.get("SELECT id, name FROM file_folders WHERE client_id=? AND parent_id IS NULL AND name=?", client.id, folderMeta.folder);
       if (!folderRow) {
         const fid = randomUUID();
         await ledger.db.run("INSERT INTO file_folders(id, name, parent_id, client_id) VALUES(?, ?, NULL, ?)", fid, folderMeta.folder, client.id);
         folderRow = { id: fid, name: folderMeta.folder };
       }
+      let targetFolderId = folderRow.id;
+      let cleanSubpath = "";
+      if (subpath) {
+        const leaf = await ensureSubfolderChain(ledger.db, client.id, folderRow.id, subpath);
+        targetFolderId = leaf.id;
+        cleanSubpath = leaf.subpath;
+      }
 
       try {
         await ledger.db.run(
           "INSERT INTO client_files(id,client_id,name,mime,size,source,contact_id,folder_id,sha256) VALUES(?,?,?,?,?,'portal',NULL,?,?)",
-          id, client.id, name, mime, size, folderRow.id, sha256
+          id, client.id, name, mime, size, targetFolderId, sha256
         );
       } catch (error) {
         unlinkSync(diskPath);
@@ -840,7 +886,7 @@ createServer(async (req, res) => {
 
       const orgRow = await ledger.db.get("SELECT financial_year_end FROM org_settings WHERE client_id=?", client.id);
       const { fy_start, fy_end } = resolveFyRange("", orgRow?.financial_year_end || "03-31");
-      const fyScope = checkFileFyScope({ filename: name, fyStart: fy_start, fyEnd: fy_end, bucketKey });
+      const fyScope = checkFileFyScope({ filename: cleanSubpath ? `${cleanSubpath}/${name}` : name, fyStart: fy_start, fyEnd: fy_end, bucketKey });
 
       return json(res, 201, {
         ok: true,
@@ -850,8 +896,9 @@ createServer(async (req, res) => {
         client_id: client.id,
         bucket_key: bucketKey,
         doc_category: docCategory,
-        folder_id: folderRow.id,
-        folder_name: folderRow.name,
+        folder_id: targetFolderId,
+        folder_name: cleanSubpath ? `${folderRow.name}/${cleanSubpath}` : folderRow.name,
+        subpath: cleanSubpath,
         reason,
         out_of_fy: !fyScope.in_scope,
         detected_ym: fyScope.detected_ym || "",

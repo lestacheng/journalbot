@@ -973,16 +973,22 @@ document.getElementById('main').addEventListener('click', async ev => {
 });
 document.getElementById('main').addEventListener('input', ev => { if (ev.target.id !== 'fileSearch') return; const query=ev.target.value.trim().toLocaleLowerCase(); document.querySelectorAll('.files-main tbody tr').forEach(row => { row.hidden=!row.textContent.toLocaleLowerCase().includes(query); }); });
 async function uploadFilesToSelectedFolder(files, input = null) {
-  const selectedFiles = Array.from(files || []);
-  if (!selectedFiles.length) return;
+  const rawList = Array.from(files || []);
+  const selectedItems = rawList.map((item) => {
+    if (item && item.file instanceof File) return { file: item.file, subpath: String(item.subpath || "") };
+    const rel = String(item?.webkitRelativePath || "");
+    const parts = rel ? rel.split("/").slice(0, -1).filter(Boolean) : [];
+    return { file: item, subpath: parts.join("/") };
+  }).filter((x) => x.file instanceof File);
+  if (!selectedItems.length) return;
   const uploadButton = input?.closest('label');
   if (input) input.disabled = true;
   if (uploadButton) uploadButton.style.opacity = '.6';
   let uploaded = 0, failures = [];
-  for (const file of selectedFiles) {
+  for (const { file, subpath } of selectedItems) {
     if (file.size > 20 * 1024 * 1024) { failures.push(`${file.name}: exceeds 20 MB`); continue; }
     try {
-      const isZip = /\.zip$/i.test(file.name);
+      const isZip = !subpath && /\.zip$/i.test(file.name);
       const unzip = isZip && confirm(`Unzip “${file.name}” and create a new folder for its contents? Choose OK to extract, or Cancel to upload the ZIP file as-is.`);
       if (unzip) {
         const params = new URLSearchParams({name:file.name});
@@ -994,11 +1000,12 @@ async function uploadFilesToSelectedFolder(files, input = null) {
         const params = new URLSearchParams({name:file.name});
         if (String(fileFolder).startsWith('folder:')) params.set('folder',fileFolder.slice(7));
         else params.set('client',fileFolder);
+        if (subpath) params.set('subpath', subpath);
         const response = await fetch('/books/files?' + params,{method:'POST',headers:{'content-type':file.type || 'application/octet-stream'},body:file});
         if (!response.ok) throw new Error((await response.json()).error || 'Upload failed');
       }
       uploaded++;
-    } catch (error) { failures.push(`${file.name}: ${error.message}`); }
+    } catch (error) { failures.push(`${subpath ? subpath + '/' : ''}${file.name}: ${error.message}`); }
   }
   if (failures.length) showNotice(`${uploaded} uploaded. ${failures.join('; ')}`, false);
   else showNotice(`${uploaded} ${uploaded === 1 ? 'file' : 'files'} uploaded`, true);
@@ -1030,7 +1037,7 @@ const fileDropRoot = document.getElementById('main');
 fileDropRoot.addEventListener('dragenter', ev => { if (!ev.target.closest?.('.files-browser') || !ev.dataTransfer?.types?.includes('Files')) return; ev.preventDefault(); document.querySelector('.files-browser')?.classList.add('is-file-dragging'); });
 fileDropRoot.addEventListener('dragover', ev => { if (!ev.target.closest?.('.files-browser') || !ev.dataTransfer?.types?.includes('Files')) return; ev.preventDefault(); if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy'; });
 fileDropRoot.addEventListener('dragleave', ev => { const browser = document.querySelector('.files-browser'); if (browser && !browser.contains(ev.relatedTarget)) browser.classList.remove('is-file-dragging'); });
-fileDropRoot.addEventListener('drop', async ev => { if (!ev.target.closest?.('.files-browser') || !ev.dataTransfer?.files?.length) return; ev.preventDefault(); document.querySelector('.files-browser')?.classList.remove('is-file-dragging'); await uploadFilesToSelectedFolder(ev.dataTransfer.files); });
+fileDropRoot.addEventListener('drop', async ev => { if (!ev.target.closest?.('.files-browser') || (!ev.dataTransfer?.files?.length && !ev.dataTransfer?.items?.length)) return; ev.preventDefault(); document.querySelector('.files-browser')?.classList.remove('is-file-dragging'); const dropped = typeof window.jbExtractDroppedFiles === 'function' ? await window.jbExtractDroppedFiles(ev.dataTransfer) : ev.dataTransfer.files; await uploadFilesToSelectedFolder(dropped); });
 document.getElementById("main").addEventListener("click", (ev) => {
   const b = ev.target.closest("[data-client-select]"); if (!b) return;
   $("client").value = b.dataset.clientSelect;

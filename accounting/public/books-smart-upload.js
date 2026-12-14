@@ -14,6 +14,73 @@
     { key: "statutory", tc: "法定公司文件", en: "Statutory Documents", sub_tc: "BR、CI、NAR1、董事股東名單", sub_en: "BR, CI, NAR1, directors list" },
   ];
 
+  const IGNORED_OS_FILES = new Set([".ds_store", "thumbs.db", "desktop.ini"]);
+  function isIgnoredOsFile(name) {
+    const lower = String(name || "").toLowerCase();
+    return !lower || IGNORED_OS_FILES.has(lower) || lower.startsWith("._") || lower === "__macosx";
+  }
+
+  function readAllDirEntries(dirReader) {
+    return new Promise((resolve) => {
+      const all = [];
+      const readBatch = () => {
+        dirReader.readEntries(
+          (batch) => {
+            if (!batch || !batch.length) return resolve(all);
+            all.push(...batch);
+            readBatch();
+          },
+          () => resolve(all)
+        );
+      };
+      readBatch();
+    });
+  }
+
+  async function traverseEntry(entry, prefixPath, out) {
+    if (!entry || isIgnoredOsFile(entry.name)) return;
+    if (entry.isFile) {
+      const file = await new Promise((resolve) => entry.file(resolve, () => resolve(null)));
+      if (file && !isIgnoredOsFile(file.name)) {
+        out.push({ file, subpath: prefixPath });
+      }
+      return;
+    }
+    if (entry.isDirectory) {
+      const nextPrefix = prefixPath ? `${prefixPath}/${entry.name}` : entry.name;
+      const children = await readAllDirEntries(entry.createReader());
+      for (const child of children) {
+        await traverseEntry(child, nextPrefix, out);
+      }
+    }
+  }
+
+  async function extractDroppedFiles(dataTransfer) {
+    const out = [];
+    const items = dataTransfer?.items ? [...dataTransfer.items] : [];
+    const entries = items
+      .map((it) => (typeof it.webkitGetAsEntry === "function" ? it.webkitGetAsEntry() : null))
+      .filter(Boolean);
+    if (entries.length) {
+      for (const entry of entries) {
+        await traverseEntry(entry, "", out);
+      }
+      return out;
+    }
+    const rawFiles = dataTransfer?.files ? [...dataTransfer.files] : [];
+    for (const f of rawFiles) {
+      if (isIgnoredOsFile(f.name)) continue;
+      // Skip 0-byte directory stubs if browser didn't expose webkitGetAsEntry
+      if (f.size === 0 && !f.type && !/\.[a-z0-9]{1,6}$/i.test(f.name)) continue;
+      const rel = String(f.webkitRelativePath || "");
+      const parts = rel ? rel.split("/").slice(0, -1).filter(Boolean) : [];
+      out.push({ file: f, subpath: parts.join("/") });
+    }
+    return out;
+  }
+
+  window.jbExtractDroppedFiles = extractDroppedFiles;
+
   function ensureSmartUploadStyles() {
     if (document.getElementById("jb-su-styles")) return;
     const st = document.createElement("style");
@@ -196,11 +263,17 @@
               <div class="jb-su-drop" id="jbSuDropZone">
                 <div style="font-size:26px;margin-bottom:6px">📂</div>
                 <div class="jb-su-drop-title">${esc(modeTitle)}</div>
-                <div class="jb-su-drop-sub">${esc(L("支援拖放多個 PDF、PNG/JPG、Excel (.xlsx) 或 CSV 檔案（單檔上限 20 MB）", "Drag & drop multiple PDF, PNG/JPG, Excel (.xlsx), or CSV files (max 20 MB each)"))}</div>
-                <label class="btn primary small" style="cursor:pointer;margin:0">
-                  ${esc(L("選擇檔案上載", "Browse Files"))}
-                  <input type="file" id="jbSuFileInput" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.csv,.txt" hidden>
-                </label>
+                <div class="jb-su-drop-sub">${esc(L("支援拖放多個檔案或整個資料夾（保留原資料夾結構，單檔上限 20 MB）", "Drag & drop files or entire folders (preserves subfolder structure, max 20 MB per file)"))}</div>
+                <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+                  <label class="btn primary small" style="cursor:pointer;margin:0">
+                    ${esc(L("選擇檔案上載", "Browse Files"))}
+                    <input type="file" id="jbSuFileInput" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.csv,.txt" hidden>
+                  </label>
+                  <label class="btn small" style="cursor:pointer;margin:0">
+                    ${esc(L("📁 選擇資料夾", "📁 Upload Folder"))}
+                    <input type="file" id="jbSuFolderInput" webkitdirectory multiple hidden>
+                  </label>
+                </div>
               </div>
 
               <div>
@@ -226,6 +299,7 @@
                                     ${f.out_of_fy
                                       ? `<span class="ios-badge" style="background:#f1f5f9;color:#475569;">${esc(L(`非本年度${f.detected_ym ? ` (${f.detected_ym})` : ""} · 不納入審計`, `Out of FY${f.detected_ym ? ` (${f.detected_ym})` : ""} · Skipped`))}</span>`
                                       : `<span class="ios-badge" style="${f.review_status === "approved" ? "background:#dcfce7;color:#15803d;" : ""}">${esc(f.review_status === "approved" ? L("已批核", "Approved") : f.review_status === "reviewed" ? L("已覆核", "Reviewed") : L("已上載", "Uploaded"))}</span>`}
+                                    ${f.subpath ? `<span class="ios-badge" style="background:#eff6ff;color:#1d4ed8;">📁 ${esc(f.subpath)}</span>` : ""}
                                     ${f.category ? `<span>${esc(f.category)}</span>` : ""}
                                     <button type="button" class="jb-su-file-btn" style="font-size:11.5px;font-weight:500;color:var(--accent,#2563eb)" data-su-preview-id="${esc(f.file_id)}" data-su-preview-name="${esc(f.name)}">${esc(L("檢視檔案", "View"))}</button>
                                   </div>
@@ -346,21 +420,32 @@
         };
       });
 
-      const handleFiles = async (fileList) => {
-        const files = [...(fileList || [])];
-        if (!files.length) return;
+      const handleFiles = async (inputList) => {
+        const normalized = [];
+        for (const item of [...(inputList || [])]) {
+          if (item && item.file instanceof File) {
+            if (!isIgnoredOsFile(item.file.name)) normalized.push({ file: item.file, subpath: String(item.subpath || "") });
+          } else if (item instanceof File) {
+            if (isIgnoredOsFile(item.name)) continue;
+            const rel = String(item.webkitRelativePath || "");
+            const parts = rel ? rel.split("/").slice(0, -1).filter(Boolean) : [];
+            normalized.push({ file: item, subpath: parts.join("/") });
+          }
+        }
+        if (!normalized.length) return;
         const startIdx = uploadedItems.length;
-        for (const f of files) {
-          uploadedItems.push({ name: f.name, state: "uploading", bucket_key: "", reason: "", folder_name: "", id: "" });
+        for (const { file: f, subpath } of normalized) {
+          uploadedItems.push({ name: subpath ? `${subpath}/${f.name}` : f.name, state: "uploading", bucket_key: "", reason: "", folder_name: "", id: "" });
         }
         render();
 
-        for (let i = 0; i < files.length; i++) {
-          const f = files[i];
+        for (let i = 0; i < normalized.length; i++) {
+          const { file: f, subpath } = normalized[i];
           const slot = uploadedItems[startIdx + i];
           try {
             const qs = new URLSearchParams({ client: String(client), name: f.name });
             if (selectedMode !== "auto") qs.set("bucket", selectedMode);
+            if (subpath) qs.set("subpath", subpath);
             const r = await fetch("/books/files/smart-upload?" + qs.toString(), {
               method: "POST",
               headers: { "content-type": f.type || "application/octet-stream" },
@@ -384,6 +469,7 @@
               bucketFiles[d.bucket_key].unshift({
                 file_id: d.id,
                 name: d.name,
+                subpath: d.subpath || subpath || "",
                 category: d.doc_category || "",
                 review_status: "unanalysed",
                 out_of_fy: Boolean(d.out_of_fy),
@@ -403,13 +489,16 @@
 
       const dz = overlay.querySelector("#jbSuDropZone");
       const fi = overlay.querySelector("#jbSuFileInput");
+      const fdi = overlay.querySelector("#jbSuFolderInput");
       fi?.addEventListener("change", (ev) => handleFiles(ev.target.files));
+      fdi?.addEventListener("change", (ev) => handleFiles(ev.target.files));
       dz?.addEventListener("dragover", (ev) => { ev.preventDefault(); dz.classList.add("over"); });
       dz?.addEventListener("dragleave", () => dz.classList.remove("over"));
-      dz?.addEventListener("drop", (ev) => {
+      dz?.addEventListener("drop", async (ev) => {
         ev.preventDefault();
         dz.classList.remove("over");
-        handleFiles(ev.dataTransfer?.files);
+        const dropped = await extractDroppedFiles(ev.dataTransfer);
+        handleFiles(dropped);
       });
 
       overlay.querySelectorAll(".jb-su-recat").forEach((sel) => {

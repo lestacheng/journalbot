@@ -526,8 +526,8 @@ export async function computePbcChecklist(ledger, { clientId, fyEndParam, forceR
   let cachedScans = parseJson(eng?.bank_scans_json, []);
   if (!Array.isArray(cachedScans)) cachedScans = [];
 
-  // Load client files & document analysis reviews
-  const [files, reviews, bankLines, draftJournals, openingEntries, invoicesCountRow, billsCountRow] = await Promise.all([
+  // Load client files, folders & document analysis reviews
+  const [files, folders, reviews, bankLines, draftJournals, openingEntries, invoicesCountRow, billsCountRow] = await Promise.all([
     db.all(
       `SELECT f.id, f.name, f.mime, f.size, f.source, f.folder_id, ff.name AS folder_name, f.created_at
        FROM client_files f
@@ -535,6 +535,7 @@ export async function computePbcChecklist(ledger, { clientId, fyEndParam, forceR
        WHERE f.client_id=? ORDER BY f.created_at DESC`,
       client.id
     ),
+    db.all("SELECT id, name, parent_id FROM file_folders WHERE client_id=?", client.id),
     db.all("SELECT * FROM document_analysis_reviews WHERE client_id=? ORDER BY created_at DESC", client.id),
     db.all(
       `SELECT l.id, l.date, l.money_in, l.money_out, l.description,
@@ -560,6 +561,18 @@ export async function computePbcChecklist(ledger, { clientId, fyEndParam, forceR
     db.get("SELECT COUNT(*) AS cnt FROM documents WHERE client_id=? AND kind='invoice' AND status='issued' AND date >= ? AND date <= ?", client.id, fy_start, fy_end),
     db.get("SELECT COUNT(*) AS cnt FROM documents WHERE client_id=? AND kind='bill' AND status='issued' AND date >= ? AND date <= ?", client.id, fy_start, fy_end),
   ]);
+
+  const folderById = new Map(folders.map((fo) => [fo.id, fo]));
+  const resolveFolderChain = (folderId) => {
+    const names = [];
+    let cur = folderId ? folderById.get(folderId) : null;
+    let guard = 0;
+    while (cur && guard++ < 12) {
+      names.unshift(cur.name);
+      cur = cur.parent_id ? folderById.get(cur.parent_id) : null;
+    }
+    return { rootName: names[0] || "", subpath: names.length > 1 ? names.slice(1).join("/") : "", fullPath: names.join("/") };
+  };
 
   const reviewByFile = new Map();
   for (const r of reviews) {
@@ -607,12 +620,13 @@ export async function computePbcChecklist(ledger, { clientId, fyEndParam, forceR
     for (const f of files) {
       const rev = reviewByFile.get(f.id);
       const revBucket = rev?.category ? CAT_TO_BUCKET[rev.category] : null;
-      const folderBucket = f.folder_name ? inferBucketFromFilename(f.folder_name) : null;
+      const chain = resolveFolderChain(f.folder_id);
+      const folderBucket = chain.rootName ? inferBucketFromFilename(chain.rootName) : (f.folder_name ? inferBucketFromFilename(f.folder_name) : null);
       const inferred = revBucket || folderBucket || inferBucketFromFilename(f.name);
       if (inferred === b.key) {
         const sc = scanByFile.get(f.id);
         const scope = checkFileFyScope({
-          filename: f.name,
+          filename: chain.subpath ? `${chain.subpath}/${f.name}` : f.name,
           detectedYm: sc?.ym || "",
           fyStart: fy_start,
           fyEnd: fy_end,
@@ -622,6 +636,7 @@ export async function computePbcChecklist(ledger, { clientId, fyEndParam, forceR
         matchedFiles.push({
           file_id: f.id,
           name: f.name,
+          subpath: chain.subpath,
           category: rev?.category || "",
           review_id: rev?.id || null,
           review_status: rev?.status || "unanalysed",
