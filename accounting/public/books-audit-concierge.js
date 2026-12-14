@@ -17,28 +17,30 @@
     st.textContent = `
       @keyframes jbFadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
       @keyframes jbDotPulse { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
-      .jb-con-card { width: 100%; margin-top: 16px; background: var(--card, #fff); border: 1px solid var(--border, #e5e7eb); border-radius: 18px; padding: 16px 18px; box-shadow: 0 6px 24px rgba(15,23,42,.05); text-align: left; }
-      .jb-con-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--border, #eef2f6); }
-      .jb-con-title { font-size: 14.5px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
-      .jb-con-stepper { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-bottom: 14px; }
+      .jb-con-card { width: 100%; background: var(--card, #fff); border: 1px solid var(--line, #e5e7eb); border-radius: 22px; padding: 16px 18px 18px; box-shadow: 0 12px 36px rgba(15,23,42,.08); text-align: left; box-sizing: border-box; }
+      .jb-con-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid color-mix(in srgb, var(--line, #e5e7eb) 70%, transparent); }
+      .jb-con-title { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+      .jb-con-stepper { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; margin-bottom: 14px; }
       @media (max-width: 680px) { .jb-con-stepper { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-      .jb-con-step { padding: 6px 8px; border-radius: 10px; border: 1px solid var(--border, #e5e7eb); background: var(--bg-subtle, #f8fafc); font-size: 11.5px; font-weight: 600; display: flex; align-items: center; gap: 5px; color: var(--muted, #64748b); }
-      .jb-con-step.done { border-color: #86efac; background: #f0fdf4; color: #15803d; }
-      .jb-con-step.active { border-color: #93c5fd; background: #eff6ff; color: #1d4ed8; }
+      .jb-con-step { padding: 5px 7px; border-radius: 999px; border: 1px solid var(--line, #e5e7eb); background: transparent; font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 4px; color: var(--muted, #64748b); white-space: nowrap; }
+      .jb-con-step.done { border-color: #bbf7d0; background: #f0fdf4; color: #15803d; }
+      .jb-con-step.active { border-color: #bfdbfe; background: #eff6ff; color: #1d4ed8; }
 
-      .jb-con-feed { display: flex; flex-direction: column; gap: 12px; }
-      .jb-con-turn { display: flex; gap: 10px; align-items: flex-start; animation: jbFadeUp .22s ease; }
+      .jb-con-ts { text-align: center; font-size: 11.5px; color: var(--muted, #8b95a5); margin: 2px 0 6px; }
+      .jb-con-feed { display: flex; flex-direction: column; gap: 10px; }
+      .jb-con-turn { display: flex; align-items: flex-end; animation: jbFadeUp .2s ease; }
+      .jb-con-turn.ai { justify-content: flex-start; }
       .jb-con-turn.user { justify-content: flex-end; }
-      .jb-con-av { width: 30px; height: 30px; border-radius: 999px; background: var(--accent, #168351); color: #fff; font-size: 11.5px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 2px; }
-      .jb-con-bubble { max-width: 88%; padding: 11px 14px; border-radius: 15px; font-size: 13.5px; line-height: 1.55; color: var(--fg, #0f172a); background: var(--bg-subtle, #f4f7f9); border: 1px solid var(--border, #e5e7eb); }
-      .jb-con-turn.ai .jb-con-bubble { border-top-left-radius: 4px; }
-      .jb-con-turn.user .jb-con-bubble { background: var(--accent, #168351); color: #fff; border-color: transparent; border-top-right-radius: 4px; }
-      .jb-con-buckets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
-      .jb-con-chip { font-size: 11.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; display: inline-flex; align-items: center; gap: 4px; }
+      .jb-con-bubble { max-width: 84%; padding: 10px 15px; border-radius: 18px; font-size: 13.5px; line-height: 1.52; }
+      .jb-con-turn.ai .jb-con-bubble { background: #f1f2f4; color: #1f2329; border-bottom-left-radius: 6px; }
+      [data-theme="dark"] .jb-con-turn.ai .jb-con-bubble { background: #2a2d33; color: #eef1f5; }
+      .jb-con-turn.user .jb-con-bubble { background: #636973; color: #ffffff; border-bottom-right-radius: 6px; }
+      .jb-con-buckets { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
+      .jb-con-chip { font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px; display: inline-flex; align-items: center; gap: 4px; }
       .jb-con-chip.ok { background: #dcfce7; color: #15803d; }
       .jb-con-chip.warn { background: #fef3c7; color: #b45309; }
       .jb-con-chip.bad { background: #fee2e2; color: #b91c1c; }
-      .jb-con-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+      .jb-con-acts { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; margin-top: 10px; }
       .jb-con-dots span { display: inline-block; width: 6px; height: 6px; border-radius: 999px; background: currentColor; margin-right: 4px; animation: jbDotPulse 1.1s infinite; }
       .jb-con-dots span:nth-child(2) { animation-delay: .18s; }
       .jb-con-dots span:nth-child(3) { animation-delay: .36s; }
@@ -59,7 +61,7 @@
   async function mountAuditConcierge({ container, client, onAskAi }) {
     if (!container || !client) return;
     ensureConciergeStyles();
-    container.innerHTML = `<div class="jb-con-card"><div class="jb-con-turn ai"><div class="jb-con-av">JB</div><div class="jb-con-bubble"><span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(L("正在為您檢查審計資料進度…", "Checking your audit progress…"))}</div></div></div>`;
+    container.innerHTML = `<div class="jb-con-card"><div class="jb-con-turn ai"><div class="jb-con-bubble"><span class="jb-con-dots"><span></span><span></span><span></span></span> ${esc(L("正在為您檢查審計資料進度…", "Checking your audit progress…"))}</div></div></div>`;
 
     let state;
     try {
@@ -123,10 +125,12 @@
     };
 
     const m0 = computeMetrics(state);
+    const nowTime = new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
     container.innerHTML = `
       <div class="jb-con-card">
         <div class="jb-con-head" id="jbConHeaderSlot"></div>
         <div class="jb-con-stepper" id="jbConStepperSlot"></div>
+        <div class="jb-con-ts">${esc(L("今天 ", "Today ") + nowTime)}</div>
         <div class="jb-con-feed" id="jbConFeed"></div>
       </div>
     `;
@@ -136,9 +140,7 @@
     const appendTurn = (role, html) => {
       const el = document.createElement("div");
       el.className = `jb-con-turn ${role}`;
-      el.innerHTML = role === "ai"
-        ? `<div class="jb-con-av">JB</div><div class="jb-con-bubble">${html}</div>`
-        : `<div class="jb-con-bubble">${html}</div>`;
+      el.innerHTML = `<div class="jb-con-bubble">${html}</div>`;
       feed.appendChild(el);
       return el;
     };

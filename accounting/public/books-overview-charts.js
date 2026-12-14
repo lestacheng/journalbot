@@ -70,6 +70,10 @@
       .ov-chat-logo { width:52px; height:52px; border-radius:16px; background:var(--accent,#0b72b9); color:#fff; display:inline-flex; align-items:center; justify-content:center; font-size:20px; font-weight:800; letter-spacing:-.03em; margin-bottom:14px; box-shadow:0 10px 24px color-mix(in srgb,var(--accent,#0b72b9) 28%,transparent); }
       .ov-chat-hero h1 { margin:0; font-size:32px; font-weight:700; letter-spacing:-.03em; color:var(--ink); }
       .ov-chat-hero p { margin:8px 0 0; font-size:14px; color:var(--muted); }
+      .ov-chat-mode-bar { width:min(720px,100%); display:flex; justify-content:flex-start; align-items:center; gap:8px; margin-bottom:10px; }
+      .ov-concierge-btn { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line); background:var(--card,#fff); color:var(--ink); border-radius:999px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; box-shadow:0 2px 8px rgba(15,23,42,.05); transition:border-color .15s, background .15s, color .15s; }
+      .ov-concierge-btn:hover { border-color:var(--accent,#0b72b9); color:var(--accent,#0b72b9); }
+      .ov-concierge-btn.active { background:var(--accent,#0b72b9); color:#fff; border-color:var(--accent,#0b72b9); }
       .ov-composer { width:min(720px,100%); background:var(--card,#fff); border:1px solid var(--line); border-radius:22px; padding:14px 16px 12px; box-shadow:0 12px 36px rgba(15,23,42,.08); transition:border-color .15s, box-shadow .15s; }
       .ov-composer:focus-within { border-color:var(--accent,#0b72b9); box-shadow:0 12px 36px rgba(15,23,42,.1), 0 0 0 3px color-mix(in srgb,var(--accent,#0b72b9) 14%,transparent); }
       .ov-composer textarea { width:100%; min-height:52px; max-height:200px; border:0; outline:0; resize:none; background:transparent; color:var(--ink); font:inherit; font-size:15px; line-height:1.5; padding:0; box-sizing:border-box; }
@@ -81,6 +85,7 @@
       .ov-send-btn:disabled { opacity:.45; cursor:default; }
       .ov-send-btn svg { width:18px; height:18px; }
       .ov-prompts { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-top:16px; max-width:720px; }
+      .ov-prompts[hidden], .ov-composer[hidden], #ovAuditConcierge[hidden] { display:none !important; }
       .ov-prompt-chip { border:1px solid var(--line); background:var(--card,#fff); color:var(--ink); border-radius:999px; padding:7px 14px; font:inherit; font-size:13px; cursor:pointer; transition:border-color .15s, background .15s; }
       .ov-prompt-chip:hover { border-color:var(--accent,#0b72b9); background:color-mix(in srgb,var(--accent,#0b72b9) 5%,var(--card)); }
       .ov-tooltip { position:fixed; z-index:2000; pointer-events:none; background:#111827; color:#fff; padding:7px 10px; border-radius:8px; font-size:12px; line-height:1.45; box-shadow:0 8px 20px rgba(0,0,0,.22); opacity:0; transition:opacity .12s ease; white-space:nowrap; }
@@ -308,16 +313,19 @@
             <div class="ov-chat-logo">JB</div>
             <h1>${esc(greeting)}</h1>
           </div>
+          <div class="ov-chat-mode-bar">
+            <button type="button" class="ov-concierge-btn" id="ovConciergeToggleBtn">🤖 ${esc(L("AI 審計管家", "AI Audit Concierge"))}</button>
+          </div>
           <form class="ov-composer" id="ovChatComposerForm">
             <textarea id="ovChatInput" rows="2" placeholder="${esc(L("輸入訊息開始對話…", "Message JournalBot…"))}"></textarea>
             <div class="ov-composer-foot" style="justify-content:flex-end;border-top:0;padding-top:4px;margin-top:4px">
               <button type="submit" class="ov-send-btn" id="ovChatSendBtn" aria-label="${esc(L("發送", "Send"))}">${SEND_ICON}</button>
             </div>
           </form>
-          <div class="ov-prompts">
+          <div class="ov-prompts" id="ovChatPrompts">
             ${suggestions.map((q) => `<button type="button" class="ov-prompt-chip" data-ov-prompt="${esc(q)}">${esc(q)}</button>`).join("")}
           </div>
-          <div id="ovAuditConcierge" style="width:100%"></div>
+          <div id="ovAuditConcierge" style="width:min(720px,100%);" hidden></div>
         </div>
       </div>`;
 
@@ -348,18 +356,38 @@
     });
 
     const conEl = document.getElementById("ovAuditConcierge");
-    if (conEl && typeof window.jbMountAuditConcierge === "function") {
-      window.jbMountAuditConcierge({
-        container: conEl,
-        client,
-        onAskAi: (promptText) => {
-          if (!input || !form) return;
-          input.value = promptText;
-          autoGrow();
-          form.requestSubmit();
-        },
-      });
-    }
+    const promptsEl = document.getElementById("ovChatPrompts");
+    const conToggleBtn = document.getElementById("ovConciergeToggleBtn");
+    let conciergeOpen = false;
+    let conciergeMounted = false;
+
+    const setConciergeOpen = (open) => {
+      conciergeOpen = open;
+      if (form) form.hidden = open;
+      if (promptsEl) promptsEl.hidden = open;
+      if (conEl) conEl.hidden = !open;
+      if (conToggleBtn) {
+        conToggleBtn.classList.toggle("active", open);
+        conToggleBtn.textContent = open
+          ? L("← 返回對話輸入框", "← Back to Chat Input")
+          : "🤖 " + L("AI 審計管家", "AI Audit Concierge");
+      }
+      if (open && !conciergeMounted && conEl && typeof window.jbMountAuditConcierge === "function") {
+        conciergeMounted = true;
+        window.jbMountAuditConcierge({
+          container: conEl,
+          client,
+          onAskAi: (promptText) => {
+            if (!input || !form) return;
+            input.value = promptText;
+            autoGrow();
+            form.requestSubmit();
+          },
+        });
+      }
+    };
+
+    conToggleBtn?.addEventListener("click", () => setConciergeOpen(!conciergeOpen));
 
     form?.addEventListener("submit", async (ev) => {
       ev.preventDefault();
