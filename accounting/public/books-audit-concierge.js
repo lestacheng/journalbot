@@ -436,9 +436,12 @@
             if (typeof showNotice === "function") showNotice(doneMsg, true);
             return;
           }
+          const docDoneNote = p.files_processed
+            ? L(`，另分析了 ${p.files_processed} 份其他類別文件`, `, plus analysed ${p.files_processed} doc(s) from Categories 2–5`)
+            : "";
           const summaryLine = L(
-            `✅ 後台自動處理完成！我已解析 ${p.bank_pdfs_processed || 0} 份本年度月結單、新匯入 ${p.bank_lines_added || 0} 筆銀行流水，並自動入賬及對賬了 ${p.auto_posted_count || 0} 筆交易${p.flagged_count ? `（其中 ${p.flagged_count} 筆已標記 [待核實]）` : ""}${skipDoneNote}。`,
-            `✅ Background auto-processing complete! Parsed ${p.bank_pdfs_processed || 0} in-FY PDF(s), imported ${p.bank_lines_added || 0} bank line(s), and auto-booked ${p.auto_posted_count || 0} transaction(s)${p.flagged_count ? ` (${p.flagged_count} flagged [待核實])` : ""}${skipDoneNote}.`
+            `✅ 後台自動處理完成！我已解析 ${p.bank_pdfs_processed || 0} 份本年度月結單、新匯入 ${p.bank_lines_added || 0} 筆銀行流水、自動入賬及對賬了 ${p.auto_posted_count || 0} 筆交易${p.flagged_count ? `（其中 ${p.flagged_count} 筆已標記 [待核實]）` : ""}${docDoneNote}${skipDoneNote}。`,
+            `✅ Background auto-processing complete! Parsed ${p.bank_pdfs_processed || 0} in-FY PDF(s), imported ${p.bank_lines_added || 0} bank line(s), and auto-booked ${p.auto_posted_count || 0} transaction(s)${p.flagged_count ? ` (${p.flagged_count} flagged [待核實])` : ""}${docDoneNote}${skipDoneNote}.`
           );
           const nextLine = m.stage4Done
             ? L("🎉 資產負債表已借貸平衡且銀行結餘 0.00 差異！您可以直接下載初版審計報告：", "🎉 Balance Sheet is balanced & Bank tied out (0.00 variance)! Your Draft Audit Report is ready:")
@@ -552,10 +555,11 @@
             : "";
           reviewTurn.querySelector(".jb-con-bubble").innerHTML = `
             <div>${esc(L(
-              `✅ 核對完成！全部 5 大必備審計文件類別均已上載齊全${moNote}。請點擊下方「🚀 一鍵自動處理」，我就會幫您解析銀行月結單、自動對賬入數並生成初版審計報表！`,
-              `✅ Review passed! All 5 required audit document categories have been uploaded${moNote}. Click "🚀 One-Click Auto-Process" below to parse bank statements, auto-book transactions, and generate your draft audit report!`
+              `✅ 核對完成！全部 5 大必備審計文件類別均已上載齊全${moNote}。請點擊下方「🚀 一鍵自動處理」，我就會幫您解析銀行月結單、自動對賬入數並分析各類文件！`,
+              `✅ Review passed! All 5 required audit document categories have been uploaded${moNote}. Click "🚀 One-Click Auto-Process" below to parse bank statements, auto-book transactions, and analyse all uploaded documents!`
             ))}</div>
             ${renderChipsHtml(m.buckets, m.missingMonths)}
+            ${renderOutstandingBox(m)}
             <div class="jb-con-acts">
               <button type="button" class="btn small primary" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>
               <button type="button" class="btn small" data-con-action="upload">${esc(L("📎 補充其他文件", "📎 Upload More"))}</button>
@@ -604,6 +608,7 @@
         <div>${esc(L(`您好！好消息 🎉 ${state.pbc.client_name}（${m0.period.from} 至 ${m0.period.to}）的所有必備資料、13 個月銀行連續性及報表核對已全部通過（0.00 差異）！`, `Hi! Great news 🎉 All required PBC docs, 13-month bank continuity, and Pre-FS checks for ${state.pbc.client_name} (${m0.period.from}–${m0.period.to}) have passed (0.00 variance)!`))}</div>
         <div style="margin-top:6px">${esc(L("您可以直接下載初版審計報告 (.docx / .pdf)，或在對話中與我核對剩餘的客戶查詢項目：", "You can download your Draft Audit Report (.docx / .pdf) directly below, or review any open client queries with me:"))}</div>
         ${renderChipsHtml(m0.buckets, m0.missingMonths)}
+        ${renderOutstandingBox(m0)}
         <div class="jb-con-acts">
           <a class="btn small primary" href="${esc(m0.docxHref)}" download>${esc(L("📄 下載初版審計報告 (.docx)", "📄 Draft Audit (.docx)"))}</a>
           <a class="btn small" href="${esc(m0.pdfHref)}" target="_blank" rel="noopener">${esc(L("📑 法定報表 & BIR51 (.pdf)", "📑 StatPack (.pdf)"))}</a>
@@ -615,6 +620,7 @@
       firstTurnHtml = `
         <div>${esc(L(`您好！${state.pbc.client_name} 的主要審計資料已收到 ✅ 點擊「🚀 一鍵自動處理」即可完成銀行對賬入數並準備初版審計報告。`, `Hi! Key audit documents for ${state.pbc.client_name} are in ✅ Click "🚀 One-Click Auto-Process" to run bank bookkeeping and prepare the draft audit report.`))}</div>
         ${renderChipsHtml(m0.buckets, m0.missingMonths)}
+        ${renderOutstandingBox(m0)}
         <div class="jb-con-acts">
           <button type="button" class="btn small primary" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>
           <button type="button" class="btn small" data-con-action="upload">${esc(L("📎 上載文件", "📎 Upload Docs"))}</button>

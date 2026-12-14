@@ -4,7 +4,7 @@
 import { fromCents } from "./ledger.js";
 
 const BUILTIN_HK_PATTERNS = [
-  { re: /\b(bank\s*charge|service\s*fee|monthly\s*fee|account\s*fee|handling\s*fee|remittance\s*fee|autopay\s*fee|cheque\s*book|sc\s*fee)\b|手續費|月費|銀行收費/i, dir: "out", preferred: ["5500", "5300"], label: "Bank charges" },
+  { re: /\b(bank\s*charge|service\s*fee|monthly\s*fee|account\s*fee|handling\s*fee|remittance\s*fee|autopay\s*fee|cheque\s*book|sc\s*fee|loan\s*interest|finance\s*charge|overdraft\s*interest)\b|手續費|月費|銀行收費|貸款利息/i, dir: "out", preferred: ["5500", "5300"], label: "Bank charges & loan interest" },
   { re: /\b(credit\s*interest|interest\s*paid|deposit\s*interest|savings\s*interest)\b|存款利息|銀行利息/i, dir: "in", preferred: ["4900", "4000"], label: "Bank interest [TAX_EXEMPT]", taxTag: "[TAX_EXEMPT]" },
   { re: /\b(mpf|aia\s*mpf|manulife\s*mpf|sun\s*life|bct\s*mpf|hsbc\s*mpf)\b|強積金/i, dir: "out", preferred: ["5010", "5000", "5300"], label: "MPF contributions" },
   { re: /\b(salary|salaries|payroll|wages|staff\s*pay)\b|薪金|工資|出糧/i, dir: "out", preferred: ["5000", "5300"], label: "Salaries & wages" },

@@ -208,42 +208,68 @@ export class BatchQueue {
     await this.db.run("UPDATE ai_batch_jobs SET status='running', started_at=NOW(), current_label='正在準備檔案清單…' WHERE id=?", id);
 
     try {
-      const [files, reviews, org] = await Promise.all([
+      const [files, org, pbcInit] = await Promise.all([
         this.db.all("SELECT id, name, mime, size FROM client_files WHERE client_id=? ORDER BY created_at ASC", clientId),
-        this.db.all("SELECT file_id, category FROM document_analysis_reviews WHERE client_id=?", clientId),
         this.db.get("SELECT financial_year_end FROM org_settings WHERE client_id=?", clientId),
+        computePbcChecklist(this.ledger, { clientId, forceRescan: false }),
       ]);
       const { fy_start, fy_end } = resolveFyRange("", org?.financial_year_end || "03-31");
       const expectedMonths = buildExpectedMonths(fy_start, fy_end);
       const maxYm = expectedMonths[expectedMonths.length - 1]?.ym || fy_end.slice(0, 7);
       const postYeEnd = `${maxYm}-31`;
 
-      const revByFile = new Map(reviews.map((r) => [r.file_id, r]));
-      const allBankPdfs = files.filter((f) => isLikelyBankStatementFile(f, revByFile.get(f.id)));
-      // Fast zero-OCR pre-filter: skip bank PDFs whose filename clearly falls outside active FY + 1st post-YE month
+      const fileById = new Map(files.map((f) => [f.id, f]));
+      const bankBucket = (pbcInit.buckets || []).find((b) => b.key === "bank_cash");
       const bankPdfs = [];
       const skippedOutOfFy = [];
-      for (const f of allBankPdfs) {
-        const preScope = checkFileFyScope({ filename: f.name, fyStart: fy_start, fyEnd: fy_end, bucketKey: "bank_cash" });
-        if (!preScope.in_scope) {
-          skippedOutOfFy.push({ name: f.name, ym: preScope.detected_ym });
+      for (const bf of (bankBucket?.files || [])) {
+        const f = fileById.get(bf.file_id);
+        if (!f) continue;
+        const lower = String(f.name || "").toLowerCase();
+        const mime = String(f.mime || "").toLowerCase();
+        if (!(mime === "application/pdf" || lower.endsWith(".pdf") || lower.endsWith(".csv") || lower.endsWith(".txt"))) continue;
+        if (bf.out_of_fy) {
+          skippedOutOfFy.push({ name: f.name, ym: bf.detected_ym || "" });
         } else {
           bankPdfs.push(f);
         }
       }
+
+      // For full 一鍵自動處理, also queue any unanalysed in-FY files from Categories 2–5
+      const unanalysedDocs = [];
+      if (jobRow.kind === "audit_auto_process") {
+        for (const b of (pbcInit.buckets || [])) {
+          if (b.key === "bank_cash") continue;
+          for (const bf of (b.files || [])) {
+            if (bf.out_of_fy) {
+              skippedOutOfFy.push({ name: bf.name, ym: bf.detected_ym || "" });
+              continue;
+            }
+            if (!bf.review_status || bf.review_status === "unanalysed") {
+              const f = fileById.get(bf.file_id);
+              if (f) unanalysedDocs.push({ file: f, bucketKey: b.key });
+            }
+          }
+        }
+      }
+
       progress.fy_start = fy_start;
       progress.fy_end = fy_end;
       progress.bank_pdfs_total = bankPdfs.length;
+      progress.files_total = unanalysedDocs.length;
+      progress.files_processed = 0;
+      progress.reviews_created = 0;
       progress.skipped_out_of_fy_count = skippedOutOfFy.length;
       progress.skipped_out_of_fy_names = skippedOutOfFy.slice(0, 10).map((x) => x.name);
 
       const bankrec = new BankRec(this.ledger);
       const rulesEngine = new BankRules(this.ledger, bankrec);
-      const totalSteps = bankPdfs.length + 2; // N in-FY bank PDFs + 1 auto-post phase + 1 PBC refresh phase
+      const totalSteps = bankPdfs.length + 1 + unanalysedDocs.length + 1; // Bank PDFs + Auto-post + Unanalysed docs (Cat 2-5) + PBC refresh
       let completedSteps = 0;
 
       const skipNote = skippedOutOfFy.length ? `（已自動略過 ${skippedOutOfFy.length} 份非本財政年度檔案）` : "";
-      await this.#update(id, { total_steps: totalSteps, completed_steps: 0, current_label: `找到 ${bankPdfs.length} 份本年度銀行月結單${skipNote}…`, progress });
+      const docNote = unanalysedDocs.length ? `及 ${unanalysedDocs.length} 份待分析文件` : "";
+      await this.#update(id, { total_steps: totalSteps, completed_steps: 0, current_label: `找到 ${bankPdfs.length} 份本年度銀行月結單${docNote}${skipNote}…`, progress });
 
       // Phase 1: Parse & import each in-FY bank PDF sequentially (1 at a time)
       for (let i = 0; i < bankPdfs.length; i++) {
@@ -341,7 +367,47 @@ export class BatchQueue {
 
       if (await this.#isCancelled(id)) return;
 
-      // Phase 3: Refresh PBC checklist & continuity cache
+      // Phase 3: Auto-analyse any unanalysed in-FY files across Categories 2–5
+      for (let i = 0; i < unanalysedDocs.length; i++) {
+        if (await this.#isCancelled(id)) return;
+        const { file: f, bucketKey: bk } = unanalysedDocs[i];
+        const bMeta = BUCKET_META[bk] || { label_tc: bk, default_cat: "04_EXPENSE" };
+        await this.#update(id, {
+          completed_steps: completedSteps,
+          current_label: `正在分析「${bMeta.label_tc}」(${i + 1}/${unanalysedDocs.length})：${f.name}`,
+          progress,
+        });
+        await yieldLoop();
+        try {
+          const ex = await this.extractFileText(f);
+          const rawText = typeof ex === "string" ? ex : String(ex?.text || "");
+          const det = classifyDocument({ filename: f.name, text: rawText });
+          const cat = det?.category || bMeta.default_cat;
+          const { analysis, needsReview, exceptions } = extractQuickAuditSummary(f.name, rawText, cat, bk);
+          const existingRev = await this.db.get(
+            "SELECT id, status FROM document_analysis_reviews WHERE client_id=? AND file_id=? ORDER BY created_at DESC LIMIT 1",
+            clientId, f.id
+          );
+          if (!existingRev) {
+            await this.db.run(
+              `INSERT INTO document_analysis_reviews
+               (id, client_id, file_id, thread_id, status, analysis, category, ref_id, needs_review, exceptions, updated_at)
+               VALUES (?, ?, ?, 'batch-ai', 'pending', ?, ?, ?, ?, ?, NOW())`,
+              randomUUID(), clientId, f.id, analysis, cat, f.name.slice(0, 120), needsReview, JSON.stringify(exceptions)
+            );
+            progress.reviews_created = (progress.reviews_created || 0) + 1;
+          }
+          progress.files_processed = (progress.files_processed || 0) + 1;
+        } catch (e) {
+          progress.errors = [...(progress.errors || []).slice(-19), `${f.name}: ${e.message || String(e)}`];
+        }
+        completedSteps++;
+        await this.#update(id, { completed_steps: completedSteps, progress });
+      }
+
+      if (await this.#isCancelled(id)) return;
+
+      // Phase 4: Refresh PBC checklist & continuity cache
       await this.#update(id, { completed_steps: completedSteps, current_label: "正在核對 12+1 個月銀行連續性及審計清單…", progress });
       await yieldLoop();
       const pbc = await computePbcChecklist(this.ledger, { clientId, forceRescan: false });
