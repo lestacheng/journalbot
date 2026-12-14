@@ -24,6 +24,7 @@ import { computePbcChecklist, updatePbcItem, resolveFyRange } from "./pbc-checke
 import { BankRec } from "./bankrec.js";
 import { BankRules } from "./bankrules.js";
 import { previewBulkBankAutoPost, executeBulkBankAutoPost } from "./bank-autopost.mjs";
+import { buildClientQueryList, buildQueryListXlsx } from "./client-queries.mjs";
 import { sendEmail, sendTestEmail } from "./mailer.mjs";
 
 function runTesseractOcr(imgPath) {
@@ -865,6 +866,28 @@ createServer(async (req, res) => {
       await logActionAudit(client.id, "update_pbc_item", actor, `Updated PBC item ${itemKey} (FY ${fy_end}) -> ${status || "auto"}`);
       return json(res, 200, { ok: true, fy_start, fy_end, item_key: itemKey });
     }
+    if (path === "/client-queries" && req.method === "GET") {
+      const client = await ledger.getClient(url.searchParams.get("client"));
+      await assertClientAllowed(req, client.id);
+      const lang = url.searchParams.get("lang") === "en" ? "en" : "tc";
+      const data = await buildClientQueryList(ledger, { clientId: client.id, lang });
+      return json(res, 200, data);
+    }
+    if (path === "/client-queries/xlsx" && req.method === "GET") {
+      const client = await ledger.getClient(url.searchParams.get("client"));
+      await assertClientAllowed(req, client.id);
+      const lang = url.searchParams.get("lang") === "en" ? "en" : "tc";
+      const data = await buildClientQueryList(ledger, { clientId: client.id, lang });
+      const xlsxBuf = buildQueryListXlsx(data, { lang });
+      const safeName = String(client.name || "client").replace(/[^a-zA-Z0-9._-]+/g, "_");
+      const todayStr = new Date().toISOString().slice(0, 10);
+      res.writeHead(200, {
+        "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "content-disposition": `attachment; filename="Query_Exception_List_${safeName}_${todayStr}.xlsx"`,
+        "cache-control": "no-store",
+      });
+      return res.end(xlsxBuf);
+    }
     if (path === "/hk-statpack" && req.method === "GET") {
       const client = await ledger.getClient(url.searchParams.get("client"));
       await assertClientAllowed(req, client.id);
@@ -954,6 +977,73 @@ createServer(async (req, res) => {
       });
       await logActionAudit(client.id, "import_bank_statement_pdf", actor, `Imported ${result.added} statement line(s) (${result.skipped_duplicates} skipped) into ${bankAccount}${body.filename ? ` from ${body.filename}` : ""}`);
       return json(res, 200, { ok: true, ...result });
+    }
+    if (path === "/bank-statement/batch-import" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+      const bankAccount = String(body.bank_account || "").trim();
+      if (!bankAccount) return json(res, 400, { error: "bank_account is required" });
+      const fileIds = Array.isArray(body.file_ids) ? body.file_ids.map(String).filter(Boolean) : [];
+      if (!fileIds.length) return json(res, 400, { error: "Select at least one PDF file" });
+      const secFilter = String(body.section_filter || "all").toLowerCase();
+      const results = [];
+      let totalAdded = 0, totalSkipped = 0, totalLines = 0;
+
+      for (const fid of fileIds) {
+        const f = await ledger.db.get("SELECT id,client_id,name,mime FROM client_files WHERE id=?", fid);
+        if (!f || Number(f.client_id) !== Number(client.id)) {
+          results.push({ file_id: fid, file_name: f?.name || fid, error: "File not found for this client", added: 0, skipped_duplicates: 0, lines_found: 0 });
+          continue;
+        }
+        try {
+          await assertFileAllowed(req, f);
+          const diskPath = join(fileDir, f.id);
+          const ex = extractPdfTextWithOcr(diskPath, 10);
+          const parsed = parseBankStatementText(ex.text, f.name);
+          const secs = Array.isArray(parsed.sections) && parsed.sections.length ? parsed.sections : [{ name: "Main", lines: parsed.lines || [], balanced: parsed.balanced, variance: parsed.variance }];
+          let chosenLines = [];
+          for (const sec of secs) {
+            const sname = String(sec.name || "").toLowerCase();
+            if (secFilter === "current" && !/current|cheque|checking|往來/.test(sname) && secs.length > 1) continue;
+            if (secFilter === "savings" && !/saving|儲蓄/.test(sname) && secs.length > 1) continue;
+            chosenLines = chosenLines.concat(sec.lines || []);
+          }
+          totalLines += chosenLines.length;
+          if (!chosenLines.length) {
+            results.push({ file_id: fid, file_name: f.name, lines_found: 0, added: 0, skipped_duplicates: 0, balanced: parsed.balanced, note: "No matching transaction rows" });
+            continue;
+          }
+          const imp = await callTool(ledger, "add_bank_statement_lines", {
+            client: client.id,
+            bank_account: bankAccount,
+            lines: chosenLines.map((l) => ({
+              date: l.date,
+              description: l.description || "",
+              reference: l.reference || "",
+              money_in: Number(l.money_in || 0) || undefined,
+              money_out: Number(l.money_out || 0) || undefined,
+            })),
+            allow_duplicates: false,
+          });
+          totalAdded += Number(imp.added || 0);
+          totalSkipped += Number(imp.skipped_duplicates || 0);
+          results.push({
+            file_id: fid,
+            file_name: f.name,
+            lines_found: chosenLines.length,
+            added: Number(imp.added || 0),
+            skipped_duplicates: Number(imp.skipped_duplicates || 0),
+            balanced: parsed.balanced,
+          });
+        } catch (e) {
+          results.push({ file_id: fid, file_name: f.name, lines_found: 0, added: 0, skipped_duplicates: 0, error: e.message || String(e) });
+        }
+      }
+      await logActionAudit(client.id, "batch_import_bank_pdf", actor, `Batch imported ${totalAdded} line(s) (${totalSkipped} duplicates skipped) from ${fileIds.length} PDF(s) into ${bankAccount}`);
+      return json(res, 200, { ok: true, files_processed: results.length, total_lines: totalLines, total_added: totalAdded, total_skipped: totalSkipped, results });
     }
     if (path === "/bank-statement/auto-post/preview" && req.method === "POST") {
       const body = JSON.parse(await readBody(req) || "{}");

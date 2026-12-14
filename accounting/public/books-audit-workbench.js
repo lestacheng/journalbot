@@ -46,17 +46,21 @@
     main.innerHTML = shell(pageTitle, "", `<p class="muted">${h(L("正在載入…", "Loading…"))}</p>`);
 
     try {
-      const [regRes, rulesRes] = await Promise.all([
+      const langParam = isTc() ? "tc" : "en";
+      const [regRes, rulesRes, queryRes] = await Promise.all([
         fetch("/books/document-register?client=" + encodeURIComponent(client)).then(async (r) => {
           const d = await r.json(); if (!r.ok) throw new Error(d.error || r.statusText); return d;
         }),
         fetch("/books/audit-rules?client=" + encodeURIComponent(client)).then(async (r) => {
           const d = await r.json(); if (!r.ok) throw new Error(d.error || r.statusText); return d;
         }),
+        fetch("/books/client-queries?client=" + encodeURIComponent(client) + "&lang=" + langParam).then(async (r) => {
+          const d = await r.json(); if (!r.ok) throw new Error(d.error || r.statusText); return d;
+        }),
       ]);
 
       const docs = regRes.documents || [];
-      const excs = regRes.exceptions || [];
+      const queryItems = queryRes.items || [];
       const unanalysed = regRes.unanalysed_files || [];
       const rules = rulesRes.rules || {};
       const cur = rulesRes.currency || "HKD";
@@ -66,7 +70,7 @@
         const body = `
           <div class="ios-actions ios-inv-actions" role="tablist">
             <button type="button" class="btn ${activeSubTab === "register" ? "primary" : ""}" data-aw-tab="register">${h(L("文件登記冊", "Doc register"))} (${docs.length})</button>
-            <button type="button" class="btn ${activeSubTab === "exceptions" ? "primary" : ""}" data-aw-tab="exceptions">${h(L("異常與缺漏清單", "Exception List"))} (${excs.length})</button>
+            <button type="button" class="btn ${activeSubTab === "exceptions" ? "primary" : ""}" data-aw-tab="exceptions">${h(L("客戶查詢及異常清單", "Client Query List"))} (${queryItems.length})</button>
             <button type="button" class="btn ${activeSubTab === "batch" ? "primary" : ""}" data-aw-tab="batch">${h(L("批量 AI 佇列", "Batch AI Queue"))} (${unanalysed.length})</button>
             <button type="button" class="btn ${activeSubTab === "rules" ? "primary" : ""}" data-aw-tab="rules">${h(L("審計規則", "Audit Rules"))}</button>
           </div>
@@ -84,7 +88,7 @@
 
         const bodyEl = main.querySelector("#awBody");
         if (activeSubTab === "register") renderRegisterTab(bodyEl, docs);
-        else if (activeSubTab === "exceptions") renderExceptionsTab(bodyEl, excs);
+        else if (activeSubTab === "exceptions") renderExceptionsTab(bodyEl, queryRes, client);
         else if (activeSubTab === "batch") renderBatchTab(bodyEl, unanalysed, client);
         else if (activeSubTab === "rules") renderRulesTab(bodyEl, client, cur, rules);
       };
@@ -202,56 +206,119 @@
     paint();
   }
 
-  function renderExceptionsTab(container, excs) {
+  function renderExceptionsTab(container, queryRes, client) {
+    const items = queryRes?.items || [];
+    const cur = queryRes?.currency || "HKD";
+    const langParam = isTc() ? "tc" : "en";
+    const fmtAmt = (v) => (v === null || v === undefined ? "" : `${cur} ${Number(v).toLocaleString("en-HK", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+
     container.innerHTML = `
-      <div class="ios-inv-filters">
+      <div class="ios-inv-filters" style="flex-wrap:wrap;">
+        <label class="ios-inv-select">
+          <select id="awExcSource" aria-label="${h(L("查詢來源", "Source"))}">
+            <option value="">${h(L("全部來源", "All sources"))} (${items.length})</option>
+            <option value="bank_line">${h(L("銀行流水 [待核實]", "Bank Lines [待核實]"))} (${items.filter((x) => x.source_type === "bank_line").length})</option>
+            <option value="doc">${h(L("文件異常 / 需覆核", "Doc Exceptions / Review"))} (${items.filter((x) => x.source_type !== "bank_line").length})</option>
+          </select>
+          ${CHEVRON_ICON}
+        </label>
         <label class="ios-inv-search">
           ${SEARCH_ICON}
-          <input id="awExcSearch" type="search" placeholder="${h(L("搜尋異常說明、檔案或跟進建議…", "Search exceptions, files, resolutions…"))}" autocomplete="off">
+          <input id="awExcSearch" type="search" placeholder="${h(L("搜尋摘要、檔案、標記或查詢問題…", "Search description, file, tag or query…"))}" autocomplete="off">
         </label>
-        <button type="button" class="btn" id="awExcExportCsv">${h(L("匯出異常清單 CSV", "Export Exceptions CSV"))}</button>
+        <button type="button" class="btn" id="awExcCopyMsg">${h(L("複製客戶查詢訊息", "Copy Client Message"))}</button>
+        <a class="btn primary" id="awExcExportXlsx" href="/books/client-queries/xlsx?client=${encodeURIComponent(client)}&lang=${langParam}" download style="text-decoration:none;display:inline-flex;align-items:center;">${h(L("匯出 Excel (.xlsx)", "Export Excel (.xlsx)"))}</a>
+        <button type="button" class="btn" id="awExcExportCsv">${h(L("匯出 CSV", "Export CSV"))}</button>
       </div>
       <div id="awExcTableWrap"></div>
     `;
-    let filtered = excs;
+    let filtered = items;
     const paint = () => {
       const q = String(container.querySelector("#awExcSearch").value || "").trim().toLowerCase();
-      filtered = excs.filter((e) => !q || [e.ref_id, e.category, e.file_name, e.description, e.source, e.resolution].some((v) => String(v || "").toLowerCase().includes(q)));
+      const src = container.querySelector("#awExcSource").value;
+      filtered = items.filter((e) => {
+        if (src === "bank_line" && e.source_type !== "bank_line") return false;
+        if (src === "doc" && e.source_type === "bank_line") return false;
+        if (!q) return true;
+        return [e.source_label, e.date, e.category, e.ref_or_file, e.description, e.client_question, e.internal_note].some((v) => String(v || "").toLowerCase().includes(q));
+      });
       const wrap = container.querySelector("#awExcTableWrap");
       if (!filtered.length) {
-        wrap.innerHTML = `<div class="ios-card"><div class="ios-empty"><strong>${h(L("沒有審計異常記錄", "No audit exceptions recorded"))}</strong><p>${h(L("當 AI 分析發現模糊數字、缺頁或關聯方交易時，會自動集中列於此清單。", "Blurry figures, missing pages, or related-party flags from AI analysis appear here."))}</p></div></div>`;
+        wrap.innerHTML = `<div class="ios-card"><div class="ios-empty"><strong>${h(L("沒有待跟進的客戶查詢或審計異常", "No open client queries or audit exceptions"))}</strong><p>${h(L("當銀行月結單自動入賬標記 [待核實] 或 AI 分析發現單據異常時，會自動集中列於此清單並生成客戶查詢問題。", "[待核實] bank lines and AI document exceptions automatically appear here with ready-to-send client queries."))}</p></div></div>`;
         return;
       }
       wrap.innerHTML = `
         <div class="ios-table-wrap ios-inv-table acct-table">
           <table>
             <thead><tr>
-              <th>${h(L("檔案 / Ref ID", "File / Ref ID"))}</th>
-              <th>${h(L("類別", "Category"))}</th>
-              <th>${h(L("異常說明", "Exception"))}</th>
-              <th>${h(L("建議跟進", "Resolution / Follow-up"))}</th>
+              <th style="white-space:nowrap;">${h(L("來源 / 日期", "Source / Date"))}</th>
+              <th>${h(L("參考 / 檔案 & 標記", "Ref / File & Tag"))}</th>
+              <th>${h(L("摘要 & 金額", "Description & Amount"))}</th>
+              <th>${h(L("給客戶的查詢問題（可直接發送）", "Client-Facing Query Question"))}</th>
               <th>${h(L("狀態", "Status"))}</th>
+              <th></th>
             </tr></thead>
             <tbody>
-              ${filtered.map((e) => `<tr>
-                <td><strong>${h(e.file_name)}</strong>${e.ref_id ? `<span class="acct-desc"><code>${h(e.ref_id)}</code></span>` : ""}${e.source ? `<span class="acct-desc">${h(e.source)}</span>` : ""}</td>
-                <td><span class="ios-badge">${h(e.category || "—")}</span></td>
-                <td>${h(e.description)}</td>
-                <td>${h(e.resolution || "—")}</td>
-                <td>${statusBadge(e.status)}</td>
-              </tr>`).join("")}
+              ${filtered.map((e) => {
+                const isBank = e.source_type === "bank_line";
+                const stLbl = e.status === "resolved" ? L("已解決", "Resolved") : e.status === "unreconciled" ? L("未對賬", "Unreconciled") : L("待回覆", "Pending");
+                const stCls = e.status === "resolved" ? "" : "draft";
+                return `<tr>
+                  <td style="white-space:nowrap;">
+                    <span class="ios-badge" style="${isBank ? "background:#fef3c7;color:#b45309;" : "background:#dbeafe;color:#1d4ed8;"}">${h(e.source_label)}</span>
+                    <span class="acct-desc">${h(e.date || "—")}</span>
+                  </td>
+                  <td>
+                    <strong>${h(e.ref_or_file || "—")}</strong>
+                    <span class="acct-desc"><span class="ios-badge draft">${h(e.category || "—")}</span></span>
+                  </td>
+                  <td>
+                    <div>${h(e.description || "—")}</div>
+                    ${e.amount !== null && e.amount !== undefined ? `<span class="acct-desc" style="font-weight:600;color:var(--fg,#0f172a);">${h(e.direction === "in" ? "+" : "-")}${h(fmtAmt(e.amount))}</span>` : ""}
+                  </td>
+                  <td style="max-width:360px;line-height:1.45;">${h(e.client_question)}</td>
+                  <td><span class="ios-badge ${stCls}">${h(stLbl)}</span></td>
+                  <td class="acct-acts">
+                    <div class="row-actions">
+                      ${isBank
+                        ? `<button type="button" class="btn small" data-jump="bank">${h(L("銀行對賬", "Bank Rec"))}</button>`
+                        : e.review_id
+                          ? `<button type="button" class="btn small" data-aw-q-review="${h(e.review_id)}">${h(L("覆核", "Review"))}</button>`
+                          : ""}
+                    </div>
+                  </td>
+                </tr>`;
+              }).join("")}
             </tbody>
           </table>
         </div>
       `;
+      wrap.querySelectorAll("[data-aw-q-review]").forEach((b) => {
+        b.onclick = () => {
+          if (typeof openDocumentReviews === "function") {
+            openDocumentReviews("", { reviewId: b.dataset.awQReview, singleOnly: true });
+          }
+        };
+      });
     };
     container.querySelector("#awExcSearch").oninput = paint;
+    container.querySelector("#awExcSource").onchange = paint;
+    container.querySelector("#awExcCopyMsg").onclick = async () => {
+      const msg = queryRes?.client_message || "";
+      if (!msg) return;
+      try {
+        await navigator.clipboard.writeText(msg);
+        if (typeof showNotice === "function") showNotice(L("已複製客戶查詢訊息（可直接貼上至 WhatsApp 或電郵）", "Copied client query message to clipboard"), true);
+      } catch {
+        window.prompt(L("請複製以下客戶查詢訊息：", "Copy client query message:"), msg);
+      }
+    };
     container.querySelector("#awExcExportCsv").onclick = () => {
       if (typeof jbDownloadCsv !== "function") return;
       jbDownloadCsv(
-        "audit-exceptions.csv",
-        ["Ref ID", "Category", "File", "Source Page", "Exception", "Resolution", "Status"],
-        filtered.map((e) => [e.ref_id, e.category, e.file_name, e.source, e.description, e.resolution, e.status])
+        "client-query-exception-list.csv",
+        ["Source", "Date", "Category", "Ref / File", "Description", "Amount", "Client Query Question", "Client Reply", "Status"],
+        filtered.map((e) => [e.source_label, e.date, e.category, e.ref_or_file, e.description, e.amount ?? "", e.client_question, "", e.status])
       );
     };
     paint();
