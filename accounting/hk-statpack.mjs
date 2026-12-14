@@ -1,6 +1,7 @@
 // Draft HKSAR SME-FRS Statutory Financial Statements & IRD BIR51 Profits Tax Pack generator.
 import PDFDocument from "pdfkit";
 import { getOpsSetting, saveOpsSetting } from "./ops-scheduler.mjs";
+import { resolveFyRange } from "./pbc-checker.mjs";
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const fmtNum = (n) => {
@@ -45,17 +46,26 @@ function defaultHkFiscalRange() {
 function mergeComparativeRows(currRows = [], priorRows = []) {
   const map = new Map();
   for (const r of currRows) {
-    const key = String(r.code || r.name || "");
-    map.set(key, { code: r.code || "", name: r.name || key, current: r2(r.amount ?? r.balance ?? 0), prior: 0 });
+    const code = String(r.code || "");
+    const name = String(r.account || r.name || code || "");
+    const key = code || name;
+    map.set(key, { code, name, current: r2(r.amount ?? r.balance ?? 0), prior: 0 });
   }
   for (const r of priorRows) {
-    const key = String(r.code || r.name || "");
+    const code = String(r.code || "");
+    const name = String(r.account || r.name || code || "");
+    const key = code || name;
     const existing = map.get(key);
     const val = r2(r.amount ?? r.balance ?? 0);
     if (existing) existing.prior = val;
-    else map.set(key, { code: r.code || "", name: r.name || key, current: 0, prior: val });
+    else map.set(key, { code, name, current: 0, prior: val });
   }
-  return [...map.values()].sort((a, b) => String(a.code).localeCompare(String(b.code)));
+  return [...map.values()].sort((a, b) => {
+    if (a.code && b.code) return a.code.localeCompare(b.code);
+    if (a.code) return -1;
+    if (b.code) return 1;
+    return a.name.localeCompare(b.name);
+  });
 }
 
 export async function getHkStatPackMeta(db, clientId) {
@@ -87,9 +97,10 @@ export async function saveHkStatPackMeta(db, clientId, patch = {}) {
 
 export async function computeHkStatPack(ledger, { client, from, to, prior_from, prior_to }) {
   const c = await ledger.getClient(client);
-  const def = defaultHkFiscalRange();
-  const curFrom = from || def.from;
-  const curTo = to || def.to;
+  const org = (await ledger.db.get("SELECT financial_year_end FROM org_settings WHERE client_id=?", c.id)) || {};
+  const defFy = resolveFyRange("", org.financial_year_end || "03-31");
+  const curFrom = from || defFy.fy_start;
+  const curTo = to || defFy.fy_end;
   const pFrom = prior_from || shiftYear(curFrom, -1);
   const pTo = prior_to || shiftYear(curTo, -1);
 

@@ -14,6 +14,15 @@ function parseArr(raw) {
   }
 }
 
+function toIsoDate(val) {
+  if (!val) return "";
+  if (val instanceof Date && !Number.isNaN(val.getTime())) return val.toISOString().slice(0, 10);
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? s.slice(0, 10) : d.toISOString().slice(0, 10);
+}
+
 function fmtMoney(n) {
   if (n === null || n === undefined || Number.isNaN(Number(n))) return "";
   return Number(n).toLocaleString("en-HK", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -115,11 +124,11 @@ export async function buildClientQueryList(ledger, { clientId, lang = "tc" } = {
       date: b.date || "",
       category: tags.join(" · "),
       ref_or_file: `${b.bank_code} ${b.bank_name}${b.reference ? ` · Ref ${b.reference}` : ""}`,
-      description: b.description || "",
+      description: maskPii(b.description || ""),
       direction: isIn ? "in" : "out",
       amount,
       currency,
-      internal_note: note,
+      internal_note: maskPii(note),
       client_question: maskPii(draftBankClientQuestion({
         date: b.date,
         description: b.description,
@@ -145,10 +154,10 @@ export async function buildClientQueryList(ledger, { clientId, lang = "tc" } = {
         id: `doc-exc-${r.id}-${idx}`,
         source_type: "doc_exception",
         source_label: lang === "en" ? "Doc Exception" : "文件異常",
-        date: String(r.created_at || "").slice(0, 10),
+        date: toIsoDate(r.created_at),
         category: r.category || "DOC",
         ref_or_file: r.file_name || r.ref_id || "",
-        description: e.description || "",
+        description: maskPii(e.description || ""),
         direction: "",
         amount: null,
         currency,
@@ -170,7 +179,7 @@ export async function buildClientQueryList(ledger, { clientId, lang = "tc" } = {
         id: `doc-nr-${r.id}`,
         source_type: "needs_review",
         source_label: lang === "en" ? "Blurry / Needs Review" : "需覆核單據",
-        date: String(r.created_at || "").slice(0, 10),
+        date: toIsoDate(r.created_at),
         category: `${r.category || "DOC"} · [NEEDS_REVIEW]`,
         ref_or_file: r.file_name || r.ref_id || "",
         description: lang === "en" ? "Flagged [NEEDS_REVIEW] — unclear scan or incomplete details" : "標記 [NEEDS_REVIEW] — 掃描模糊或資料不全",

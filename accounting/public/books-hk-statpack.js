@@ -12,15 +12,21 @@
 
   let activeSubTab = "bir51";
   let showMetaForm = false;
+  let lastClient = "";
+  let statFrom = "";
+  let statTo = "";
 
   async function renderHkStatPackPage(client) {
     const main = document.getElementById("main");
     if (!main) return;
-    const fromVal = document.getElementById("from")?.value || "";
-    const toVal = document.getElementById("to")?.value || "";
+    if (String(client) !== lastClient) {
+      lastClient = String(client);
+      statFrom = "";
+      statTo = "";
+    }
     const qs = new URLSearchParams({ client });
-    if (fromVal) qs.set("from", fromVal);
-    if (toVal) qs.set("to", toVal);
+    if (statFrom) qs.set("from", statFrom);
+    if (statTo) qs.set("to", statTo);
 
     main.innerHTML = '<div class="books-home"><p class="muted">' + esc(L("正在載入香港法定財務報表與 BIR51 利得稅計算表…", "Loading HKSAR Statutory Financial Statements & BIR51 Tax Pack…")) + '</p></div>';
     let pack, tplStatus = { has_custom_template: false, placeholders: [] };
@@ -205,7 +211,9 @@
             '<h2 style="margin:0">' + esc(L("香港法定財務報表與 BIR51 利得稅套件（草稿）", "HKSAR Statutory Financial Statements & BIR51 Tax Pack (Draft)")) + '</h2>' +
             '<p class="muted" style="margin:4px 0 0">' + esc(pack.company?.legal_name || "") + ' · ' + esc(p.from + " → " + p.to) + ' (' + esc(L("對比上年度：", "Prior: ")) + esc(p.prior_from + " → " + p.prior_to) + ')</p>' +
           '</div>' +
-          '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+            '<label style="font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:4px"><span>' + esc(L("由", "From")) + '</span><input type="date" id="jbHkFromDate" value="' + esc(p.from || "") + '" lang="en-CA" style="height:34px;border-radius:999px;padding:0 10px;border:1px solid var(--line)"></label>' +
+            '<label style="font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:4px"><span>' + esc(L("至", "To")) + '</span><input type="date" id="jbHkToDate" value="' + esc(p.to || "") + '" lang="en-CA" style="height:34px;border-radius:999px;padding:0 10px;border:1px solid var(--line)"></label>' +
             '<button type="button" class="btn" id="jbHkToggleMetaBtn">' + esc(showMetaForm ? L("收起法定與稅務設定", "Hide Statutory Settings") : L("編輯法定資料及稅務調整", "Edit Statutory & Tax Inputs")) + '</button>' +
             '<a class="btn" href="' + esc(docxHref) + '" download>' + esc(L("下載初版審計報告 (.docx)", "Download Draft Word (.docx)")) + '</a>' +
             '<a class="btn primary" href="' + esc(pdfHref) + '" target="_blank" rel="noopener">' + esc(L("下載法定報表及 BIR51 草稿 PDF", "Download Draft PDF Pack")) + '</a>' +
@@ -218,6 +226,13 @@
         tabBody +
       '</div>';
 
+    const reloadDates = () => {
+      statFrom = main.querySelector("#jbHkFromDate")?.value || "";
+      statTo = main.querySelector("#jbHkToDate")?.value || "";
+      renderHkStatPackPage(client);
+    };
+    main.querySelector("#jbHkFromDate")?.addEventListener("change", reloadDates);
+    main.querySelector("#jbHkToDate")?.addEventListener("change", reloadDates);
     main.querySelector("#jbHkToggleMetaBtn")?.addEventListener("click", () => {
       showMetaForm = !showMetaForm;
       renderHkStatPackPage(client);

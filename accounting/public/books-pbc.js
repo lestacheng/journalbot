@@ -191,7 +191,7 @@
               <span>${un.total_count || 0}</span>
               <span class="pbc-icon ${unKpiOk ? "ok" : "warn"}">${unKpiOk ? TICK_SVG : WARN_SVG}</span>
             </div>
-            <span class="pbc-kpi-sub">${h(unKpiOk ? L("沒有待辦異常或未對賬項目", "All clear — ready for Stage 2/4") : L(`異常 ${un.open_exceptions_count} · 未對賬 ${un.unreconciled_bank_lines_count} · 草稿 ${un.draft_journals_count}`, `${un.open_exceptions_count} exceptions · ${un.unreconciled_bank_lines_count} unreconciled`))}</span>
+            <span class="pbc-kpi-sub">${h(unKpiOk ? L("沒有待辦異常或未對賬項目", "All clear — ready for Stage 2/4") : L(`未分析 ${un.unanalysed_files_count} · 待批核 ${un.pending_reviews_count} · 異常 ${un.open_exceptions_count} · 未對賬 ${un.unreconciled_bank_lines_count}`, `${un.unanalysed_files_count} unanalysed · ${un.pending_reviews_count} pending · ${un.open_exceptions_count} exceptions`))}</span>
           </div>
         </div>
 
