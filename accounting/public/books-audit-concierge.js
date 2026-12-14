@@ -265,8 +265,8 @@
         short_en: "1. Bank Statements",
         title_tc: "1. 銀行及現金",
         title_en: "1. Bank & Cash",
-        prompt_tc: (pbc) => `步驟 1 / 5 — 銀行月結單：請先上載 ${pbc.client_name} 本年度（${pbc.fy_start} 至 ${pbc.fy_end} 及結算日後首月）的銀行月結單（支援 PDF、CSV 及手機拍攝相片 JPG/PNG）。上載完成後，我會立即為您解析流水、自動入賬及核對 13 個月結餘連續性！`,
-        prompt_en: (pbc) => `Step 1 / 5 — Bank Statements: Upload ${pbc.client_name}'s bank statements for ${pbc.fy_start}–${pbc.fy_end} (+ 1st post-YE month). Supports PDF, CSV, and mobile photos (JPG/PNG). Once uploaded, I'll immediately extract lines, auto-book transactions, and check 13-month continuity!`,
+        prompt_tc: (pbc) => `步驟 1 / 5 — 銀行月結單：請先上載 ${pbc.client_name} 本年度（${pbc.fy_start} 至 ${pbc.fy_end} 及結算日後首月）的銀行月結單。`,
+        prompt_en: (pbc) => `Step 1 / 5 — Bank Statements: Please upload ${pbc.client_name}'s bank statements for ${pbc.fy_start}–${pbc.fy_end} (+ 1st post-YE month).`,
       },
       {
         key: "revenue",
@@ -493,10 +493,18 @@
           const docDoneNote = p.files_processed
             ? L(`，另分析了 ${p.files_processed} 份其他類別文件`, `, plus analysed ${p.files_processed} doc(s) from Categories 2–5`)
             : "";
-          const summaryLine = L(
-            `✅ 後台自動處理完成！我已解析 ${p.bank_pdfs_processed || 0} 份本年度月結單、新匯入 ${p.bank_lines_added || 0} 筆銀行流水、自動入賬及對賬了 ${p.auto_posted_count || 0} 筆交易${p.flagged_count ? `（其中 ${p.flagged_count} 筆已標記 [待核實]）` : ""}${docDoneNote}${skipDoneNote}。`,
-            `✅ Background auto-processing complete! Parsed ${p.bank_pdfs_processed || 0} in-FY PDF(s), imported ${p.bank_lines_added || 0} bank line(s), and auto-booked ${p.auto_posted_count || 0} transaction(s)${p.flagged_count ? ` (${p.flagged_count} flagged [待核實])` : ""}${docDoneNote}${skipDoneNote}.`
-          );
+          const linesAdded = Number(p.bank_lines_added || 0);
+          const linesSkipped = Number(p.bank_lines_skipped || 0);
+          const postedCnt = Number(p.auto_posted_count || 0);
+          const summaryLine = (linesAdded === 0 && linesSkipped > 0 && postedCnt === 0)
+            ? L(
+                `✅ 後台自動處理完成！我已解析 ${p.bank_pdfs_processed || 0} 份本年度月結單（系統內已有 ${linesSkipped} 筆銀行流水並已完成入賬對賬，無需重複匯入）${docDoneNote}${skipDoneNote}。`,
+                `✅ Background auto-processing complete! Parsed ${p.bank_pdfs_processed || 0} in-FY PDF(s) (${linesSkipped} bank line(s) already imported & reconciled — no duplicates added)${docDoneNote}${skipDoneNote}.`
+              )
+            : L(
+                `✅ 後台自動處理完成！我已解析 ${p.bank_pdfs_processed || 0} 份本年度月結單、新匯入 ${linesAdded} 筆銀行流水${linesSkipped > 0 ? `（另略過 ${linesSkipped} 筆已存在流水）` : ""}、自動入賬及對賬了 ${postedCnt} 筆交易${p.flagged_count ? `（其中 ${p.flagged_count} 筆已標記 [待核實]）` : ""}${docDoneNote}${skipDoneNote}。`,
+                `✅ Background auto-processing complete! Parsed ${p.bank_pdfs_processed || 0} in-FY PDF(s), imported ${linesAdded} bank line(s)${linesSkipped > 0 ? ` (${linesSkipped} existing skipped)` : ""}, and auto-booked ${postedCnt} transaction(s)${p.flagged_count ? ` (${p.flagged_count} flagged [待核實])` : ""}${docDoneNote}${skipDoneNote}.`
+              );
           const bankStepComplete = m.missingMonths.length === 0;
           const nextLine = m.stage4Done
             ? L("🎉 資產負債表已借貸平衡且銀行結餘 0.00 差異！您可以直接下載初版審計報告：", "🎉 Balance Sheet is balanced & Bank tied out (0.00 variance)! Your Draft Audit Report is ready:")
@@ -663,7 +671,6 @@
       const html = `
         ${introLine}
         <div style="${isInitial ? "margin-top:6px" : ""}">${esc(L(gs.prompt_tc(state.pbc), gs.prompt_en(state.pbc)))}</div>
-        <div style="margin-top:6px;font-size:12px;color:var(--muted,#64748b);font-weight:600;">📂 ${esc(L(gs.title_tc, gs.title_en))}：${esc(stepStatus)}</div>
         <div class="jb-con-acts">
           <button type="button" class="btn small primary" data-con-guided-upload="${esc(gs.key)}" data-con-next-after="${nextIdx}">${esc(L(`📎 上載${gs.title_tc.replace(/^\d+\.\s*/, "")}`, `📎 Upload ${gs.short_en.replace(/^\d+\.\s*/, "")}`))}</button>
           ${isStepDone ? (nextIdx < GUIDED_STEPS.length
