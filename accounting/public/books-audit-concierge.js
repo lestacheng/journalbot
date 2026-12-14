@@ -41,6 +41,11 @@
       .jb-con-ai-btn { flex-shrink: 0; border: 1px solid var(--border, #d1d5db); background: var(--card, #fff); color: var(--fg, #1f2937); border-radius: 10px; padding: 0 10px; font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; transition: border-color .15s, background .15s, color .15s; font-family: inherit; }
       .jb-con-ai-btn:hover:not(:disabled) { border-color: var(--accent, #2563eb); color: var(--accent, #2563eb); background: #eff6ff; }
       .jb-con-ai-btn:disabled { opacity: .42; cursor: not-allowed; }
+      .jb-con-todo { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--card, #fff); border: 1px solid var(--border, #e2e8f0); font-size: 12.5px; }
+      .jb-con-todo-head { font-weight: 700; margin-bottom: 6px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .jb-con-todo-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+      .jb-con-todo-list li { display: flex; align-items: flex-start; gap: 6px; line-height: 1.45; }
+      .jb-con-todo-next { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border, #e2e8f0); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
       .jb-con-chip.ok { background: #dcfce7; color: #15803d; }
       .jb-con-chip.warn { background: #fef3c7; color: #b45309; }
       .jb-con-chip.bad { background: #fee2e2; color: #b91c1c; }
@@ -114,6 +119,86 @@
       const stage4Done = Boolean(pfs.all_clear);
       const stage5Ready = Boolean(pfs.bs_balanced);
 
+      // Compute exact outstanding items & single recommended next action
+      const outstanding = [];
+      let recommended = null;
+      const cleanName = (b) => (isTc() ? b.title_tc : b.title_en).replace(/\s*\([^)]*\)$/, "");
+
+      if (unUploadedBuckets.length) {
+        const names = unUploadedBuckets.map((b) => cleanName(b).replace(/^\d+\.\s*/, "")).join("、");
+        outstanding.push({
+          sev: "bad",
+          text: L(`欠交 ${unUploadedBuckets.length} 大類必備文件：${names}`, `Missing ${unUploadedBuckets.length} required category(ies): ${names}`),
+        });
+        if (!recommended) recommended = { label: L("補交欠缺的必備文件", "Upload missing required documents"), btnHtml: `<button type="button" class="btn small primary" data-con-action="upload">${esc(L("📎 補交欠缺文件", "📎 Upload Missing Docs"))}</button>` };
+      }
+      if (missingMonths.length) {
+        outstanding.push({
+          sev: "warn",
+          text: L(`銀行月結單尚欠 ${missingMonths.length} 個月（如 ${missingMonths.slice(0, 3).join("、")}${missingMonths.length > 3 ? " 等" : ""}）`, `${missingMonths.length} bank statement month(s) missing (e.g. ${missingMonths.slice(0, 3).join(", ")})`),
+        });
+        if (!recommended) recommended = { label: L("補交欠缺月份的銀行月結單", "Upload missing bank statement months"), btnHtml: `<button type="button" class="btn small primary" data-con-open-bucket="bank_cash">${esc(L("📎 補交銀行月結單", "📎 Upload Bank PDFs"))}</button>` };
+      }
+
+      const unanalysedBuckets = [];
+      let pendingReviewCount = 0;
+      for (const b of buckets) {
+        const inFy = (b.files || []).filter((f) => !f.out_of_fy);
+        const unan = inFy.filter((f) => !f.review_status || f.review_status === "unanalysed");
+        const pend = inFy.filter((f) => f.review_status === "pending" || f.review_status === "reviewed");
+        pendingReviewCount += pend.length;
+        if (b.key !== "bank_cash" && unan.length > 0) {
+          unanalysedBuckets.push({ bucket: b, count: unan.length, title: cleanName(b) });
+        }
+      }
+      if (unanalysedBuckets.length) {
+        const uNames = unanalysedBuckets.map((x) => `${x.title} (${x.count})`).join("、");
+        outstanding.push({
+          sev: "warn",
+          text: L(`尚有 ${unanalysedBuckets.length} 個類別未完成 AI 分析：${uNames}`, `${unanalysedBuckets.length} category(ies) have unanalysed files: ${uNames}`),
+        });
+        const first = unanalysedBuckets[0];
+        if (!recommended) recommended = { label: L(`對「${first.title}」執行 AI 分析`, `Run AI analysis for "${first.title}"`), btnHtml: `<button type="button" class="btn small primary" data-con-analyze-bucket="${esc(first.bucket.key)}" data-con-analyze-label="${esc(first.title)}">✨ ${esc(L(`AI 分析：${first.title.replace(/^\d+\.\s*/, "")}`, `Analyse ${first.title}`))}</button>` };
+      }
+      if (pendingReviewCount > 0) {
+        outstanding.push({
+          sev: "warn",
+          text: L(`文件登記冊有 ${pendingReviewCount} 份已分析文件待人工覆核及批核`, `${pendingReviewCount} analysed file(s) pending approval in Doc Register`),
+        });
+        if (!recommended) recommended = { label: L("前往文件登記冊覆核並批核已分析文件", "Review & approve analysed files in Doc Register"), btnHtml: `<button type="button" class="btn small primary" data-con-jump="document_register">${esc(L("📋 前往文件登記冊批核", "📋 Review in Doc Register"))}</button>` };
+      }
+
+      const unreconciledBank = Number(pfs.unreconciled_bank_lines || 0);
+      if (unreconciledBank > 0) {
+        outstanding.push({
+          sev: "warn",
+          text: L(`尚有 ${unreconciledBank} 筆銀行流水未對賬入賬`, `${unreconciledBank} unreconciled bank line(s) to book`),
+        });
+        if (!recommended) recommended = { label: L("執行一鍵自動入賬及對賬", "Run one-click bank auto-bookkeeping"), btnHtml: `<button type="button" class="btn small primary" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>` };
+      }
+      if (openQueries > 0) {
+        outstanding.push({
+          sev: "warn",
+          text: L(`有 ${openQueries} 項客戶查詢 / [待核實] 項目待確認`, `${openQueries} open client query(ies) / [待核實] items to resolve`),
+        });
+        if (!recommended) recommended = { label: L("在對話中逐項確認客戶查詢", "Resolve open client queries in chat"), btnHtml: `<button type="button" class="btn small primary" data-con-action="ask-ai">${esc(L(`💬 確認查詢 (${openQueries})`, `💬 Resolve Queries (${openQueries})`))}</button>` };
+      }
+      const draftJournals = Number(pfs.draft_journals_count || 0);
+      if (draftJournals > 0) {
+        outstanding.push({
+          sev: "warn",
+          text: L(`尚有 ${draftJournals} 筆草稿日記賬未過賬`, `${draftJournals} draft journal(s) not yet posted`),
+        });
+        if (!recommended) recommended = { label: L("前往日記賬過賬草稿分錄", "Post draft journals"), btnHtml: `<button type="button" class="btn small primary" data-con-jump="journals">${esc(L("📒 檢視草稿日記賬", "📒 View Draft Journals"))}</button>` };
+      }
+      if (pfs.bs_balanced === false || pfs.bank_tied_out === false) {
+        const issue = pfs.bs_balanced === false
+          ? L("資產負債表尚未借貸平衡", "Balance Sheet is not yet balanced")
+          : L(`銀行結餘與總賬尚有差異 (${pfs.bank_variance ?? ""})`, `Bank balance variance (${pfs.bank_variance ?? ""})`);
+        outstanding.push({ sev: "bad", text: issue });
+        if (!recommended) recommended = { label: L("檢視法定報表核對差異", "Check Statutory Pack tie-out"), btnHtml: `<button type="button" class="btn small primary" data-con-jump="hk_statpack">${esc(L("📊 檢視法定報表", "📊 Open StatPack"))}</button>` };
+      }
+
       const steps = [
         { label: L("① 收集資料", "1. Collect PBC"), done: stage1Done },
         { label: L("② 自動入賬", "2. Auto-Book"), done: stage2Done },
@@ -125,7 +210,35 @@
       const docxHref = "/books/hk-statpack/docx?" + new URLSearchParams({ client, from: period.from, to: period.to }).toString();
       const pdfHref = "/books/hk-statpack/pdf?" + new URLSearchParams({ client, from: period.from, to: period.to }).toString();
       const xlsxHref = "/books/client-queries/xlsx?" + new URLSearchParams({ client, lang: isTc() ? "tc" : "en" }).toString();
-      return { buckets, missingBuckets, unUploadedBuckets, allRequiredUploaded, missingMonths, openQueries, pfs, period, stage1Done, stage2Done, stage4Done, steps, firstPendingIdx, docxHref, pdfHref, xlsxHref };
+      return { buckets, missingBuckets, unUploadedBuckets, allRequiredUploaded, missingMonths, openQueries, pfs, period, stage1Done, stage2Done, stage4Done, steps, firstPendingIdx, docxHref, pdfHref, xlsxHref, outstanding, recommended };
+    };
+
+    const renderOutstandingBox = (m) => {
+      if (!m.outstanding || !m.outstanding.length) {
+        return `
+          <div class="jb-con-todo" style="border-color:#bbf7d0;background:#f0fdf4;">
+            <div class="jb-con-todo-head" style="color:#15803d;margin-bottom:0;">
+              <span>🎉 ${esc(L("全部待辦項目已清零！可直接下載初版審計報告", "All pending audit items cleared! Ready to export Audit Report"))}</span>
+            </div>
+          </div>
+        `;
+      }
+      return `
+        <div class="jb-con-todo">
+          <div class="jb-con-todo-head">
+            <span>📌 ${esc(L(`目前待辦事項 (${m.outstanding.length})`, `Outstanding Items (${m.outstanding.length})`))}</span>
+          </div>
+          <ul class="jb-con-todo-list">
+            ${m.outstanding.map((it) => `<li><span>${it.sev === "bad" ? "🔴" : "🟠"}</span><span>${esc(it.text)}</span></li>`).join("")}
+          </ul>
+          ${m.recommended ? `
+            <div class="jb-con-todo-next">
+              <span><strong>👉 ${esc(L("建議下一步：", "Next step: "))}</strong>${esc(m.recommended.label)}</span>
+              ${m.recommended.btnHtml}
+            </div>
+          ` : ""}
+        </div>
+      `;
     };
 
     const renderChipsHtml = (buckets, missingMonths = []) => `<div class="jb-con-buckets">${buckets.map((b) => {
@@ -313,8 +426,9 @@
             bubble.innerHTML = `
               <div>${esc(doneMsg)}</div>
               ${renderChipsHtml(m.buckets, m.missingMonths)}
+              ${renderOutstandingBox(m)}
               <div class="jb-con-acts">
-                <button type="button" class="btn small primary" data-con-jump="document_register">${esc(L("📋 前往文件登記冊檢視", "📋 View in Doc Register"))}</button>
+                <button type="button" class="btn small" data-con-jump="document_register">${esc(L("📋 前往文件登記冊檢視", "📋 View in Doc Register"))}</button>
                 ${m.allRequiredUploaded ? `<button type="button" class="btn small" data-con-action="auto-run">${esc(L("🚀 一鍵自動處理", "🚀 One-Click Auto-Process"))}</button>` : ""}
               </div>
             `;
@@ -335,6 +449,7 @@
           bubble.innerHTML = `
             <div>${esc(summaryLine)}</div>
             <div style="margin-top:6px">${esc(nextLine)}</div>
+            ${renderOutstandingBox(m)}
             <div class="jb-con-acts">
               <a class="btn small primary" href="${esc(m.docxHref)}" download>${esc(L("📄 下載初版審計報告 (.docx)", "📄 Draft Audit (.docx)"))}</a>
               <a class="btn small" href="${esc(m.pdfHref)}" target="_blank" rel="noopener">${esc(L("📑 法定報表 & BIR51 (.pdf)", "📑 StatPack (.pdf)"))}</a>
@@ -478,6 +593,7 @@
         <div>${esc(L(`您好！我是您的 AI 審計管家 😊 我現正為 ${state.pbc.client_name} 準備 ${state.pbc.fy_start} 至 ${state.pbc.fy_end} 的審計報告。`, `Hi! I'm your AI Audit Concierge 😊 I'm preparing the ${state.pbc.fy_start}–${state.pbc.fy_end} audit report for ${state.pbc.client_name}.`))}</div>
         <div style="margin-top:6px">${esc(L(`我剛檢查了客戶資料夾，目前還需要補充：${missNames || "銀行月結單"}${moText}。請點擊下方「📎 上載文件」一次拖放所有檔案，我會自動幫您分類整理！`, `I checked your folder and still need: ${missNames || "bank statements"}${moText}. Click "📎 Upload Docs" below to drop all your files at once — I'll sort them automatically!`))}</div>
         ${renderChipsHtml(m0.buckets, m0.missingMonths)}
+        ${renderOutstandingBox(m0)}
         <div class="jb-con-acts">
           <button type="button" class="btn small primary" data-con-action="upload">${esc(L("📎 上載文件", "📎 Upload Docs"))}</button>
           <button type="button" class="btn small" data-con-action="next">${esc(L("下一步 →", "Next →"))}</button>
