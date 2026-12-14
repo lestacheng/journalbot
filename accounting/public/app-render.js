@@ -565,10 +565,29 @@ document.getElementById("main").addEventListener("click", async (ev) => {
   const deleteSelected = ev.target.closest('[data-delete-selected]');
   if (deleteSelected) {
     const ids = [...document.querySelectorAll('[data-file-select]:checked')].map(input => input.dataset.fileSelect);
-    if (!ids.length || !confirm(`Delete ${ids.length} selected ${ids.length === 1 ? 'file' : 'files'}?`)) return;
+    if (!ids.length || !confirm(language === 'tc' ? `確定要刪除已選取的 ${ids.length} 份檔案嗎？` : `Delete ${ids.length} selected ${ids.length === 1 ? 'file' : 'files'}?`)) return;
     deleteSelected.disabled = true;
-    try { await fileRequest('files','DELETE',{ids}); await render(); }
-    catch(error) { showNotice(error.message,false); deleteSelected.disabled = false; }
+    try {
+      await fileRequest('files','DELETE',{ids});
+      await render();
+    } catch(error) {
+      if (/linked to records/i.test(String(error.message || ''))) {
+        const okUnlink = confirm(language === 'tc'
+          ? '所選檔案中有部分已關聯至會計記錄（日記賬／發票／帳單）。\n\n刪除檔案只會移除檔案附件連結及分析紀錄，不會影響或刪除任何現有會計記錄。\n\n是否繼續解除連結並刪除？'
+          : 'One or more selected files are linked to accounting records.\n\nDeleting will only remove the attachment link (your accounting records will NOT be affected or deleted).\n\nUnlink and delete these files?');
+        if (okUnlink) {
+          try {
+            await fileRequest('files', 'DELETE', { ids, unlink_records: true });
+            showNotice(language === 'tc' ? `已解除附件連結並刪除 ${ids.length} 份檔案（現有會計記錄不受影響）` : `Unlinked and deleted ${ids.length} file(s) (accounting records preserved)`, true);
+            await render();
+            return;
+          } catch (e2) { showNotice(e2.message, false); deleteSelected.disabled = false; return; }
+        }
+      } else {
+        showNotice(error.message, false);
+      }
+      deleteSelected.disabled = false;
+    }
     return;
   }
   const menuButton = ev.target.closest('[data-file-menu], [data-folder-menu]');
@@ -596,7 +615,18 @@ function showFileMenu(button) {
   const actions = isFolder ? [['rename','✎','Rename'],['delete','♲','Delete']] : [['rename','✎','Rename'],['move','↪','Move to'],['duplicate','⧉','Duplicate'],['delete','♲','Delete']];
   actions.forEach(([action,icon,label]) => { const item=document.createElement('button'); item.type='button'; item.setAttribute('role','menuitem'); item.textContent=icon+'  '+label; item.onclick=async () => { menu.remove(); try {
     if (action === 'rename') { const name=prompt('New name:',button.dataset.name); if (name === null || !name.trim()) return; await fileRequest((isFolder?'file-folders/':'files/')+encodeURIComponent(id),'PATCH',{name:name.trim()}); }
-    if (action === 'delete') { if (!confirm(isFolder?'Delete this folder and its subfolders? Their files will move to Unassigned.':'Delete this file?')) return; await fileRequest((isFolder?'file-folders/':'files/')+encodeURIComponent(id),'DELETE'); if (isFolder && fileFolder === 'folder:'+id) fileFolder = button.dataset.parentFolder ? 'folder:'+button.dataset.parentFolder : 'unassigned'; }
+    if (action === 'delete') {
+      if (!confirm(isFolder?'Delete this folder and its subfolders? Their files will move to Unassigned.':(language==='tc'?'確定要刪除此檔案嗎？':'Delete this file?'))) return;
+      try {
+        await fileRequest((isFolder?'file-folders/':'files/')+encodeURIComponent(id),'DELETE');
+      } catch (delErr) {
+        if (!isFolder && /linked records/i.test(String(delErr.message || ''))) {
+          if (!confirm(language==='tc' ? '此檔案已關聯至會計記錄。刪除只會移除附件連結，不會影響或刪除現有會計記錄。是否繼續解除連結並刪除？' : 'This file is linked to accounting records. Deleting will only remove the attachment link (your accounting records will NOT be affected). Unlink and delete?')) return;
+          await fileRequest('files/'+encodeURIComponent(id)+'?unlink=1','DELETE');
+        } else { throw delErr; }
+      }
+      if (isFolder && fileFolder === 'folder:'+id) fileFolder = button.dataset.parentFolder ? 'folder:'+button.dataset.parentFolder : 'unassigned';
+    }
     if (action === 'duplicate') await fileRequest('files/'+encodeURIComponent(id),'POST');
     if (action === 'move') { showFileMoveMenu(button,id); return; }
     await render();

@@ -790,20 +790,37 @@ createServer(async (req, res) => {
       return json(res, 200, { ok: true, file_id: f.id, bucket_key: bucketKey, folder_id: folderRow.id, folder_name: folderRow.name });
     }
     if (path === "/files" && req.method === "DELETE") {
-      const data = JSON.parse(await readBody(req));
+      const data = JSON.parse(await readBody(req) || "{}");
       const ids = [...new Set(Array.isArray(data.ids) ? data.ids.map(String) : [])];
+      const unlinkRecords = Boolean(data.unlink_records);
       if (!ids.length || ids.length > 500 || ids.some(id => !/^[a-f0-9-]{36}$/.test(id))) return json(res, 400, { error: "Select between 1 and 500 valid files" });
       const files = [];
+      let linkedCount = 0;
       for (const id of ids) {
-        const file = await ledger.db.get("SELECT id,client_id FROM client_files WHERE id=?", id);
+        const file = await ledger.db.get("SELECT id,client_id,name FROM client_files WHERE id=?", id);
         if (!file) return json(res, 404, { error: "One or more files were not found. Nothing was deleted." });
         await assertFileAllowed(req, file);
-        if (await ledger.db.get("SELECT 1 FROM record_file_links WHERE file_id=? LIMIT 1", id)) return json(res, 409, { error: "One or more files are linked to records. Remove those links before deleting." });
+        const hasLink = await ledger.db.get("SELECT 1 FROM record_file_links WHERE file_id=? LIMIT 1", id);
+        if (hasLink) linkedCount++;
         files.push(file);
       }
-      await ledger.transaction(async () => { for (const file of files) await ledger.db.run("DELETE FROM client_files WHERE id=?", file.id); });
+      if (linkedCount > 0 && !unlinkRecords) {
+        return json(res, 409, {
+          error: "One or more files are linked to records. Remove those links before deleting.",
+          requires_unlink: true,
+          linked_count: linkedCount,
+        });
+      }
+      await ledger.transaction(async () => {
+        for (const file of files) {
+          await ledger.db.run("DELETE FROM record_file_links WHERE file_id=?", file.id);
+          await ledger.db.run("DELETE FROM document_analysis_reviews WHERE file_id=?", file.id);
+          await ledger.db.run("DELETE FROM client_files WHERE id=?", file.id);
+        }
+      });
       for (const file of files) { try { unlinkSync(join(fileDir, file.id)); } catch (error) { if (error.code !== "ENOENT") throw error; } }
-      return json(res, 200, { ok: true, deleted: files.length });
+      await logActionAudit(files[0]?.client_id ?? null, "delete_files", actorFromReq(req, "web"), `Deleted ${files.length} file(s)${linkedCount ? ` (unlinked ${linkedCount} attached file(s); accounting records preserved)` : ""}`);
+      return json(res, 200, { ok: true, deleted: files.length, unlinked: linkedCount });
     }
     if (path === "/file-archives" && req.method === "POST") {
       assertGlobalFoldersAllowed(req);
@@ -1411,12 +1428,19 @@ createServer(async (req, res) => {
       return json(res, 201, { id });
     }
     if (fileMatch && req.method === "DELETE") {
-      const file = await ledger.db.get("SELECT id,client_id FROM client_files WHERE id=?", fileMatch[1]);
+      const file = await ledger.db.get("SELECT id,client_id,name FROM client_files WHERE id=?", fileMatch[1]);
       if (!file) return json(res, 404, { error: "File not found" });
       await assertFileAllowed(req, file);
-      if (await ledger.db.get("SELECT 1 FROM record_file_links WHERE file_id=? LIMIT 1", fileMatch[1])) return json(res, 409, { error: "Remove this file from linked records before deleting it." });
+      const unlinkOk = url.searchParams.get("unlink") === "1";
+      const hasLink = await ledger.db.get("SELECT 1 FROM record_file_links WHERE file_id=? LIMIT 1", fileMatch[1]);
+      if (hasLink && !unlinkOk) return json(res, 409, { error: "Remove this file from linked records before deleting it.", requires_unlink: true });
+      await ledger.transaction(async () => {
+        await ledger.db.run("DELETE FROM record_file_links WHERE file_id=?", file.id);
+        await ledger.db.run("DELETE FROM document_analysis_reviews WHERE file_id=?", file.id);
+        await ledger.db.run("DELETE FROM client_files WHERE id=?", file.id);
+      });
       try { unlinkSync(join(fileDir, file.id)); } catch (error) { if (error.code !== "ENOENT") throw error; }
-      await ledger.db.run("DELETE FROM client_files WHERE id=?", file.id);
+      await logActionAudit(file.client_id ?? null, "delete_file", actorFromReq(req, "web"), `Deleted file ${file.name}${hasLink ? " (unlinked from records; accounting records preserved)" : ""}`);
       return json(res, 200, { ok: true });
     }
 
