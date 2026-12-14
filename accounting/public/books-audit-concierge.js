@@ -256,7 +256,6 @@
             <span>${esc(statsLine)}</span>
             <button type="button" class="btn small" id="jbConCancelJobBtn">${esc(L("取消", "Cancel"))}</button>
           </div>
-          <div style="font-size:11px;color:var(--muted,#94a3b8);margin-top:4px;">${esc(L("💡 任務正在後台執行，您可以安心切換至其他頁面，右上角 🔔 通知鈴會即時顯示進度。", "💡 Running in background — you can switch modules freely; check 🔔 in the top bar for live progress."))}</div>
         `;
         bubble.querySelector("#jbConCancelJobBtn")?.addEventListener("click", async () => {
           await fetch("/books/batch-jobs/" + encodeURIComponent(j.id) + "/cancel", { method: "POST" }).catch(() => {});
