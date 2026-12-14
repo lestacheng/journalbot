@@ -9,12 +9,11 @@ ARG ENGINES="@anthropic-ai/claude-code @openai/codex"
 RUN if [ -n "$ENGINES" ]; then npm install -g $ENGINES; fi
 
 COPY package.json package-lock.json /journalbot/
+RUN cd /journalbot && npm ci --omit=dev --maxsockets=3 --fetch-retries=5 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=30000
 COPY whatsapp/package.json /journalbot/whatsapp/package.json
+RUN cd /journalbot/whatsapp && npm install --omit=dev --maxsockets=3 --fetch-retries=5 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=30000
 COPY branding/rebrand.mjs /journalbot/rebrand.mjs
-RUN cd /journalbot && npm ci --omit=dev \
- && cd /journalbot/whatsapp && npm install --omit=dev \
- && node /journalbot/rebrand.mjs /app JournalBot \
- && mkdir -p /data/journalbot
+RUN node /journalbot/rebrand.mjs /app JournalBot && mkdir -p /data/journalbot
 COPY migrations /journalbot/migrations
 COPY accounting /journalbot/accounting
 COPY auth /journalbot/auth
