@@ -50,12 +50,32 @@
     document.head.appendChild(st);
   }
 
+  async function safeFetchJson(url, retries = 2) {
+    let lastErr;
+    for (let i = 0; i <= retries; i++) {
+      try {
+        const r = await fetch(url);
+        const txt = await r.text();
+        let data;
+        try { data = JSON.parse(txt); } catch {
+          throw new Error(txt.slice(0, 140) || `HTTP ${r.status}`);
+        }
+        if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+        return data;
+      } catch (e) {
+        lastErr = e;
+        if (i < retries) await new Promise((res) => setTimeout(res, 1000));
+      }
+    }
+    throw lastErr;
+  }
+
   async function fetchConciergeState(client) {
     const lang = isTc() ? "tc" : "en";
     const [pbc, queries, pack] = await Promise.all([
-      fetch("/books/pbc-checklist?client=" + encodeURIComponent(client)).then((r) => r.json()),
-      fetch("/books/client-queries?client=" + encodeURIComponent(client) + "&lang=" + lang).then((r) => r.json()),
-      fetch("/books/hk-statpack?client=" + encodeURIComponent(client)).then((r) => r.json()),
+      safeFetchJson("/books/pbc-checklist?client=" + encodeURIComponent(client)),
+      safeFetchJson("/books/client-queries?client=" + encodeURIComponent(client) + "&lang=" + lang),
+      safeFetchJson("/books/hk-statpack?client=" + encodeURIComponent(client)),
     ]);
     return { pbc, queries, pack };
   }

@@ -796,9 +796,9 @@ createServer(async (req, res) => {
         try {
           const lower = name.toLowerCase();
           if (mime === "application/pdf" || lower.endsWith(".pdf")) {
-            extractedText = extractPdfTextWithOcr(diskPath, 2).text || "";
+            extractedText = (await extractPdfTextWithOcrAsync(diskPath, 2)).text || "";
           } else if (mime.startsWith("image/") || /\.(png|jpe?g|webp|bmp|tiff?)$/i.test(lower)) {
-            extractedText = runTesseractOcr(diskPath) || "";
+            extractedText = (await runTesseractOcrAsync(diskPath)) || "";
           } else if (lower.endsWith(".xlsx")) {
             extractedText = extractXlsxText(diskPath, 8000).text || "";
           } else if (/\.(csv|txt)$/i.test(lower)) {
@@ -1077,11 +1077,11 @@ createServer(async (req, res) => {
       await assertClientAllowed(req, client.id);
       const fyEndParam = url.searchParams.get("fy_end") || "";
       const forceRescan = url.searchParams.get("rescan") === "1";
-      const extractFn = (f) => {
+      const extractFn = async (f) => {
         const diskPath = join(fileDir, f.id);
         const mime = String(f.mime || "").toLowerCase();
         if (mime === "application/pdf" || String(f.name || "").toLowerCase().endsWith(".pdf")) {
-          return extractPdfTextWithOcr(diskPath, 6);
+          return extractPdfTextWithOcrAsync(diskPath, 6);
         }
         return { text: readFileSync(diskPath, "utf8").slice(0, 80000) };
       };
@@ -1287,7 +1287,7 @@ createServer(async (req, res) => {
         const diskPath = join(fileDir, f.id);
         const mime = String(f.mime || "").toLowerCase();
         if (mime === "application/pdf" || filename.toLowerCase().endsWith(".pdf")) {
-          const ex = extractPdfTextWithOcr(diskPath, 10);
+          const ex = await extractPdfTextWithOcrAsync(diskPath, 10);
           rawText = ex.text;
           ocrUsed = ex.ocrUsed;
           pages = ex.pages;
@@ -1346,7 +1346,7 @@ createServer(async (req, res) => {
         try {
           await assertFileAllowed(req, f);
           const diskPath = join(fileDir, f.id);
-          const ex = extractPdfTextWithOcr(diskPath, 10);
+          const ex = await extractPdfTextWithOcrAsync(diskPath, 10);
           const parsed = parseBankStatementText(ex.text, f.name);
           const secs = Array.isArray(parsed.sections) && parsed.sections.length ? parsed.sections : [{ name: "Main", lines: parsed.lines || [], balanced: parsed.balanced, variance: parsed.variance }];
           let chosenLines = [];
@@ -1490,13 +1490,13 @@ createServer(async (req, res) => {
       const isImg = mime.startsWith("image/") || /\.(png|jpe?g|webp|tiff?|bmp)$/i.test(lowerName);
       let pages = 0, text = "", isScanned = true, ocrUsed = false;
       if (isPdf) {
-        const ex = extractPdfTextWithOcr(diskPath, 6);
+        const ex = await extractPdfTextWithOcrAsync(diskPath, 6);
         pages = ex.pages;
         text = ex.text.slice(0, 40000);
         isScanned = ex.isScanned;
         ocrUsed = ex.ocrUsed;
       } else if (isImg) {
-        const out = runTesseractOcr(diskPath);
+        const out = await runTesseractOcrAsync(diskPath);
         if (out) {
           pages = 1;
           text = `--- Image (OCR) ---\n${out}`.slice(0, 40000);

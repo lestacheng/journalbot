@@ -202,55 +202,62 @@ export function inferStatementMonth(parsed, filename = "") {
 /**
  * Scan a list of bank PDF files and return structured per-sub-account monthly scan records.
  */
-export function scanBankStatementFiles(files, extractTextFn) {
+export async function scanBankStatementFiles(files, extractTextFn) {
   const scans = [];
   for (const f of files) {
+    let pushedForFile = 0;
     try {
-      const extracted = extractTextFn(f);
+      const extracted = await extractTextFn(f);
       const rawText = typeof extracted === "string" ? extracted : String(extracted?.text || "");
-      if (!rawText.trim()) continue;
-      const parsed = parseBankStatementText(rawText, f.name);
-      const ym = inferStatementMonth(parsed, f.name);
-      const sections = (parsed.sections && parsed.sections.length)
-        ? parsed.sections
-        : [{
-            name: parsed.currency ? `${parsed.currency} Account` : "Main Account",
-            currency: parsed.currency || "HKD",
-            opening_balance: parsed.opening_balance,
-            closing_balance: parsed.closing_balance,
-            total_in: parsed.total_in || 0,
-            total_out: parsed.total_out || 0,
-            variance: parsed.variance,
-            balanced: parsed.balanced,
-            lines: parsed.lines || [],
-          }];
+      if (rawText.trim()) {
+        const parsed = parseBankStatementText(rawText, f.name);
+        const ym = inferStatementMonth(parsed, f.name);
+        const sections = (parsed.sections && parsed.sections.length)
+          ? parsed.sections
+          : [{
+              name: parsed.currency ? `${parsed.currency} Account` : "Main Account",
+              currency: parsed.currency || "HKD",
+              opening_balance: parsed.opening_balance,
+              closing_balance: parsed.closing_balance,
+              total_in: parsed.total_in || 0,
+              total_out: parsed.total_out || 0,
+              variance: parsed.variance,
+              balanced: parsed.balanced,
+              lines: parsed.lines || [],
+            }];
 
-      for (const sec of sections) {
-        // Skip completely empty sections with no opening, closing, or lines
-        if (sec.opening_balance === null && sec.closing_balance === null && !(sec.lines || []).length) continue;
-        const accountKey = `${parsed.bank_name || "Bank"} · ${sec.name || "Main"} (${sec.currency || "HKD"})`;
-        scans.push({
-          file_id: f.id,
-          file_name: f.name,
-          bank_name: parsed.bank_name || "",
-          account_number: parsed.account_number || "",
-          account_key: accountKey,
-          section_name: sec.name || "Main",
-          currency: sec.currency || parsed.currency || "HKD",
-          ym,
-          period: parsed.period || "",
-          opening_balance: sec.opening_balance,
-          closing_balance: sec.closing_balance,
-          total_in: round2(sec.total_in || 0),
-          total_out: round2(sec.total_out || 0),
-          internal_variance: sec.variance !== null && sec.variance !== undefined ? round2(sec.variance) : null,
-          internal_balanced: sec.balanced,
-          line_count: (sec.lines || []).length,
-          scanned_at: new Date().toISOString(),
-        });
+        for (const sec of sections) {
+          // Skip completely empty sections with no opening, closing, or lines
+          if (sec.opening_balance === null && sec.closing_balance === null && !(sec.lines || []).length) continue;
+          const accountKey = `${parsed.bank_name || "Bank"} · ${sec.name || "Main"} (${sec.currency || "HKD"})`;
+          scans.push({
+            file_id: f.id,
+            file_name: f.name,
+            bank_name: parsed.bank_name || "",
+            account_number: parsed.account_number || "",
+            account_key: accountKey,
+            section_name: sec.name || "Main",
+            currency: sec.currency || parsed.currency || "HKD",
+            ym,
+            period: parsed.period || "",
+            opening_balance: sec.opening_balance,
+            closing_balance: sec.closing_balance,
+            total_in: round2(sec.total_in || 0),
+            total_out: round2(sec.total_out || 0),
+            internal_variance: sec.variance !== null && sec.variance !== undefined ? round2(sec.variance) : null,
+            internal_balanced: sec.balanced,
+            line_count: (sec.lines || []).length,
+            scanned_at: new Date().toISOString(),
+          });
+          pushedForFile++;
+        }
       }
     } catch {
       // Ignore unparseable non-statement PDFs silently
+    }
+    if (!pushedForFile) {
+      // Cache sentinel so unparseable/scanned PDFs aren't re-OCRed on every checklist load
+      scans.push({ file_id: f.id, file_name: f.name, unparsed: true, scanned_at: new Date().toISOString() });
     }
   }
   return scans;
@@ -489,7 +496,7 @@ export async function computePbcChecklist(ledger, { clientId, fyEndParam, forceR
   const toScan = forceRescan ? bankPdfCandidates : bankPdfCandidates.filter((f) => !scannedIds.has(f.id));
 
   if (extractTextFn && toScan.length) {
-    const fresh = scanBankStatementFiles(toScan, extractTextFn);
+    const fresh = await scanBankStatementFiles(toScan, extractTextFn);
     const keepOld = forceRescan ? [] : cachedScans.filter((s) => !toScan.some((f) => f.id === s.file_id));
     cachedScans = [...keepOld, ...fresh];
     await db.run(
