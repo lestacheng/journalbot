@@ -64,20 +64,23 @@
     let uploadedItems = [];
     let bucketCounts = {};
     let bucketStatuses = {};
+    let bucketFiles = {};
 
     const syncCountsFromPbc = (pbc) => {
       for (const b of pbc?.buckets || []) {
         bucketCounts[b.key] = b.file_count || 0;
         bucketStatuses[b.key] = b.status || "missing";
+        bucketFiles[b.key] = Array.isArray(b.files) ? b.files.map((f) => ({ ...f })) : [];
       }
     };
-    if (pbcData) syncCountsFromPbc(pbcData);
-    else {
+    const refreshPbcFromServer = async () => {
       try {
         const r = await fetch("/books/pbc-checklist?client=" + encodeURIComponent(client));
         if (r.ok) syncCountsFromPbc(await r.json());
       } catch {}
-    }
+    };
+    if (pbcData) syncCountsFromPbc(pbcData);
+    else await refreshPbcFromServer();
 
     const bucketLabel = (key) => {
       const b = BUCKETS.find((x) => x.key === key);
@@ -141,6 +144,35 @@
               </div>
 
               <div>
+                ${selectedMode !== "auto" ? (() => {
+                  const existingList = bucketFiles[selectedMode] || [];
+                  return `
+                    <div style="margin-bottom:14px;">
+                      <div style="font-size:12.5px;font-weight:700;color:var(--fg,#0f172a);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;">
+                        <span>📁 ${esc(bucketLabel(selectedMode))} — ${esc(L("已存檔文件", "Files in this category"))} (${existingList.length})</span>
+                      </div>
+                      <div class="jb-su-list">
+                        ${existingList.length
+                          ? existingList.map((f) => `
+                              <div class="jb-su-item">
+                                <div class="jb-su-item-info">
+                                  <div class="jb-su-item-name">${f.review_status === "approved" ? "✅ " : "📄 "}${esc(f.name)}</div>
+                                  <div class="jb-su-item-meta">
+                                    <span class="ios-badge" style="${f.review_status === "approved" ? "background:#dcfce7;color:#15803d;" : ""}">${esc(f.review_status === "approved" ? L("已批核", "Approved") : f.review_status === "reviewed" ? L("已覆核", "Reviewed") : L("已上載", "Uploaded"))}</span>
+                                    ${f.category ? `<span>${esc(f.category)}</span>` : ""}
+                                    <a href="/books/files/${esc(f.file_id)}" target="_blank" rel="noopener" style="font-size:11.5px;">${esc(L("下載檢視", "Download"))}</a>
+                                  </div>
+                                </div>
+                                <select class="jb-su-existing-recat" data-fid="${esc(f.file_id)}" data-old-bucket="${esc(selectedMode)}" style="font-size:12px;height:30px;border-radius:8px;padding:0 8px">
+                                  ${BUCKETS.map((b) => `<option value="${esc(b.key)}"${b.key === selectedMode ? " selected" : ""}>${esc(isTc() ? b.tc : b.en)}</option>`).join("")}
+                                </select>
+                              </div>
+                            `).join("")
+                          : `<p class="muted" style="font-size:12.5px;margin:4px 0">${esc(L("此類別目前尚未有檔案。您可以直接拖放檔案到上方區域上載。", "No files in this category yet. Drag & drop files above to upload."))}</p>`}
+                      </div>
+                    </div>
+                  `;
+                })() : ""}
                 <div style="font-size:12.5px;font-weight:700;color:var(--muted,#64748b);margin-bottom:8px;display:flex;justify-content:space-between;">
                   <span>${esc(L("本次智能上載及分類結果", "Uploaded & Auto-Classified Files"))} (${uploadedItems.length})</span>
                   ${uploadedItems.length ? `<span style="color:#15803d">${esc(L("已自動存檔至客戶檔案庫資料夾", "Saved to client Files folders"))}</span>` : ""}
@@ -230,6 +262,8 @@
             slot.reason = d.reason;
             slot.folder_name = d.folder_name;
             bucketCounts[d.bucket_key] = (bucketCounts[d.bucket_key] || 0) + 1;
+            if (!bucketFiles[d.bucket_key]) bucketFiles[d.bucket_key] = [];
+            bucketFiles[d.bucket_key].unshift({ file_id: d.id, name: d.name, category: d.doc_category || "", review_status: "unanalysed" });
             if (!bucketStatuses[d.bucket_key] || bucketStatuses[d.bucket_key] === "missing") {
               bucketStatuses[d.bucket_key] = "uploaded";
             }
@@ -269,8 +303,28 @@
             item.bucket_key = nextBucket;
             item.folder_name = d.folder_name;
             item.reason = L("已手動調整類別", "Moved manually");
-            bucketCounts[oldBucket] = Math.max(0, (bucketCounts[oldBucket] || 1) - 1);
-            bucketCounts[nextBucket] = (bucketCounts[nextBucket] || 0) + 1;
+            await refreshPbcFromServer();
+            if (typeof showNotice === "function") showNotice(L(`已移至「${bucketLabel(nextBucket)}」`, `Moved to ${bucketLabel(nextBucket)}`), true);
+            render();
+          } catch (e) {
+            if (typeof showNotice === "function") showNotice(e.message || String(e), false);
+          }
+        };
+      });
+
+      overlay.querySelectorAll(".jb-su-existing-recat").forEach((sel) => {
+        sel.onchange = async () => {
+          const fid = sel.dataset.fid;
+          const nextBucket = sel.value;
+          try {
+            const r = await fetch("/books/files/recategorize", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ file_id: fid, bucket_key: nextBucket }),
+            });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || "Failed to move file");
+            await refreshPbcFromServer();
             if (typeof showNotice === "function") showNotice(L(`已移至「${bucketLabel(nextBucket)}」`, `Moved to ${bucketLabel(nextBucket)}`), true);
             render();
           } catch (e) {

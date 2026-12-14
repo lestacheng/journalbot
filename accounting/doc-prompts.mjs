@@ -182,28 +182,28 @@ export function classifyDocument({ filename = "", folderName = "", text = "" } =
   const head = String(text || "").slice(0, 3000).toLowerCase();
   const combined = `${folder} ${name}`;
 
-  // 1. Payroll / IR56B / MPF
+  // 1. Bank Statements (check BEFORE payroll/loan so bank statements containing salary/MPF/loan lines stay 02_BANKING)
+  if (/bank\s*statement|月結單|對帳單|對賬單|hsbc|hang\s*seng|bochk|standard\s*chartered|dbs|airwallex|\b\d{3}-\d{6}-\d{3}\b|^\s*20[1-3]\d[-_](0?[1-9]|1[0-2])(?:\b|[-_.])/i.test(combined) ||
+      /statement of account|opening balance|closing balance|account summary|portfolio summary|balance brought forward|balance carried forward|b\/f\s*balance|c\/f\s*balance|total\s+no\.?\s+of\s+deposits|hsbc\s+business\s+direct|hongkong\s+and\s+shanghai\s+banking|hang\s+seng\s+bank|bank\s+of\s+china\s*\(hong\s+kong\)|standard\s+chartered\s+bank|dbs\s+bank|承上結餘|結轉結餘|\b\d{3}-\d{6}-\d{3}\b/i.test(head)) {
+    return { category: "02_BANKING", confidence: "high", reason: "Matched Bank Statement pattern" };
+  }
+
+  // 2. Payroll / IR56B / MPF
   if (/\bir56[bmefg]?\b|mpf|强積金|強積金|payslip|payroll|糧單|salary|employer's return/i.test(combined) ||
       /\bir56b\b|employer's return of remuneration|mandatory provident fund/i.test(head)) {
     return { category: "05_PAYROLL", confidence: "high", reason: "Matched IR56B/MPF/Payroll pattern" };
   }
 
-  // 2. Loan / 100% SME Financing
+  // 3. Loan / 100% SME Financing
   if (/百分百|repayment\s*schedule|loan|mortgage|facility|貸款|按揭|融資/i.test(combined) ||
       /repayment schedule|sme financing guarantee|loan account|principal repaid/i.test(head)) {
     return { category: "02_LOAN", confidence: "high", reason: "Matched Loan/100% SME Financing pattern" };
   }
 
-  // 3. Prior-Year Audit Report, Financial Statements, Tax Computation
+  // 4. Prior-Year Audit Report, Financial Statements, Tax Computation
   if (/tax\s*comp|bir51|audit\s*report|fs\s*fy\d|financial\s*statement|報稅表|利得稅計算|審計報告|核數報告|trial\s*balance/i.test(combined) ||
       /profits tax computation|independent auditor's report|statement of profit or loss|assessable profit|loss carried forward/i.test(head)) {
     return { category: "07_PRIOR_YEAR", confidence: "high", reason: "Matched Tax Computation / Audit / FS pattern" };
-  }
-
-  // 4. Bank Statements
-  if (/bank\s*statement|月結單|hsbc|hang\s*seng|bochk|standard\s*chartered|dbs|\b\d{3}-\d{6}-\d{3}\b/i.test(combined) ||
-      /statement of account|opening balance|closing balance|account summary|balance brought forward/i.test(head)) {
-    return { category: "02_BANKING", confidence: "high", reason: "Matched Bank Statement pattern" };
   }
 
   // 5. Statutory Documents
