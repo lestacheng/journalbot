@@ -49,7 +49,7 @@ export async function getStatutoryDocs(ledger, clientId) {
        AND (
          LOWER(name) ~ '((^|[^a-z0-9])(nar|nnc|nsc|nr)[\\s_-]?[12]([^a-z0-9]|$)|(^|[^a-z0-9])nd[\\s_-]?2[ab]?([^a-z0-9]|$)|\\bbr\\b|business\\s*reg|\\bci\\b|incorporation|annual\\s*return|statutory|商業登記|周年申報|週年申報|註冊證書)'
          OR id IN (SELECT file_id FROM document_analysis_reviews WHERE client_id = ? AND category = '01_STATUTORY')
-         OR folder_id IN (SELECT id FROM client_folders WHERE client_id = ? AND LOWER(name) ~ '(statutory|法定|01_statutory|5\\.)')
+         OR folder_id IN (SELECT id FROM file_folders WHERE client_id = ? AND LOWER(name) ~ '(statutory|法定|01_statutory|5\\.)')
        )
      ORDER BY created_at DESC`,
     clientId, clientId, clientId
