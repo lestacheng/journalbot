@@ -10,7 +10,7 @@
 
   let activePayrollFyEnd = "";
 
-  async function renderPayrollIr56bPage(client, fyEndOverride = "") {
+  async function renderPayrollIr56bPage(client, fyEndOverride = "", { expandSchedule = false } = {}) {
     const view = document.getElementById("main");
     if (!view) return;
     if (!client) {
@@ -19,6 +19,7 @@
     }
 
     if (fyEndOverride) activePayrollFyEnd = fyEndOverride;
+    let showSchedule = Boolean(expandSchedule);
 
     view.innerHTML = `<div class="books-home"><div class="ios-card"><p class="hint">${esc(L("正在載入薪酬及 IR56B 核對表…", "Loading Payroll & IR56B schedule…"))}</p></div></div>`;
 
@@ -64,7 +65,7 @@
         <div class="ios-page-head" style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
           <div>
             <h1 style="margin:0">${esc(L("薪酬及 IR56B 核對", "Payroll & IR56B Reconciliation"))}</h1>
-            <p class="hint" style="margin:4px 0 0">${esc(L(`財政年度：${data.fy_start} 至 ${data.fy_end} · 董事酬金將自動連動至審計報告附註（《公司條例》第 383 條）`, `FY: ${data.fy_start} to ${data.fy_end} · Directors' Remuneration automatically feeds Cap. 622 s.383 Note in Audit Report`))}</p>
+            <p class="hint" style="margin:4px 0 0">${esc(L(`財政年度：${data.fy_start} 至 ${data.fy_end}`, `FY: ${data.fy_start} to ${data.fy_end}`))}</p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
             ${fyOptions.length ? `
@@ -102,7 +103,7 @@
           </div>
         </div>
 
-        <div class="ios-card" style="padding:16px;margin-bottom:16px;">
+        ${showSchedule ? `<div class="ios-card" style="padding:16px;margin-bottom:16px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
               <strong>${esc(L("IR56B 員工及董事薪酬明細表", "IR56B Director & Employee Remuneration Schedule"))}</strong>
@@ -113,7 +114,10 @@
               ${data.num_ir56b_reported ? `<span class="ios-badge">${esc(L(`BIR56A 申報：${data.num_ir56b_reported} 份`, `BIR56A Reported: ${data.num_ir56b_reported}`))}</span>` : ""}
               ${data.declarant_name ? `<span style="font-size:12px;color:var(--muted,#64748b);">${esc(L("簽署人：", "Declarant: "))}${esc(data.declarant_name)}${data.declaration_date ? ` (${esc(data.declaration_date)})` : ""}</span>` : ""}
             </div>
-            <button type="button" class="btn primary small" id="jbPrSaveBtn">💾 ${esc(L("儲存核對表", "Save Schedule"))}</button>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button type="button" class="btn small" id="jbPrHideScheduleBtn">${esc(L("收合明細", "Hide"))}</button>
+              <button type="button" class="btn primary small" id="jbPrSaveBtn">💾 ${esc(L("儲存核對表", "Save Schedule"))}</button>
+            </div>
           </div>
 
           <div class="ios-table-wrap ios-inv-table acct-table">
@@ -121,9 +125,9 @@
               <thead>
                 <tr>
                   <th style="width:46px;">#</th>
-                  <th>${esc(L("姓名（英文全名）", "Employee / Director Name"))}</th>
+                  <th style="min-width:165px;">${esc(L("姓名（英文全名）", "Employee / Director Name"))}</th>
                   <th style="width:62px;">${esc(L("性別", "Sex"))}</th>
-                  <th>${esc(L("職位", "Role"))}</th>
+                  <th style="min-width:145px;">${esc(L("職位", "Role"))}</th>
                   <th style="width:64px;text-align:center;">${esc(L("董事", "Dir."))}</th>
                   <th style="width:130px;">${esc(L("薪金/工資", "Salary"))}</th>
                   <th style="width:120px;">${esc(L("袍金/花紅", "Fee/Bonus"))}</th>
@@ -137,9 +141,9 @@
                 ${employees.length ? employees.map((e, idx) => `
                   <tr data-pr-row="${idx}">
                     <td><input type="text" data-pr-f="sheet_no" value="${esc(e.sheet_no || idx + 1)}" style="width:38px;height:32px;padding:0 6px;border-radius:8px;border:1px solid var(--border,#e2e8f0);text-align:center;"></td>
-                    <td><input type="text" data-pr-f="name" value="${esc(e.name)}" placeholder="e.g. LAM TO MAN" style="width:100%;height:32px;padding:0 8px;border-radius:8px;border:1px solid var(--border,#e2e8f0);font-weight:600;"></td>
+                    <td><input type="text" data-pr-f="name" value="${esc(e.name)}" placeholder="e.g. LAM TO MAN" style="width:100%;min-width:155px;height:32px;padding:0 8px;border-radius:8px;border:1px solid var(--border,#e2e8f0);font-weight:600;"></td>
                     <td><input type="text" data-pr-f="sex" value="${esc(e.sex || "")}" placeholder="M/F" style="width:48px;height:32px;padding:0 6px;border-radius:8px;border:1px solid var(--border,#e2e8f0);text-align:center;"></td>
-                    <td><input type="text" data-pr-f="role" value="${esc(e.role)}" placeholder="DIRECTOR / ADMIN" style="width:100%;height:32px;padding:0 8px;border-radius:8px;border:1px solid var(--border,#e2e8f0);"></td>
+                    <td><input type="text" data-pr-f="role" value="${esc(e.role)}" placeholder="DIRECTOR / ADMIN" style="width:100%;min-width:135px;height:32px;padding:0 8px;border-radius:8px;border:1px solid var(--border,#e2e8f0);"></td>
                     <td style="text-align:center;"><input type="checkbox" data-pr-f="is_director" ${e.is_director ? "checked" : ""} style="width:16px;height:16px;cursor:pointer;"></td>
                     <td><input type="number" step="0.01" data-pr-f="salary" value="${esc(e.salary ?? e.ir56b_salary)}" style="width:100%;height:32px;padding:0 8px;border-radius:8px;border:1px solid var(--border,#e2e8f0);text-align:right;"></td>
                     <td><input type="number" step="0.01" data-pr-f="commission_bonus" value="${esc((Number(e.directors_fee || 0) + Number(e.commission_bonus || 0)) || 0)}" style="width:100%;height:32px;padding:0 8px;border-radius:8px;border:1px solid var(--border,#e2e8f0);text-align:right;"></td>
@@ -157,7 +161,7 @@
             </table>
           </div>
           <p id="jbPrStatusMsg" class="hint" style="margin:10px 0 0;"></p>
-        </div>
+        </div>` : `<p id="jbPrStatusMsg" class="hint" style="margin:0 0 12px;"></p>`}
 
         ${(sum.gl_breakdown || []).length ? `
           <div class="ios-card" style="padding:16px;">
@@ -209,11 +213,19 @@
 
       const fySel = view.querySelector("#jbPrFySel");
       if (fySel) {
-        fySel.onchange = () => renderPayrollIr56bPage(client, fySel.value);
+        fySel.onchange = () => renderPayrollIr56bPage(client, fySel.value, { expandSchedule: showSchedule });
       }
       view.querySelectorAll("[data-pr-open-fy]").forEach((btn) => {
-        btn.onclick = () => renderPayrollIr56bPage(client, btn.dataset.prOpenFy);
+        btn.onclick = () => renderPayrollIr56bPage(client, btn.dataset.prOpenFy, { expandSchedule: true });
       });
+      const hideBtn = view.querySelector("#jbPrHideScheduleBtn");
+      if (hideBtn) {
+        hideBtn.onclick = () => {
+          syncFromInputs();
+          showSchedule = false;
+          paint();
+        };
+      }
 
       const syncFromInputs = () => {
         const empNoEl = view.querySelector("#jbPrEmpFileNo");
@@ -245,6 +257,7 @@
       if (addBtn) {
         addBtn.onclick = () => {
           syncFromInputs();
+          showSchedule = true;
           employees.push({
             id: "",
             name: "",
@@ -275,7 +288,7 @@
             const d = await r.json();
             if (!r.ok) throw new Error(d.error || "Save failed");
             if (typeof showNotice === "function") showNotice(L("✅ 已儲存薪酬及 IR56B 核對表（已同步至審計報告董事酬金附註）", "✅ Payroll & IR56B schedule saved"), true);
-            await renderPayrollIr56bPage(client, data.fy_end);
+            await renderPayrollIr56bPage(client, data.fy_end, { expandSchedule: true });
           } catch (e) {
             if (msg) msg.textContent = e.message || String(e);
             saveBtn.disabled = false;
@@ -303,7 +316,7 @@
             if (typeof showNotice === "function") {
               showNotice(L(`✅ 已從 IR56B 自動抽取 ${d.extracted_count || 0} 位員工／董事薪酬（${d.engine || "Vision LLM"}）`, `✅ Extracted ${d.extracted_count || 0} employee(s) from IR56B`), true);
             }
-            await renderPayrollIr56bPage(client, data.fy_end);
+            await renderPayrollIr56bPage(client, data.fy_end, { expandSchedule: true });
           } catch (e) {
             if (msg) msg.textContent = e.message || String(e);
             extractBtn.disabled = false;
@@ -335,7 +348,7 @@
             if (typeof showNotice === "function") {
               showNotice(L(`✅ 已建立並過賬應計薪酬分錄 #${d.journal?.number || ""}！總賬與 IR56B 現已 0.00 對平`, `✅ Posted Payroll Journal #${d.journal?.number || ""}!`), true);
             }
-            await renderPayrollIr56bPage(client, data.fy_end);
+            await renderPayrollIr56bPage(client, data.fy_end, { expandSchedule: true });
           } catch (e) {
             if (typeof showNotice === "function") showNotice(e.message || String(e), false);
             postBtn.disabled = false;
