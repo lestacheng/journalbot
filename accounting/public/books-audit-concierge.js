@@ -432,7 +432,7 @@
           <div style="font-size:12px;color:var(--muted,#64748b);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
             <span>${esc(statsLine)}</span>
             <div style="display:flex;gap:6px;align-items:center;">
-              ${isDocBucket && (p.files_processed || 0) > 0 ? `<button type="button" class="btn small" data-con-jump="document_register">${esc(L("📋 即時檢視", "📋 View Live"))}</button>` : ""}
+              ${isDocBucket && (p.files_processed || 0) > 0 ? `<button type="button" class="btn small" data-con-jump="document_register">${esc(L("即時檢視", "View Live"))}</button>` : ""}
               <button type="button" class="btn small" id="jbConCancelJobBtn">${esc(L("暫停/取消", "Pause/Cancel"))}</button>
             </div>
           </div>
@@ -513,7 +513,7 @@
                 ${nextStepBtn}
                 ${p.bucket_key === "expenses_payroll" ? `<button type="button" class="btn small" data-con-jump="payroll_ir56b">${esc(L("💼 薪酬及 IR56B 核對", "💼 Payroll & IR56B"))}</button>` : ""}
                 ${p.bucket_key === "statutory" ? `<button type="button" class="btn small" data-con-jump="statutory_docs">${esc(L("🏛️ 法定公司文件", "🏛️ Statutory Docs"))}</button>` : ""}
-                <button type="button" class="btn small" data-con-action="upload">${esc(L("📎 補交欠缺文件", "📎 Upload Missing Docs"))}</button>
+                <button type="button" class="btn small" data-con-action="upload">${esc(L("補交欠缺文件", "Upload Missing Docs"))}</button>
                 <button type="button" class="btn small" data-con-jump="document_register">${esc(L("📋 文件登記冊", "📋 Doc Register"))}</button>
               </div>
             `;
@@ -550,7 +550,7 @@
           const bankNextBtn = nextStepAfter !== null && nextStepAfter < GUIDED_STEPS.length
             ? (bankStepComplete
                 ? `<button type="button" class="btn small primary" data-con-go-step="${nextStepAfter}">${esc(L(`繼續下一步：${GUIDED_STEPS[nextStepAfter].short_tc} →`, `Next: ${GUIDED_STEPS[nextStepAfter].short_en} →`))}</button>`
-                : `<button type="button" class="btn small primary" data-con-guided-upload="bank_cash" data-con-next-after="${nextStepAfter}">${esc(L("📎 補交欠缺月結單", "📎 Upload Missing Bank Months"))}</button>`)
+                : `<button type="button" class="btn small primary" data-con-guided-upload="bank_cash" data-con-next-after="${nextStepAfter}">${esc(L("補交欠缺月結單", "Upload Missing Bank Months"))}</button>`)
             : "";
 
           bubble.innerHTML = `
@@ -558,7 +558,7 @@
             <div style="margin-top:6px">${esc(nextLine)}</div>
             <div class="jb-con-acts">
               ${bankNextBtn}
-              <button type="button" class="btn small" data-con-action="upload">${esc(L("📎 補交欠缺文件", "📎 Upload Missing Docs"))}</button>
+              <button type="button" class="btn small" data-con-action="upload">${esc(L("補交欠缺文件", "Upload Missing Docs"))}</button>
               <button type="button" class="btn small" data-con-jump="document_register">${esc(L("📋 文件登記冊", "📋 Doc Register"))}</button>
               <a class="btn small ${bankNextBtn ? "" : "primary"}" href="${esc(m.docxHref)}" download>${esc(L("📄 下載初版審計報告 (.docx)", "📄 Draft Audit (.docx)"))}</a>
               <a class="btn small" href="${esc(m.pdfHref)}" target="_blank" rel="noopener">${esc(L("📑 法定報表 & BIR51 (.pdf)", "📑 StatPack (.pdf)"))}</a>
@@ -707,7 +707,7 @@
       const html = `
         <div>${esc(L(gs.prompt_tc(state.pbc), gs.prompt_en(state.pbc)))}</div>
         <div class="jb-con-acts">
-          <button type="button" class="btn small primary" data-con-guided-upload="${esc(gs.key)}" data-con-next-after="${nextIdx}">${esc(L(`📎 上載${gs.title_tc.replace(/^\d+\.\s*/, "")}`, `📎 Upload ${gs.short_en.replace(/^\d+\.\s*/, "")}`))}</button>
+          <button type="button" class="btn small primary" data-con-guided-upload="${esc(gs.key)}" data-con-next-after="${nextIdx}">${esc(L(`上載${gs.title_tc.replace(/^\d+\.\s*/, "")}`, `Upload ${gs.short_en.replace(/^\d+\.\s*/, "")}`))}</button>
           ${unanalysedCount > 0 ? `<button type="button" class="btn small" data-con-guided-analyze="${esc(gs.key)}" data-con-analyze-label="${esc(L(gs.title_tc, gs.title_en))}" data-con-next-after="${nextIdx}">${esc(L(`▶️ 繼續分析餘下 ${unanalysedCount} 份檔案`, `▶️ Resume ${unanalysedCount} Remaining`))}</button>` : ""}
           ${isStepDone ? (nextIdx < GUIDED_STEPS.length
             ? `<button type="button" class="btn small" data-con-go-step="${nextIdx}">${esc(L(`下一步 (${nextIdx + 1}/5) →`, `Next (${nextIdx + 1}/5) →`))}</button>`
@@ -801,8 +801,8 @@
         const stepTitle = isTc() ? gs.title_tc.replace(/^\d+\.\s*/, "") : gs.title_en.replace(/^\d+\.\s*/, "");
         const doneTurn = appendTurn("ai", `
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-            <span style="color:#15803d;font-weight:600;">✅ ${esc(L(`步驟 ${i + 1} / 5 — ${stepTitle}（已完成 · ${cnt} 份本年度文件）`, `Step ${i + 1} / 5 — ${stepTitle} (Completed · ${cnt} in-FY file(s))`))}</span>
-            <button type="button" class="btn small" data-con-open-bucket="${esc(gs.key)}">${esc(L("檢視 / 補交", "View / Add"))}</button>
+            <span style="color:#15803d;font-weight:600;">✓ ${esc(L(`步驟 ${i + 1}/5 - ${stepTitle}（已完成）`, `Step ${i + 1}/5 - ${stepTitle} (Completed)`))}</span>
+            <button type="button" class="btn small" data-con-open-bucket="${esc(gs.key)}">${esc(L("檢視/補交", "View/Add"))}</button>
           </div>
         `);
         wireFeedActions(doneTurn);
