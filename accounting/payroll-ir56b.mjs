@@ -39,7 +39,7 @@ export async function getPayrollIr56b(ledger, clientId) {
     `SELECT a.code, a.name,
             COALESCE(SUM(jl.debit - jl.credit), 0) AS net_cents
      FROM journal_lines jl
-     JOIN journal_entries je ON je.id = jl.journal_id
+     JOIN journal_entries je ON je.id = jl.entry_id
      JOIN accounts a ON a.id = jl.account_id
      WHERE je.client_id = ?
        AND je.status = 'posted'
