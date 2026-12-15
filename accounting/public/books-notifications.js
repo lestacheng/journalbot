@@ -13,7 +13,7 @@
     st.textContent = `
       @keyframes jbBellPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.14); } }
       .jb-bell-wrap { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; }
-      .jb-bell-btn { position: relative; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line, #cbd5e1); border-radius: 8px; background: var(--card, #fff); color: var(--ink, #0f172a); box-shadow: 0 2px 8px rgba(0,0,0,.08); cursor: pointer; transition: background .15s, border-color .15s; }
+      .jb-bell-btn { position: relative; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line, #cbd5e1); border-radius: 999px; background: var(--card, #fff); color: var(--ink, #0f172a); box-shadow: 0 2px 8px rgba(0,0,0,.08); cursor: pointer; transition: background .15s, border-color .15s; }
       .jb-bell-btn:hover { background: var(--bg-subtle, #f1f5f9); }
       .jb-bell-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
       .jb-bell-badge { position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; color: #fff; background: var(--accent, #2563eb); box-shadow: 0 0 0 2px var(--card, #fff); pointer-events: none; }

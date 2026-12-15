@@ -302,12 +302,6 @@
 
     main.innerHTML = `
       <div class="ios-sales ios-accounting">
-        <div class="ios-title-row" style="margin-bottom:0">
-          <div></div>
-          <div class="ios-actions"><div class="ios-actions ios-inv-title-actions">
-            <button type="button" class="btn ov-edit-btn" id="editHomepageBtn">${EDIT_ICON}<span>${esc(L("首頁", "Homepage"))}</span></button>
-          </div></div>
-        </div>
         <div class="ov-chat-home">
           <div class="ov-chat-hero">
             <h1>${esc(greeting)}</h1>
@@ -328,7 +322,13 @@
         </div>
       </div>`;
 
-    document.getElementById("editHomepageBtn")?.addEventListener("click", onEditHomepage);
+    const topEditBtn = document.getElementById("topEditHomepageBtn");
+    if (topEditBtn) {
+      topEditBtn.hidden = false;
+      const sp = topEditBtn.querySelector("span");
+      if (sp) sp.textContent = L("首頁", "Homepage");
+      topEditBtn.onclick = onEditHomepage;
+    }
     const input = document.getElementById("ovChatInput");
     const sendBtn = document.getElementById("ovChatSendBtn");
     const form = document.getElementById("ovChatComposerForm");
@@ -618,16 +618,19 @@
           <div>
             <h1>${esc(L("主頁", "Home"))}</h1>
           </div>
-          <div class="ios-actions"><div class="ios-actions ios-inv-title-actions">
-            <button type="button" class="btn ov-edit-btn" id="editHomepageBtn">${EDIT_ICON}<span>${esc(L("首頁", "Homepage"))}</span></button>
-          </div></div>
         </div>
         ${kpis}
         ${chartCards.length ? `<div class="ov-grid-2">${chartCards.join("")}</div>` : ""}
         ${lowerCards.length ? `<div class="ov-grid-3">${lowerCards.join("")}</div>` : ""}
       </div>`;
 
-    document.getElementById("editHomepageBtn")?.addEventListener("click", onEditHomepage);
+    const topEditBtn = document.getElementById("topEditHomepageBtn");
+    if (topEditBtn) {
+      topEditBtn.hidden = false;
+      const sp = topEditBtn.querySelector("span");
+      if (sp) sp.textContent = L("首頁", "Homepage");
+      topEditBtn.onclick = onEditHomepage;
+    }
     wireTooltips(main);
   }
 

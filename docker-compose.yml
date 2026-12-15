@@ -43,7 +43,7 @@ services:
     volumes:
       - data:/data
       - edge:/run/openmausbot
-      - ./accounting/public:/journalbot/accounting/public:ro
+      - ./accounting:/journalbot/accounting:ro
     environment:
       OMB_PORT: "8799"
       OMB_WEBHOOK_PORT: "8800"

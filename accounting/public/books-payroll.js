@@ -67,7 +67,7 @@
             <h1 style="margin:0">${esc(L("薪酬及 IR56B 核對", "Payroll & IR56B Reconciliation"))}</h1>
             <p class="hint" style="margin:4px 0 0">${esc(L(`財政年度：${data.fy_start} 至 ${data.fy_end}`, `FY: ${data.fy_start} to ${data.fy_end}`))}</p>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          ${showSchedule ? "" : `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
             ${fyOptions.length ? `
               <select id="jbPrFySel" aria-label="${esc(L("選擇財政年度", "Select Financial Year"))}" style="height:34px;border-radius:10px;border:1px solid var(--border,#e2e8f0);padding:0 10px;font-size:12.5px;font-weight:600;background:#fff;">
                 ${fyOptions.map((o) => `<option value="${esc(o.fy_end)}"${o.fy_end === data.fy_end ? " selected" : ""}>${esc(o.label)}</option>`).join("")}
@@ -81,10 +81,10 @@
             ` : `<button type="button" class="btn primary small" id="jbPrUploadBtn">📎 ${esc(L("上載 IR56B / BIR56A", "Upload IR56B / BIR56A"))}</button>`}
             <button type="button" class="btn small" id="jbPrAddRowBtn">+ ${esc(L("新增董事 / 員工", "Add Director / Staff"))}</button>
             ${s.variance > 0.01 ? `<button type="button" class="btn small" id="jbPrPostJournalBtn">📝 ${esc(L(`補入應計薪酬分錄 (HK$${fmtMoney(s.variance)})`, `Post Accrual Journal (HK$${fmtMoney(s.variance)})`))}</button>` : ""}
-          </div>
+          </div>`}
         </div>
 
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px;">
+        ${showSchedule ? "" : `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px;">
           <div class="ios-card" style="padding:14px 16px;">
             <div style="font-size:12px;color:var(--muted,#64748b);margin-bottom:4px;">${esc(L("董事酬金（Cap. 622 附註）", "Directors' Remuneration (Cap. 622)"))}</div>
             <div style="font-size:22px;font-weight:700;">HK$${fmtMoney(s.dir)}</div>
@@ -101,7 +101,7 @@
             <div style="font-size:12px;color:var(--muted,#64748b);margin-bottom:6px;">${esc(L("核對狀態 / 應計差額", "Reconciliation Status"))}</div>
             <div>${varBadge}</div>
           </div>
-        </div>
+        </div>`}
 
         ${showSchedule ? `<div class="ios-card" style="padding:16px;margin-bottom:16px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
@@ -115,7 +115,7 @@
               ${data.declarant_name ? `<span style="font-size:12px;color:var(--muted,#64748b);">${esc(L("簽署人：", "Declarant: "))}${esc(data.declarant_name)}${data.declaration_date ? ` (${esc(data.declaration_date)})` : ""}</span>` : ""}
             </div>
             <div style="display:flex;gap:8px;align-items:center;">
-              <button type="button" class="btn small" id="jbPrHideScheduleBtn">${esc(L("收合明細", "Hide"))}</button>
+              <button type="button" class="btn small" id="jbPrHideScheduleBtn">← ${esc(L("返回", "Back"))}</button>
               <button type="button" class="btn primary small" id="jbPrSaveBtn">💾 ${esc(L("儲存核對表", "Save Schedule"))}</button>
             </div>
           </div>
@@ -176,9 +176,8 @@
             </div>
           </div>
         ` : ""}
-        ${savedYears.length ? `
+        ${!showSchedule && savedYears.length ? `
           <div class="ios-card" style="padding:16px;margin-top:16px;">
-            <strong style="display:block;margin-bottom:8px;">🗂️ ${esc(L("歷年薪酬及 IR56B 存檔記錄（多年度追蹤）", "Historical Payroll & IR56B Records (Multi-Year Archive)"))}</strong>
             <div class="ios-table-wrap ios-inv-table acct-table">
               <table>
                 <thead>
