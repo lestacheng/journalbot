@@ -211,6 +211,52 @@
         gap: 6px;
         white-space: nowrap;
       }
+      @keyframes jbBillSpin {
+        to { transform: rotate(360deg); }
+      }
+      .jb-bill-dz-loading {
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        padding: 10px 0;
+      }
+      .jb-bill-dz.compact .jb-bill-dz-loading {
+        flex-direction: row;
+        padding: 0;
+        width: 100%;
+        justify-content: flex-start;
+      }
+      .jb-bill-dz.is-scanning .jb-bill-dz-idle {
+        display: none !important;
+      }
+      .jb-bill-dz.is-scanning .jb-bill-dz-loading {
+        display: flex;
+      }
+      .jb-bill-spinner {
+        width: 34px;
+        height: 34px;
+        border: 3px solid rgba(2, 132, 199, 0.18);
+        border-top-color: #0284c7;
+        border-radius: 50%;
+        animation: jbBillSpin 0.8s linear infinite;
+        flex-shrink: 0;
+      }
+      .jb-bill-dz.compact .jb-bill-spinner {
+        width: 22px;
+        height: 22px;
+        border-width: 2.5px;
+      }
+      .jb-bill-loading-text {
+        font-size: 14px;
+        font-weight: 600;
+        color: #0369a1;
+      }
+      .jb-bill-loading-sub {
+        font-size: 12px;
+        color: #64748b;
+      }
     `;
     document.head.appendChild(st);
   }
@@ -229,7 +275,13 @@
     return __acctCache[k];
   }
 
-  function renderDropZoneHtml(compact) {
+  function renderDropZoneHtml(compact, client) {
+    const rows = getRows(client);
+    const scanningCount = rows.filter((r) => r.status === "scanning").length;
+    const doneCount = rows.length - scanningCount;
+    const scanningClass = scanningCount > 0 ? " is-scanning" : "";
+    const loadingText = "AI 正在識別收據…";
+    const loadingSub = scanningCount > 0 ? ("已完成 " + doneCount + " / " + rows.length + " 份") : "";
     const iconSvg =
       '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
       '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>' +
@@ -237,15 +289,19 @@
       '<line x1="12" y1="3" x2="12" y2="15"/></svg>';
     if (compact) {
       return (
-        '<div class="jb-bill-dz compact" id="jbBillDropZone" role="button" tabindex="0">' +
+        '<div class="jb-bill-dz compact' + scanningClass + '" id="jbBillDropZone" role="button" tabindex="0">' +
+        '<div class="jb-bill-dz-idle" style="display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%">' +
         '<div style="display:flex;align-items:center;gap:12px;min-width:0">' +
         '<div class="jb-bill-dz-icon">' + iconSvg + '</div>' +
         '<div style="min-width:0">' +
         '<div class="jb-bill-dz-title">AI 收據識別 — 拖放一張或多張收據 / 賬單圖片至此</div>' +
-        '<div class="jb-bill-dz-sub">支援 JPG / PNG / PDF，自動以 Vision LLM 抽取供應商、日期、科目與金額至下方可編輯清單</div>' +
         '</div></div>' +
         '<div class="jb-bill-dz-actions">' +
         '<button type="button" class="btn primary small" id="jbBillPickFilesBtn">選擇收據檔案</button>' +
+        '</div></div>' +
+        '<div class="jb-bill-dz-loading" id="jbBillLoadingState">' +
+        '<div class="jb-bill-spinner" aria-hidden="true"></div>' +
+        '<div><div class="jb-bill-loading-text">' + loadingText + '</div><div class="jb-bill-loading-sub" id="jbBillLoadingSub">' + esc(loadingSub) + '</div></div>' +
         '</div>' +
         '<input type="file" id="jbBillFileInput" multiple accept="image/*,.pdf" hidden>' +
         '</div>'
@@ -253,12 +309,18 @@
     }
     return (
       '<div class="ios-card" style="padding:18px">' +
-      '<div class="jb-bill-dz" id="jbBillDropZone" role="button" tabindex="0">' +
+      '<div class="jb-bill-dz' + scanningClass + '" id="jbBillDropZone" role="button" tabindex="0">' +
+      '<div class="jb-bill-dz-idle">' +
       '<div class="jb-bill-dz-icon">' + iconSvg + '</div>' +
       '<h3 class="jb-bill-dz-title" style="margin-bottom:14px">拖放收據或供應商賬單至此進行 AI 識別</h3>' +
       '<div class="jb-bill-dz-actions">' +
       '<button type="button" class="btn primary" id="jbBillPickFilesBtn">選擇收據檔案（可多選）</button>' +
       '<button type="button" class="btn" data-jump="new_bill">手動新增賬單 (New bill)</button>' +
+      '</div></div>' +
+      '<div class="jb-bill-dz-loading" id="jbBillLoadingState">' +
+      '<div class="jb-bill-spinner" aria-hidden="true"></div>' +
+      '<div class="jb-bill-loading-text">' + loadingText + '</div>' +
+      '<div class="jb-bill-loading-sub" id="jbBillLoadingSub">' + esc(loadingSub) + '</div>' +
       '</div>' +
       '<input type="file" id="jbBillFileInput" multiple accept="image/*,.pdf" hidden>' +
       '</div></div>'
@@ -269,6 +331,7 @@
     const rows = getRows(client);
     if (!rows.length) return "";
     const scanningCount = rows.filter((r) => r.status === "scanning").length;
+    if (scanningCount > 0) return "";
     const readyRows = rows.filter((r) => r.status !== "scanning" && r.status !== "saved");
     const acctOpts = (selected) => {
       const list = Array.isArray(accounts) && accounts.length ? accounts : [{ code: "5300", name: "General Expenses" }];
@@ -338,7 +401,7 @@
     ensureBillScannerStyles();
     const accounts = __acctCache[String(client || "")] || [{ code: "5300", name: "General Expenses" }];
     return (
-      renderDropZoneHtml(Boolean(hasExistingBills)) +
+      renderDropZoneHtml(Boolean(hasExistingBills), client) +
       '<div id="jbBillScanSlot">' + renderScanTableHtml(client, accounts) + '</div>'
     );
   };
@@ -352,7 +415,20 @@
     if (!dz || !slot) return;
 
     let accounts = __acctCache[String(client || "")] || null;
+    const syncDropZoneSpinner = () => {
+      const liveDz = document.getElementById("jbBillDropZone");
+      if (!liveDz) return;
+      const rows = getRows(client);
+      const scanningCount = rows.filter((r) => r.status === "scanning").length;
+      const doneCount = rows.length - scanningCount;
+      liveDz.classList.toggle("is-scanning", scanningCount > 0);
+      const subEl = document.getElementById("jbBillLoadingSub");
+      if (subEl) {
+        subEl.textContent = scanningCount > 0 ? ("已完成 " + doneCount + " / " + rows.length + " 份") : "";
+      }
+    };
     const refreshSlot = () => {
+      syncDropZoneSpinner();
       const liveSlot = document.getElementById("jbBillScanSlot");
       if (!liveSlot) return;
       liveSlot.innerHTML = renderScanTableHtml(client, accounts || [{ code: "5300", name: "General Expenses" }]);
