@@ -29,7 +29,7 @@ import { BankRules } from "./bankrules.js";
 import { previewBulkBankAutoPost, executeBulkBankAutoPost } from "./bank-autopost.mjs";
 import { buildClientQueryList, buildQueryListXlsx } from "./client-queries.mjs";
 import { BatchQueue, extractQuickAuditSummary } from "./batch-queue.mjs";
-import { getPayrollIr56b, savePayrollIr56b, parseEmployeesFromIr56bExtraction } from "./payroll-ir56b.mjs";
+import { getPayrollIr56b, savePayrollIr56b, parseEmployeesFromIr56bExtraction, IR56B_VISION_PROMPT, parseIr56bPageOutputs } from "./payroll-ir56b.mjs";
 import { getStatutoryDocs, saveStatutoryDocs, parseStatutoryFromOcrTexts } from "./statutory-docs.mjs";
 import { getOcrSettings, saveOcrSettings, extractDocumentTextSmart } from "./vision-ocr.mjs";
 import { sendEmail, sendTestEmail } from "./mailer.mjs";
@@ -1228,21 +1228,26 @@ createServer(async (req, res) => {
         diskPath,
         filename: fileRow.name,
         mime: fileRow.mime,
-        maxPages: 10,
+        maxPages: 12,
         forceVision: true,
         disableTesseract: true,
+        customPrompt: IR56B_VISION_PROMPT,
       });
       const rawText = typeof ex === "string" ? ex : String(ex?.text || "");
       const engine = typeof ex === "object" && ex?.engine ? String(ex.engine) : "";
       const structured = typeof ex === "object" && ex?.structured ? ex.structured : null;
-      const parsed = parseEmployeesFromIr56bExtraction({
-        rawText,
-        structured,
-        fyStart: cur.fy_start,
-        fyEnd: cur.fy_end,
-      });
+      const pageOutputs = Array.isArray(ex?.pageOutputs) ? ex.pageOutputs : [];
+      let parsed = parseIr56bPageOutputs(pageOutputs, cur.fy_start, cur.fy_end);
+      if (!parsed.employees.length) {
+        const fb = parseEmployeesFromIr56bExtraction({ rawText, structured, fyStart: cur.fy_start, fyEnd: cur.fy_end });
+        parsed = { ...parsed, ...fb };
+      }
       const saved = await savePayrollIr56b(ledger, client.id, {
         employer_file_no: parsed.employerFileNo || cur.employer_file_no,
+        employer_name: parsed.employerName || cur.employer_name,
+        declarant_name: parsed.declarantName || cur.declarant_name,
+        declaration_date: parsed.declarationDate || cur.declaration_date,
+        num_ir56b_reported: parsed.numIr56bReported || parsed.employees.length || cur.num_ir56b_reported,
         source_file_id: fileRow.id,
         source_file_name: fileRow.name,
         employees: parsed.employees.length ? parsed.employees : cur.employees,

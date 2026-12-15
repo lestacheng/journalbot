@@ -17,15 +17,22 @@ export async function getPayrollIr56b(ledger, clientId) {
   const { fy_start, fy_end } = resolveFyRange("", org?.financial_year_end || "03-31");
   const saved = await getOpsSetting(ledger.db, payrollSettingKey(clientId), null);
   const base = saved && typeof saved === "object" ? saved : {};
-  const employees = Array.isArray(base.employees) ? base.employees.map((e) => ({
+  const employees = Array.isArray(base.employees) ? base.employees.map((e, idx) => ({
     id: String(e.id || randomUUID()),
+    sheet_no: String(e.sheet_no || idx + 1),
     name: String(e.name || "").trim(),
     role: String(e.role || "").trim(),
+    sex: String(e.sex || "").trim(),
     is_director: Boolean(e.is_director),
-    ir56b_salary: r2(e.ir56b_salary),
+    salary: r2(e.salary ?? e.ir56b_salary),
+    directors_fee: r2(e.directors_fee),
+    commission_bonus: r2(e.commission_bonus),
+    other_allowances: r2(e.other_allowances),
+    ir56b_salary: r2(e.ir56b_salary || (r2(e.salary) + r2(e.directors_fee) + r2(e.commission_bonus) + r2(e.other_allowances))),
     mpf_employer: r2(e.mpf_employer),
     period_from: String(e.period_from || fy_start),
     period_to: String(e.period_to || fy_end),
+    quarters_provided: Boolean(e.quarters_provided),
     notes: String(e.notes || ""),
   })) : [];
 
@@ -83,6 +90,10 @@ export async function getPayrollIr56b(ledger, clientId) {
     fy_start,
     fy_end,
     employer_file_no: String(base.employer_file_no || ""),
+    employer_name: String(base.employer_name || ""),
+    declarant_name: String(base.declarant_name || ""),
+    declaration_date: String(base.declaration_date || ""),
+    num_ir56b_reported: Number(base.num_ir56b_reported || employees.length || 0),
     source_file_id: String(base.source_file_id || ""),
     source_file_name: String(base.source_file_name || ""),
     updated_at: base.updated_at || null,
@@ -109,20 +120,39 @@ export async function savePayrollIr56b(ledger, clientId, payload = {}) {
   const rawEmps = Array.isArray(payload.employees) ? payload.employees : cur.employees;
   const employees = rawEmps
     .filter((e) => e && (String(e.name || "").trim() || Number(e.ir56b_salary || 0) > 0))
-    .map((e) => ({
-      id: String(e.id || randomUUID()),
-      name: String(e.name || "").trim() || "Employee",
-      role: String(e.role || "").trim(),
-      is_director: Boolean(e.is_director || /director|董事/i.test(String(e.role || ""))),
-      ir56b_salary: r2(e.ir56b_salary),
-      mpf_employer: r2(e.mpf_employer),
-      period_from: String(e.period_from || cur.fy_start),
-      period_to: String(e.period_to || cur.fy_end),
-      notes: String(e.notes || "").slice(0, 300),
-    }));
+    .map((e, idx) => {
+      const salary = r2(e.salary ?? e.ir56b_salary);
+      const directorsFee = r2(e.directors_fee);
+      const commBonus = r2(e.commission_bonus);
+      const otherAllow = r2(e.other_allowances);
+      const sumParts = r2(salary + directorsFee + commBonus + otherAllow);
+      const total = r2(e.ir56b_salary) > 0 ? r2(e.ir56b_salary) : sumParts;
+      return {
+        id: String(e.id || randomUUID()),
+        sheet_no: String(e.sheet_no || idx + 1),
+        name: String(e.name || "").trim() || "Employee",
+        role: String(e.role || "").trim(),
+        sex: String(e.sex || "").trim().toUpperCase().slice(0, 1),
+        is_director: Boolean(e.is_director || /director|董事/i.test(String(e.role || ""))),
+        salary: salary > 0 ? salary : total,
+        directors_fee: directorsFee,
+        commission_bonus: commBonus,
+        other_allowances: otherAllow,
+        ir56b_salary: total,
+        mpf_employer: r2(e.mpf_employer),
+        period_from: String(e.period_from || cur.fy_start),
+        period_to: String(e.period_to || cur.fy_end),
+        quarters_provided: Boolean(e.quarters_provided),
+        notes: String(e.notes || "").slice(0, 300),
+      };
+    });
 
   const toSave = {
     employer_file_no: payload.employer_file_no !== undefined ? String(payload.employer_file_no || "").trim() : cur.employer_file_no,
+    employer_name: payload.employer_name !== undefined ? String(payload.employer_name || "").trim() : cur.employer_name,
+    declarant_name: payload.declarant_name !== undefined ? String(payload.declarant_name || "").trim() : cur.declarant_name,
+    declaration_date: payload.declaration_date !== undefined ? String(payload.declaration_date || "").trim() : cur.declaration_date,
+    num_ir56b_reported: payload.num_ir56b_reported !== undefined ? Number(payload.num_ir56b_reported || 0) : (cur.num_ir56b_reported || employees.length),
     source_file_id: payload.source_file_id !== undefined ? String(payload.source_file_id || "") : cur.source_file_id,
     source_file_name: payload.source_file_name !== undefined ? String(payload.source_file_name || "") : cur.source_file_name,
     employees,
@@ -130,6 +160,85 @@ export async function savePayrollIr56b(ledger, clientId, payload = {}) {
   };
   await saveOpsSetting(ledger.db, payrollSettingKey(clientId), toSave);
   return getPayrollIr56b(ledger, clientId);
+}
+
+export const IR56B_VISION_PROMPT = [
+  "You are an expert Hong Kong CPA reading a single page of a Hong Kong IRD Form BIR56A (Employer's Return cover) or Form IR56B (Individual Employee Remuneration Sheet).",
+  "CRITICAL RULE FOR SECTION 11 AMOUNT BOXES ON IR56B: Section 11 (款額(港元) 不計「角、分」) has 9 dollar digit boxes on the left separated by thin vertical lines '|', followed by 2 crossed-out cents boxes ('0|0' with an X drawn over them) on the far right.",
+  "You MUST count ONLY the digits to the LEFT of the 2 crossed-out cents boxes. NEVER read a vertical box line '|' as the digit '1', and NEVER include the 2 crossed-out cents boxes. For example, boxes [ ][ ][ ][1][2][0][0][0][0] followed by crossed-out [0][0] is 120000 (HK$120,000), NOT 1200000 and NOT 1210010.",
+  "Return ONLY a valid JSON object (no markdown fences, no commentary):",
+  'If this page is BIR56A (cover sheet): {"page_type":"BIR56A","employer_file_no":"","employer_name":"","tax_year_from":"YYYY-MM-DD","tax_year_to":"YYYY-MM-DD","num_ir56b_reported":0,"declarant_name":"","declaration_date":""}',
+  'If this page is IR56B (individual employee sheet): {"page_type":"IR56B","sheet_no":1,"employer_file_no":"","surname":"","given_name":"","sex":"M","role":"","is_director":false,"period_from":"YYYY-MM-DD","period_to":"YYYY-MM-DD","salary":0,"directors_fee":0,"commission_bonus":0,"other_allowances":0,"total_income":0,"quarters_provided":false}',
+].join(" ");
+
+export function parseIr56bPageOutputs(pageOutputs = [], fyStart = "", fyEnd = "") {
+  let employerFileNo = "";
+  let employerName = "";
+  let declarantName = "";
+  let declarationDate = "";
+  let numIr56bReported = 0;
+  const employees = [];
+  const seenNames = new Set();
+
+  for (const raw of pageOutputs) {
+    const s = String(raw || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
+    const m = s.match(/\{[\s\S]*\}/);
+    if (!m) continue;
+    let obj;
+    try { obj = JSON.parse(m[0]); } catch { continue; }
+    if (!obj || typeof obj !== "object") continue;
+
+    if (obj.employer_file_no && !employerFileNo) employerFileNo = String(obj.employer_file_no).replace(/\s+/g, "").trim();
+    if (obj.employer_name && !employerName) employerName = String(obj.employer_name).trim();
+
+    if (String(obj.page_type || "").toUpperCase() === "BIR56A") {
+      if (obj.declarant_name) declarantName = String(obj.declarant_name).trim();
+      if (obj.declaration_date) declarationDate = String(obj.declaration_date).trim();
+      if (Number(obj.num_ir56b_reported) > 0) numIr56bReported = Number(obj.num_ir56b_reported);
+      continue;
+    }
+
+    const fullName = `${String(obj.surname || "").trim()} ${String(obj.given_name || "").trim()}`.trim().toUpperCase()
+      || String(obj.name || "").trim().toUpperCase();
+    if (!fullName || seenNames.has(fullName)) continue;
+    seenNames.add(fullName);
+
+    const role = String(obj.role || "").trim();
+    const isDir = Boolean(obj.is_director || /director|董事/i.test(role));
+    const salary = r2(obj.salary);
+    const directorsFee = r2(obj.directors_fee);
+    const commBonus = r2(obj.commission_bonus);
+    const otherAllow = r2(obj.other_allowances);
+    const total = r2(obj.total_income) || r2(salary + directorsFee + commBonus + otherAllow);
+
+    employees.push({
+      id: randomUUID(),
+      sheet_no: String(obj.sheet_no || employees.length + 1),
+      name: fullName,
+      role: role || (isDir ? "DIRECTOR" : "STAFF"),
+      sex: String(obj.sex || "").trim().toUpperCase().slice(0, 1),
+      is_director: isDir,
+      salary: salary || total,
+      directors_fee: directorsFee,
+      commission_bonus: commBonus,
+      other_allowances: otherAllow,
+      ir56b_salary: total,
+      mpf_employer: 0,
+      period_from: String(obj.period_from || fyStart),
+      period_to: String(obj.period_to || fyEnd),
+      quarters_provided: Boolean(obj.quarters_provided),
+      notes: "OpenMausBot Vision 自動抽取",
+    });
+  }
+
+  return {
+    employerFileNo,
+    employerName,
+    declarantName,
+    declarationDate,
+    numIr56bReported: numIr56bReported || employees.length,
+    employees,
+  };
 }
 
 /**

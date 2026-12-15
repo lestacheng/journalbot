@@ -336,8 +336,9 @@ function runCodexVisionCli({ model, codexHome, imgBuf, mimeType, prompt, timeout
 /**
  * Call the configured Vision LLM with one base64 image buffer and return transcribed text.
  */
-async function callVisionLlmOnImage(preset, imgBuf, mimeType = "image/jpeg", pageHint = "") {
-  const prompt = pageHint ? `${VISION_OCR_PROMPT}\n(${pageHint})` : VISION_OCR_PROMPT;
+async function callVisionLlmOnImage(preset, imgBuf, mimeType = "image/jpeg", pageHint = "", customPrompt = "") {
+  const basePrompt = customPrompt || VISION_OCR_PROMPT;
+  const prompt = pageHint ? `${basePrompt}\n(${pageHint})` : basePrompt;
   if (preset.provider === "codex_cli") {
     return runCodexVisionCli({ model: preset.model, codexHome: preset.codexHome, imgBuf, mimeType, prompt, timeoutMs: 90000 });
   }
@@ -415,11 +416,11 @@ async function callVisionLlmOnImage(preset, imgBuf, mimeType = "image/jpeg", pag
   return String(d.choices?.[0]?.message?.content || "").trim();
 }
 
-async function callVisionLlmWithRetry(preset, imgBuf, mimeType = "image/jpeg", pageHint = "", retries = 1) {
+async function callVisionLlmWithRetry(preset, imgBuf, mimeType = "image/jpeg", pageHint = "", retries = 1, customPrompt = "") {
   let lastErr = null;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
-      const out = await callVisionLlmOnImage(preset, imgBuf, mimeType, pageHint);
+      const out = await callVisionLlmOnImage(preset, imgBuf, mimeType, pageHint, customPrompt);
       if (out) return out;
     } catch (err) {
       lastErr = err;
@@ -465,7 +466,7 @@ async function renderPdfToJpegs(diskPath, maxPages = 6) {
  * - All other formats (images: .jpg/.png/.webp/etc.) and scanned PDFs (or ALL PDFs if Tier 1 is OFF)
  *   use Tier 2 Vision LLM OCR when enable_vision_llm is ON, falling back to Tier 3 Tesseract if enabled.
  */
-export async function extractDocumentTextSmart(db, { diskPath, filename = "", mime = "", maxPages, forceVision = false, disableTesseract = false } = {}) {
+export async function extractDocumentTextSmart(db, { diskPath, filename = "", mime = "", maxPages, forceVision = false, disableTesseract = false, customPrompt = "" } = {}) {
   const cfg = await getOcrSettings(db);
   const allowTesseract = Boolean(cfg.enable_tesseract_fallback) && !disableTesseract;
   const allowTier1Pdf = Boolean(cfg.enable_tier1_native) && !forceVision;
@@ -520,17 +521,19 @@ export async function extractDocumentTextSmart(db, { diskPath, filename = "", mi
           const preset = await resolveVisionPreset(db, cfg.preset_id);
           if (preset) {
             const parts = [];
+            const pageOutputs = [];
             let combinedStructured = null;
             for (let i = 0; i < imgs.length; i++) {
-              const out = await callVisionLlmWithRetry(preset, imgs[i].buf, "image/jpeg", `PDF Page ${i + 1} of ${imgs.length}: ${filename}`, 1);
+              const out = await callVisionLlmWithRetry(preset, imgs[i].buf, "image/jpeg", `PDF Page ${i + 1} of ${imgs.length}: ${filename}`, 1, customPrompt);
               if (out) {
+                pageOutputs.push(out);
                 const { cleanText, structured } = parseAuditJsonFromVisionText(out);
                 combinedStructured = mergeStructured(combinedStructured, structured);
                 parts.push(`--- Page ${i + 1} (Vision LLM OCR) ---\n${cleanText}`);
               }
             }
             if (parts.length) {
-              return { text: parts.join("\n\n").slice(0, 40000), pages, isScanned: true, ocrUsed: true, engine: `${preset.provider === "codex_cli" ? "openmausbot_codex" : "tier2_vision_llm"}:${preset.model}`, structured: combinedStructured };
+              return { text: parts.join("\n\n").slice(0, 40000), pages, pageOutputs, isScanned: true, ocrUsed: true, engine: `${preset.provider === "codex_cli" ? "openmausbot_codex" : "tier2_vision_llm"}:${preset.model}`, structured: combinedStructured };
             }
           }
         } catch (err) { console.warn("[vision-ocr] pdf error:", err?.message || err); }

@@ -90,12 +90,14 @@
 
         <div class="ios-card" style="padding:16px;margin-bottom:16px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
               <strong>${esc(L("IR56B 員工及董事薪酬明細表", "IR56B Director & Employee Remuneration Schedule"))}</strong>
               <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted,#64748b);">
                 ${esc(L("僱主檔案號碼：", "Employer File No.:"))}
-                <input id="jbPrEmpFileNo" value="${esc(employerFileNo)}" placeholder="6E1-53047007" style="height:30px;padding:0 8px;border-radius:8px;border:1px solid var(--border,#e2e8f0);font-size:12.5px;width:150px;">
+                <input id="jbPrEmpFileNo" value="${esc(employerFileNo)}" placeholder="6E1-53047007" style="height:30px;padding:0 8px;border-radius:8px;border:1px solid var(--border,#e2e8f0);font-size:12.5px;width:140px;">
               </label>
+              ${data.num_ir56b_reported ? `<span class="ios-badge">${esc(L(`BIR56A 申報：${data.num_ir56b_reported} 份`, `BIR56A Reported: ${data.num_ir56b_reported}`))}</span>` : ""}
+              ${data.declarant_name ? `<span style="font-size:12px;color:var(--muted,#64748b);">${esc(L("簽署人：", "Declarant: "))}${esc(data.declarant_name)}${data.declaration_date ? ` (${esc(data.declaration_date)})` : ""}</span>` : ""}
             </div>
             <button type="button" class="btn primary small" id="jbPrSaveBtn">💾 ${esc(L("儲存核對表", "Save Schedule"))}</button>
           </div>
@@ -104,28 +106,36 @@
             <table>
               <thead>
                 <tr>
+                  <th style="width:46px;">#</th>
                   <th>${esc(L("姓名（英文全名）", "Employee / Director Name"))}</th>
+                  <th style="width:62px;">${esc(L("性別", "Sex"))}</th>
                   <th>${esc(L("職位", "Role"))}</th>
-                  <th style="width:90px;text-align:center;">${esc(L("董事", "Director"))}</th>
-                  <th style="width:155px;">${esc(L("IR56B 申報金額 (HKD)", "IR56B Salary (HKD)"))}</th>
-                  <th style="width:140px;">${esc(L("僱主 MPF (HKD)", "Employer MPF (HKD)"))}</th>
-                  <th style="width:190px;">${esc(L("受僱期間", "Period"))}</th>
-                  <th style="width:60px;"></th>
+                  <th style="width:64px;text-align:center;">${esc(L("董事", "Dir."))}</th>
+                  <th style="width:130px;">${esc(L("薪金/工資", "Salary"))}</th>
+                  <th style="width:120px;">${esc(L("袍金/花紅", "Fee/Bonus"))}</th>
+                  <th style="width:135px;">${esc(L("IR56B 總額", "IR56B Total"))}</th>
+                  <th style="width:115px;">${esc(L("僱主 MPF", "Emp. MPF"))}</th>
+                  <th style="width:170px;">${esc(L("受僱期間", "Period"))}</th>
+                  <th style="width:52px;"></th>
                 </tr>
               </thead>
               <tbody>
                 ${employees.length ? employees.map((e, idx) => `
                   <tr data-pr-row="${idx}">
-                    <td><input type="text" data-pr-f="name" value="${esc(e.name)}" placeholder="e.g. LAM TO MAN" style="width:100%;height:32px;padding:0 8px;border-radius:8px;border:1px solid var(--border,#e2e8f0);"></td>
-                    <td><input type="text" data-pr-f="role" value="${esc(e.role)}" placeholder="Director / Admin" style="width:100%;height:32px;padding:0 8px;border-radius:8px;border:1px solid var(--border,#e2e8f0);"></td>
+                    <td><input type="text" data-pr-f="sheet_no" value="${esc(e.sheet_no || idx + 1)}" style="width:38px;height:32px;padding:0 6px;border-radius:8px;border:1px solid var(--border,#e2e8f0);text-align:center;"></td>
+                    <td><input type="text" data-pr-f="name" value="${esc(e.name)}" placeholder="e.g. LAM TO MAN" style="width:100%;height:32px;padding:0 8px;border-radius:8px;border:1px solid var(--border,#e2e8f0);font-weight:600;"></td>
+                    <td><input type="text" data-pr-f="sex" value="${esc(e.sex || "")}" placeholder="M/F" style="width:48px;height:32px;padding:0 6px;border-radius:8px;border:1px solid var(--border,#e2e8f0);text-align:center;"></td>
+                    <td><input type="text" data-pr-f="role" value="${esc(e.role)}" placeholder="DIRECTOR / ADMIN" style="width:100%;height:32px;padding:0 8px;border-radius:8px;border:1px solid var(--border,#e2e8f0);"></td>
                     <td style="text-align:center;"><input type="checkbox" data-pr-f="is_director" ${e.is_director ? "checked" : ""} style="width:16px;height:16px;cursor:pointer;"></td>
-                    <td><input type="number" step="0.01" data-pr-f="ir56b_salary" value="${esc(e.ir56b_salary)}" style="width:100%;height:32px;padding:0 8px;border-radius:8px;border:1px solid var(--border,#e2e8f0);text-align:right;"></td>
+                    <td><input type="number" step="0.01" data-pr-f="salary" value="${esc(e.salary ?? e.ir56b_salary)}" style="width:100%;height:32px;padding:0 8px;border-radius:8px;border:1px solid var(--border,#e2e8f0);text-align:right;"></td>
+                    <td><input type="number" step="0.01" data-pr-f="commission_bonus" value="${esc((Number(e.directors_fee || 0) + Number(e.commission_bonus || 0)) || 0)}" style="width:100%;height:32px;padding:0 8px;border-radius:8px;border:1px solid var(--border,#e2e8f0);text-align:right;"></td>
+                    <td><input type="number" step="0.01" data-pr-f="ir56b_salary" value="${esc(e.ir56b_salary)}" style="width:100%;height:32px;padding:0 8px;border-radius:8px;border:1px solid var(--border,#e2e8f0);text-align:right;font-weight:700;"></td>
                     <td><input type="number" step="0.01" data-pr-f="mpf_employer" value="${esc(e.mpf_employer)}" style="width:100%;height:32px;padding:0 8px;border-radius:8px;border:1px solid var(--border,#e2e8f0);text-align:right;"></td>
                     <td style="font-size:12px;color:var(--muted,#64748b);white-space:nowrap;">${esc(e.period_from || data.fy_start)} – ${esc(e.period_to || data.fy_end)}</td>
                     <td><button type="button" class="btn small" data-pr-del="${idx}" style="color:#dc2626;">✕</button></td>
                   </tr>
                 `).join("") : `
-                  <tr><td colspan="7" style="text-align:center;padding:24px;color:var(--muted,#64748b);">
+                  <tr><td colspan="11" style="text-align:center;padding:24px;color:var(--muted,#64748b);">
                     ${esc(L("尚未建立 IR56B 薪酬明細。點擊上方「✨ 從 IR56B 自動抽取」或「+ 新增董事 / 員工」開始。", "No IR56B payroll rows yet. Click '✨ Auto-Extract from IR56B' or '+ Add Director / Staff' above."))}
                   </td></tr>
                 `}
@@ -156,9 +166,13 @@
         view.querySelectorAll("tr[data-pr-row]").forEach((tr) => {
           const i = Number(tr.dataset.prRow);
           if (!employees[i]) return;
+          employees[i].sheet_no = tr.querySelector('[data-pr-f="sheet_no"]')?.value.trim() || String(i + 1);
           employees[i].name = tr.querySelector('[data-pr-f="name"]')?.value.trim() || "";
+          employees[i].sex = tr.querySelector('[data-pr-f="sex"]')?.value.trim() || "";
           employees[i].role = tr.querySelector('[data-pr-f="role"]')?.value.trim() || "";
           employees[i].is_director = Boolean(tr.querySelector('[data-pr-f="is_director"]')?.checked);
+          employees[i].salary = Number(tr.querySelector('[data-pr-f="salary"]')?.value || 0);
+          employees[i].commission_bonus = Number(tr.querySelector('[data-pr-f="commission_bonus"]')?.value || 0);
           employees[i].ir56b_salary = Number(tr.querySelector('[data-pr-f="ir56b_salary"]')?.value || 0);
           employees[i].mpf_employer = Number(tr.querySelector('[data-pr-f="mpf_employer"]')?.value || 0);
         });
