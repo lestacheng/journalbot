@@ -421,8 +421,6 @@ function patchRenderForBooks() {
   const original = render;
   render = async function() {
     try {
-      const topEditBtn = document.getElementById("topEditHomepageBtn");
-      if (topEditBtn && tab !== "dashboard") topEditBtn.hidden = true;
       const showingChat = tab === "chat";
       if (typeof syncChatPanel === "function") syncChatPanel();
       const picker = document.getElementById("dateRangePicker");

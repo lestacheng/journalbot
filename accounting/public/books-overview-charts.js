@@ -322,13 +322,6 @@
         </div>
       </div>`;
 
-    const topEditBtn = document.getElementById("topEditHomepageBtn");
-    if (topEditBtn) {
-      topEditBtn.hidden = false;
-      const sp = topEditBtn.querySelector("span");
-      if (sp) sp.textContent = L("首頁", "Homepage");
-      topEditBtn.onclick = onEditHomepage;
-    }
     const input = document.getElementById("ovChatInput");
     const sendBtn = document.getElementById("ovChatSendBtn");
     const form = document.getElementById("ovChatComposerForm");
@@ -624,13 +617,6 @@
         ${lowerCards.length ? `<div class="ov-grid-3">${lowerCards.join("")}</div>` : ""}
       </div>`;
 
-    const topEditBtn = document.getElementById("topEditHomepageBtn");
-    if (topEditBtn) {
-      topEditBtn.hidden = false;
-      const sp = topEditBtn.querySelector("span");
-      if (sp) sp.textContent = L("首頁", "Homepage");
-      topEditBtn.onclick = onEditHomepage;
-    }
     wireTooltips(main);
   }
 
