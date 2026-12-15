@@ -8,7 +8,9 @@
   const L = (tc, en) => (isTc() ? tc : en);
   const fmtMoney = (n) => Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-  async function renderPayrollIr56bPage(client) {
+  let activePayrollFyEnd = "";
+
+  async function renderPayrollIr56bPage(client, fyEndOverride = "") {
     const view = document.getElementById("main");
     if (!view) return;
     if (!client) {
@@ -16,15 +18,20 @@
       return;
     }
 
+    if (fyEndOverride) activePayrollFyEnd = fyEndOverride;
+
     view.innerHTML = `<div class="books-home"><div class="ios-card"><p class="hint">${esc(L("正在載入薪酬及 IR56B 核對表…", "Loading Payroll & IR56B schedule…"))}</p></div></div>`;
 
     let data;
     try {
-      const r = await fetch("/books/payroll-ir56b?client=" + encodeURIComponent(client));
+      const qs = new URLSearchParams({ client });
+      if (activePayrollFyEnd) qs.set("fy_end", activePayrollFyEnd);
+      const r = await fetch("/books/payroll-ir56b?" + qs.toString());
       data = await r.json();
       if (!r.ok) throw new Error(data.error || "Failed to load Payroll & IR56B");
+      activePayrollFyEnd = data.fy_end || activePayrollFyEnd;
     } catch (e) {
-      view.innerHTML = `<div class="ios-card"><p class="bad">${esc(e.message || String(e))}</p></div>`;
+      view.innerHTML = `<div class="books-home"><div class="ios-card"><p class="bad">${esc(e.message || String(e))}</p></div></div>`;
       return;
     }
 
@@ -32,6 +39,8 @@
     let employerFileNo = data.employer_file_no || "";
     const sum = data.summary || {};
     const files = data.ir56b_files || [];
+    const fyOptions = data.fy_options || [];
+    const savedYears = data.saved_years || [];
 
     const recalcLocal = () => {
       const dir = employees.filter((e) => e.is_director).reduce((s, e) => s + (Number(e.ir56b_salary) || 0), 0);
@@ -58,6 +67,11 @@
             <p class="hint" style="margin:4px 0 0">${esc(L(`財政年度：${data.fy_start} 至 ${data.fy_end} · 董事酬金將自動連動至審計報告附註（《公司條例》第 383 條）`, `FY: ${data.fy_start} to ${data.fy_end} · Directors' Remuneration automatically feeds Cap. 622 s.383 Note in Audit Report`))}</p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            ${fyOptions.length ? `
+              <select id="jbPrFySel" aria-label="${esc(L("選擇財政年度", "Select Financial Year"))}" style="height:34px;border-radius:10px;border:1px solid var(--border,#e2e8f0);padding:0 10px;font-size:12.5px;font-weight:600;background:#fff;">
+                ${fyOptions.map((o) => `<option value="${esc(o.fy_end)}"${o.fy_end === data.fy_end ? " selected" : ""}>${esc(o.label)}</option>`).join("")}
+              </select>
+            ` : ""}
             ${files.length ? `
               <select id="jbPrFileSel" style="height:34px;border-radius:10px;border:1px solid var(--border,#e2e8f0);padding:0 10px;font-size:12.5px;background:#fff;">
                 ${files.map((f) => `<option value="${esc(f.id)}"${f.id === data.source_file_id ? " selected" : ""}>${esc(f.name)}</option>`).join("")}
@@ -158,7 +172,48 @@
             </div>
           </div>
         ` : ""}
+        ${savedYears.length ? `
+          <div class="ios-card" style="padding:16px;margin-top:16px;">
+            <strong style="display:block;margin-bottom:8px;">🗂️ ${esc(L("歷年薪酬及 IR56B 存檔記錄（多年度追蹤）", "Historical Payroll & IR56B Records (Multi-Year Archive)"))}</strong>
+            <div class="ios-table-wrap ios-inv-table acct-table">
+              <table>
+                <thead>
+                  <tr>
+                    <th>${esc(L("財政年度", "Financial Year"))}</th>
+                    <th class="num">${esc(L("員工人數", "Headcount"))}</th>
+                    <th class="num">${esc(L("董事酬金 (HKD)", "Directors' Rem."))}</th>
+                    <th class="num">${esc(L("員工薪酬 (HKD)", "Staff Salaries"))}</th>
+                    <th class="num">${esc(L("IR56B 總額 (HKD)", "IR56B Total"))}</th>
+                    <th>${esc(L("來源檔案", "Source File"))}</th>
+                    <th style="width:90px;"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${savedYears.map((y) => `
+                    <tr style="${y.fy_end === data.fy_end ? "background:rgba(37,99,235,.04);" : ""}">
+                      <td><strong>${esc(y.label)}</strong>${y.fy_end === data.fy_end ? ` <span class="ios-badge" style="background:#dbeafe;color:#1d4ed8;">${esc(L("目前檢視", "Viewing"))}</span>` : ""}</td>
+                      <td class="num">${y.employee_count}</td>
+                      <td class="num">HK$${fmtMoney(y.director_total)}</td>
+                      <td class="num">HK$${fmtMoney(y.staff_total)}</td>
+                      <td class="num"><strong>HK$${fmtMoney(y.ir56b_total)}</strong></td>
+                      <td style="font-size:12px;color:var(--muted,#64748b);">${esc(y.source_file_name || "—")}</td>
+                      <td><button type="button" class="btn small" data-pr-open-fy="${esc(y.fy_end)}">${esc(L("檢視", "Open"))}</button></td>
+                    </tr>
+                  `).join("")}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ` : ""}
       </div>`;
+
+      const fySel = view.querySelector("#jbPrFySel");
+      if (fySel) {
+        fySel.onchange = () => renderPayrollIr56bPage(client, fySel.value);
+      }
+      view.querySelectorAll("[data-pr-open-fy]").forEach((btn) => {
+        btn.onclick = () => renderPayrollIr56bPage(client, btn.dataset.prOpenFy);
+      });
 
       const syncFromInputs = () => {
         const empNoEl = view.querySelector("#jbPrEmpFileNo");
@@ -215,12 +270,12 @@
             const r = await fetch("/books/payroll-ir56b", {
               method: "POST",
               headers: { "content-type": "application/json" },
-              body: JSON.stringify({ client, employer_file_no: employerFileNo, employees }),
+              body: JSON.stringify({ client, fy_end: data.fy_end, employer_file_no: employerFileNo, employees }),
             });
             const d = await r.json();
             if (!r.ok) throw new Error(d.error || "Save failed");
             if (typeof showNotice === "function") showNotice(L("✅ 已儲存薪酬及 IR56B 核對表（已同步至審計報告董事酬金附註）", "✅ Payroll & IR56B schedule saved"), true);
-            await renderPayrollIr56bPage(client);
+            await renderPayrollIr56bPage(client, data.fy_end);
           } catch (e) {
             if (msg) msg.textContent = e.message || String(e);
             saveBtn.disabled = false;
@@ -241,14 +296,14 @@
             const r = await fetch("/books/payroll-ir56b/extract", {
               method: "POST",
               headers: { "content-type": "application/json" },
-              body: JSON.stringify({ client, file_id: fid }),
+              body: JSON.stringify({ client, fy_end: data.fy_end, file_id: fid }),
             });
             const d = await r.json();
             if (!r.ok) throw new Error(d.error || "Extract failed");
             if (typeof showNotice === "function") {
               showNotice(L(`✅ 已從 IR56B 自動抽取 ${d.extracted_count || 0} 位員工／董事薪酬（${d.engine || "Vision LLM"}）`, `✅ Extracted ${d.extracted_count || 0} employee(s) from IR56B`), true);
             }
-            await renderPayrollIr56bPage(client);
+            await renderPayrollIr56bPage(client, data.fy_end);
           } catch (e) {
             if (msg) msg.textContent = e.message || String(e);
             extractBtn.disabled = false;
@@ -268,19 +323,19 @@
             await fetch("/books/payroll-ir56b", {
               method: "POST",
               headers: { "content-type": "application/json" },
-              body: JSON.stringify({ client, employer_file_no: employerFileNo, employees }),
+              body: JSON.stringify({ client, fy_end: data.fy_end, employer_file_no: employerFileNo, employees }),
             });
             const r = await fetch("/books/payroll-ir56b/post-journal", {
               method: "POST",
               headers: { "content-type": "application/json" },
-              body: JSON.stringify({ client, post_immediately: true }),
+              body: JSON.stringify({ client, fy_end: data.fy_end, post_immediately: true }),
             });
             const d = await r.json();
             if (!r.ok) throw new Error(d.error || "Failed to post payroll journal");
             if (typeof showNotice === "function") {
               showNotice(L(`✅ 已建立並過賬應計薪酬分錄 #${d.journal?.number || ""}！總賬與 IR56B 現已 0.00 對平`, `✅ Posted Payroll Journal #${d.journal?.number || ""}!`), true);
             }
-            await renderPayrollIr56bPage(client);
+            await renderPayrollIr56bPage(client, data.fy_end);
           } catch (e) {
             if (typeof showNotice === "function") showNotice(e.message || String(e), false);
             postBtn.disabled = false;

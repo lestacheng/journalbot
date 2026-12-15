@@ -1196,7 +1196,8 @@ createServer(async (req, res) => {
     if (path === "/payroll-ir56b" && req.method === "GET") {
       const client = await ledger.getClient(url.searchParams.get("client"));
       await assertClientAllowed(req, client.id);
-      const data = await getPayrollIr56b(ledger, client.id);
+      const fyEnd = url.searchParams.get("fy_end") || "";
+      const data = await getPayrollIr56b(ledger, client.id, fyEnd);
       return json(res, 200, data);
     }
     if (path === "/payroll-ir56b" && req.method === "POST") {
@@ -1215,7 +1216,8 @@ createServer(async (req, res) => {
       const body = JSON.parse(await readBody(req) || "{}");
       const client = await ledger.getClient(body.client);
       await assertClientAllowed(req, client.id);
-      const cur = await getPayrollIr56b(ledger, client.id);
+      const reqFyEnd = String(body.fy_end || "").trim();
+      const cur = await getPayrollIr56b(ledger, client.id, reqFyEnd);
       let fileRow = null;
       if (body.file_id) {
         fileRow = await ledger.db.get("SELECT id, name, mime FROM client_files WHERE id=? AND client_id=?", String(body.file_id), client.id);
@@ -1243,6 +1245,7 @@ createServer(async (req, res) => {
         parsed = { ...parsed, ...fb };
       }
       const saved = await savePayrollIr56b(ledger, client.id, {
+        fy_end: cur.fy_end,
         employer_file_no: parsed.employerFileNo || cur.employer_file_no,
         employer_name: parsed.employerName || cur.employer_name,
         declarant_name: parsed.declarantName || cur.declarant_name,
@@ -1261,7 +1264,8 @@ createServer(async (req, res) => {
       const body = JSON.parse(await readBody(req) || "{}");
       const client = await ledger.getClient(body.client);
       await assertClientAllowed(req, client.id);
-      const data = await getPayrollIr56b(ledger, client.id);
+      const reqFyEnd = String(body.fy_end || "").trim();
+      const data = await getPayrollIr56b(ledger, client.id, reqFyEnd);
       const diff = Number(data.summary.variance || 0);
       if (diff <= 0.01) return json(res, 400, { error: "總賬薪酬金額已與 IR56B 核對無差異，無需補入分錄。" });
 
@@ -1293,7 +1297,7 @@ createServer(async (req, res) => {
         status: body.post_immediately ? "posted" : "draft",
       });
       await logActionAudit(client.id, "post_payroll_ir56b_journal", actor, `Created ${body.post_immediately ? "posted" : "draft"} IR56B payroll journal #${entry.number} (${diff})`);
-      return json(res, 200, { ok: true, journal: entry, data: await getPayrollIr56b(ledger, client.id) });
+      return json(res, 200, { ok: true, journal: entry, data: await getPayrollIr56b(ledger, client.id, data.fy_end) });
     }
     if (path === "/statutory-docs" && req.method === "GET") {
       const client = await ledger.getClient(url.searchParams.get("client"));

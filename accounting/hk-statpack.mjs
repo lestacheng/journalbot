@@ -133,7 +133,9 @@ export async function computeHkStatPack(ledger, { client, from, to, prior_from, 
   const glDirectorsRemuneration = r2(expenseRows
     .filter((r) => /director|董事/i.test(r.name))
     .reduce((s, r) => s + r.current, 0));
-  const payrollCfg = await getOpsSetting(ledger.db, payrollSettingKey(c.id), null);
+  const payrollCfg =
+    (await getOpsSetting(ledger.db, payrollSettingKey(c.id, curTo), null)) ||
+    (await getOpsSetting(ledger.db, payrollSettingKey(c.id), null));
   const ir56bDirectorTotal = r2(
     (Array.isArray(payrollCfg?.employees) ? payrollCfg.employees : [])
       .filter((e) => e && e.is_director)

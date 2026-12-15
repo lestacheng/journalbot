@@ -8,14 +8,57 @@ import { resolveFyRange } from "./pbc-checker.mjs";
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
-export function payrollSettingKey(clientId) {
-  return `payroll_ir56b:${clientId}`;
+export function payrollSettingKey(clientId, fyEnd = "") {
+  return fyEnd ? `payroll_ir56b:${clientId}:${fyEnd}` : `payroll_ir56b:${clientId}`;
 }
 
-export async function getPayrollIr56b(ledger, clientId) {
+export async function listPayrollIr56bYears(ledger, clientId) {
+  const prefix = `payroll_ir56b:${clientId}:`;
+  const rows = await ledger.db.all(
+    "SELECT key, value FROM ops_settings WHERE key LIKE ? ORDER BY key DESC",
+    `${prefix}%`
+  );
+  const years = [];
+  for (const row of rows) {
+    const fyEnd = String(row.key || "").slice(prefix.length);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fyEnd)) continue;
+    let obj = {};
+    try { obj = JSON.parse(row.value || "{}"); } catch {}
+    const emps = Array.isArray(obj.employees) ? obj.employees : [];
+    const dir = r2(emps.filter((e) => e?.is_director).reduce((s, e) => s + (Number(e.ir56b_salary) || 0), 0));
+    const staff = r2(emps.filter((e) => !e?.is_director).reduce((s, e) => s + (Number(e.ir56b_salary) || 0), 0));
+    const { fy_start } = resolveFyRange(fyEnd, fyEnd.slice(5));
+    years.push({
+      fy_end: fyEnd,
+      fy_start,
+      label: `FY ${fy_start.slice(0, 4)}/${fyEnd.slice(2, 4)} (${fyEnd})`,
+      employee_count: emps.length,
+      director_total: dir,
+      staff_total: staff,
+      ir56b_total: r2(dir + staff),
+      source_file_name: String(obj.source_file_name || ""),
+      updated_at: obj.updated_at || null,
+    });
+  }
+  return years;
+}
+
+export async function getPayrollIr56b(ledger, clientId, requestedFyEnd = "") {
   const org = await ledger.db.get("SELECT financial_year_end FROM org_settings WHERE client_id=?", clientId);
-  const { fy_start, fy_end } = resolveFyRange("", org?.financial_year_end || "03-31");
-  const saved = await getOpsSetting(ledger.db, payrollSettingKey(clientId), null);
+  const fyEndMmDd = org?.financial_year_end || "03-31";
+  const activeRange = resolveFyRange("", fyEndMmDd);
+  const targetRange = resolveFyRange(requestedFyEnd || activeRange.fy_end, fyEndMmDd);
+  const { fy_start, fy_end } = targetRange;
+
+  // Migrate legacy single-year key into its FY-scoped key once if present
+  let saved = await getOpsSetting(ledger.db, payrollSettingKey(clientId, fy_end), null);
+  if (!saved && fy_end === activeRange.fy_end) {
+    const legacy = await getOpsSetting(ledger.db, payrollSettingKey(clientId), null);
+    if (legacy && typeof legacy === "object" && Array.isArray(legacy.employees) && legacy.employees.length) {
+      await saveOpsSetting(ledger.db, payrollSettingKey(clientId, fy_end), legacy);
+      saved = legacy;
+    }
+  }
   const base = saved && typeof saved === "object" ? saved : {};
   const employees = Array.isArray(base.employees) ? base.employees.map((e, idx) => ({
     id: String(e.id || randomUUID()),
@@ -85,10 +128,24 @@ export async function getPayrollIr56b(ledger, clientId) {
     clientId, clientId
   );
 
+  const savedYears = await listPayrollIr56bYears(ledger, clientId);
+  const activeYearNum = Number(activeRange.fy_end.slice(0, 4));
+  const fyOptionSet = new Set(savedYears.map((y) => y.fy_end));
+  for (let delta = 0; delta <= 3; delta++) {
+    fyOptionSet.add(`${activeYearNum - delta}-${fyEndMmDd}`);
+  }
+  fyOptionSet.add(fy_end);
+  const fyOptions = [...fyOptionSet].sort((a, b) => b.localeCompare(a)).map((fe) => {
+    const { fy_start: fs } = resolveFyRange(fe, fyEndMmDd);
+    return { fy_end: fe, fy_start: fs, label: `FY ${fs.slice(0, 4)}/${fe.slice(2, 4)} (${fe})` };
+  });
+
   return {
     client_id: clientId,
     fy_start,
     fy_end,
+    saved_years: savedYears,
+    fy_options: fyOptions,
     employer_file_no: String(base.employer_file_no || ""),
     employer_name: String(base.employer_name || ""),
     declarant_name: String(base.declarant_name || ""),
@@ -116,7 +173,8 @@ export async function getPayrollIr56b(ledger, clientId) {
 }
 
 export async function savePayrollIr56b(ledger, clientId, payload = {}) {
-  const cur = await getPayrollIr56b(ledger, clientId);
+  const targetFyEnd = String(payload.fy_end || "").trim();
+  const cur = await getPayrollIr56b(ledger, clientId, targetFyEnd);
   const rawEmps = Array.isArray(payload.employees) ? payload.employees : cur.employees;
   const employees = rawEmps
     .filter((e) => e && (String(e.name || "").trim() || Number(e.ir56b_salary || 0) > 0))
@@ -158,8 +216,8 @@ export async function savePayrollIr56b(ledger, clientId, payload = {}) {
     employees,
     updated_at: new Date().toISOString(),
   };
-  await saveOpsSetting(ledger.db, payrollSettingKey(clientId), toSave);
-  return getPayrollIr56b(ledger, clientId);
+  await saveOpsSetting(ledger.db, payrollSettingKey(clientId, cur.fy_end), toSave);
+  return getPayrollIr56b(ledger, clientId, cur.fy_end);
 }
 
 export const IR56B_VISION_PROMPT = [
