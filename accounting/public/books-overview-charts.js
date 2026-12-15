@@ -622,7 +622,7 @@
 
   function renderEmptyChatHome(main) {
     if (!main) return;
-    ensureStyles();
+    ensureOverviewChartStyles();
     const hr = (typeof hkHour === "function") ? hkHour() : new Date().getHours();
     const greeting = hr < 12 ? L("早安，有甚麼可以幫到你？", "Good morning, how can I help?")
       : hr < 18 ? L("午安，有甚麼可以幫到你？", "Good afternoon, how can I help?")
@@ -776,7 +776,7 @@
 
   function renderSalesOverviewDashboard({ main, client, currency, invoices = [], quotes = [], ar = null }) {
     if (!main) return;
-    ensureStyles();
+    ensureOverviewChartStyles();
 
     const today = (typeof todayHK === "function") ? todayHK() : new Date().toISOString().slice(0, 10);
     const active = invoices.filter((d) => d.status !== "void");
