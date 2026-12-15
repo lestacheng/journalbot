@@ -450,7 +450,7 @@ export async function runTesseractAsync(imgPath) {
 async function renderPdfToJpegs(diskPath, maxPages = 6) {
   const tmpDir = mkdtempSync(join(tmpdir(), "jb-vocr-"));
   try {
-    await execFileAsync("pdftoppm", ["-jpeg", "-r", "130", "-f", "1", "-l", String(maxPages), diskPath, join(tmpDir, "p")], { timeout: 30000 });
+    await execFileAsync("pdftoppm", ["-jpeg", "-r", "150", "-f", "1", "-l", String(maxPages), diskPath, join(tmpDir, "p")], { timeout: 30000 });
     const imgs = readdirSync(tmpDir).filter((x) => /\.jpe?g$/i.test(x)).sort();
     const buffers = imgs.map((img) => ({ name: img, path: join(tmpDir, img), buf: readFileSync(join(tmpDir, img)) }));
     return { tmpDir, buffers };
@@ -524,12 +524,16 @@ export async function extractDocumentTextSmart(db, { diskPath, filename = "", mi
             const pageOutputs = [];
             let combinedStructured = null;
             for (let i = 0; i < imgs.length; i++) {
-              const out = await callVisionLlmWithRetry(preset, imgs[i].buf, "image/jpeg", `PDF Page ${i + 1} of ${imgs.length}: ${filename}`, 1, customPrompt);
-              if (out) {
-                pageOutputs.push(out);
-                const { cleanText, structured } = parseAuditJsonFromVisionText(out);
-                combinedStructured = mergeStructured(combinedStructured, structured);
-                parts.push(`--- Page ${i + 1} (Vision LLM OCR) ---\n${cleanText}`);
+              try {
+                const out = await callVisionLlmWithRetry(preset, imgs[i].buf, "image/jpeg", `PDF Page ${i + 1} of ${imgs.length}: ${filename}`, 1, customPrompt);
+                if (out) {
+                  pageOutputs.push(out);
+                  const { cleanText, structured } = parseAuditJsonFromVisionText(out);
+                  combinedStructured = mergeStructured(combinedStructured, structured);
+                  parts.push(`--- Page ${i + 1} (Vision LLM OCR) ---\n${cleanText}`);
+                }
+              } catch (pgErr) {
+                console.warn(`[vision-ocr] page ${i + 1} error:`, pgErr?.message || pgErr);
               }
             }
             if (parts.length) {

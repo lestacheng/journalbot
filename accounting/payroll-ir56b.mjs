@@ -164,9 +164,10 @@ export async function savePayrollIr56b(ledger, clientId, payload = {}) {
 
 export const IR56B_VISION_PROMPT = [
   "You are an expert Hong Kong CPA reading a single page of a Hong Kong IRD Form BIR56A (Employer's Return cover) or Form IR56B (Individual Employee Remuneration Sheet).",
-  "CRITICAL RULE FOR SECTION 11 AMOUNT BOXES ON IR56B: Section 11 (款額(港元) 不計「角、分」) has 9 dollar digit boxes on the left separated by thin vertical lines '|', followed by 2 crossed-out cents boxes ('0|0' with an X drawn over them) on the far right.",
-  "You MUST count ONLY the digits to the LEFT of the 2 crossed-out cents boxes. NEVER read a vertical box line '|' as the digit '1', and NEVER include the 2 crossed-out cents boxes. For example, boxes [ ][ ][ ][1][2][0][0][0][0] followed by crossed-out [0][0] is 120000 (HK$120,000), NOT 1200000 and NOT 1210010.",
-  "Return ONLY a valid JSON object (no markdown fences, no commentary):",
+  "CRITICAL RULE 1 (SECTION 2 EMPLOYEE NAME): On IR56B Section 2 (僱員姓名), Row 1 (姓 / Surname) has individual boxed capital letters separated by vertical lines (e.g. |L|A|M| or |C|H|E|N|) — carefully read EVERY letter inside those boxes as 'surname'. Row 2 (名 / Given Name) is written on the line below (e.g. 'TO MAN' or 'NGA FAN'). Never omit the boxed surname!",
+  "CRITICAL RULE 2 (SECTION 11 AMOUNT BOXES): Section 11 (款額(港元) 不計「角、分」) has 9 dollar digit boxes on the left separated by thin vertical lines '|', followed by 2 crossed-out cents boxes ('0|0' with an X drawn over them) on the far right.",
+  "Count ONLY the digits to the LEFT of the 2 crossed-out cents boxes. NEVER read a vertical box line '|' as the digit '1', and NEVER include the 2 crossed-out cents boxes. For example, boxes [ ][ ][ ][1][2][0][0][0][0] followed by crossed-out [0][0] is 120000 (HK$120,000), NOT 1200000 and NOT 1210010.",
+  "Return ONLY a single valid JSON object (no markdown fences, no commentary):",
   'If this page is BIR56A (cover sheet): {"page_type":"BIR56A","employer_file_no":"","employer_name":"","tax_year_from":"YYYY-MM-DD","tax_year_to":"YYYY-MM-DD","num_ir56b_reported":0,"declarant_name":"","declaration_date":""}',
   'If this page is IR56B (individual employee sheet): {"page_type":"IR56B","sheet_no":1,"employer_file_no":"","surname":"","given_name":"","sex":"M","role":"","is_director":false,"period_from":"YYYY-MM-DD","period_to":"YYYY-MM-DD","salary":0,"directors_fee":0,"commission_bonus":0,"other_allowances":0,"total_income":0,"quarters_provided":false}',
 ].join(" ");
