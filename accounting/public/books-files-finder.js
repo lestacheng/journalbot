@@ -48,6 +48,8 @@
       .jbf-row-menu { opacity:0; border:0; background:transparent; color:var(--muted,#64748b); width:22px; height:22px; border-radius:6px; display:grid; place-items:center; cursor:pointer; flex:0 0 auto; font-size:14px; padding:0; }
       .jbf-row:hover .jbf-row-menu, .jbf-row.on-active .jbf-row-menu { opacity:1; }
       .jbf-row-menu:hover { background:rgba(0,0,0,.08); }
+      .jbf-row.jbf-drop-over { outline:2px solid var(--accent,#0b72b9); background:color-mix(in srgb,var(--accent,#0b72b9) 18%,transparent) !important; }
+      .jbf-col.jbf-drop-over { background:color-mix(in srgb,var(--accent,#0b72b9) 6%,var(--card,#fff)); box-shadow:inset 0 0 0 2px var(--accent,#0b72b9); }
       .jbf-empty-col { padding:24px 12px; text-align:center; color:var(--muted,#94a3b8); font-size:12.5px; }
 
       .jbf-preview-col { flex:1 0 280px; min-width:280px; padding:18px; overflow-y:auto; display:flex; flex-direction:column; align-items:center; gap:12px; background:color-mix(in srgb,var(--ink,#0f172a) 1.5%,var(--card,#fff)); }
@@ -153,10 +155,15 @@
       ${rootItems.map((it) => {
         const isSel = String(it.id) === activeRootId;
         const isDeepest = isSel && columnTargets.length <= 1 && !selectedFileObj;
-        return `<div class="jbf-row ${isDeepest ? "on-active" : isSel ? "on" : ""}" data-file-folder="${esc(it.id)}" title="${esc(it.name)}">
+        const menuBtn = it.folderObj
+          ? `<button type="button" class="jbf-row-menu" data-folder-menu="${esc(it.id)}" data-parent-folder="" data-name="${esc(it.name)}" aria-label="Folder actions">⋮</button>`
+          : (it.id !== "unassigned"
+            ? `<button type="button" class="jbf-row-menu" data-jbf-client-menu="${esc(it.id)}" data-name="${esc(it.name)}" aria-label="Client folder actions">⋮</button>`
+            : "");
+        return `<div class="jbf-row ${isDeepest ? "on-active" : isSel ? "on" : ""}" data-file-folder="${esc(it.id)}" data-jbf-drop-target="${esc(it.id)}" title="${esc(it.name)}">
           ${FOLDER_SVG}
           <span class="jbf-row-name">${esc(trunc20(it.name))}</span>
-          ${it.folderObj ? `<button type="button" class="jbf-row-menu" data-folder-menu="${esc(it.id)}" data-parent-folder="" data-name="${esc(it.name)}" aria-label="Folder actions">⋮</button>` : ""}
+          ${menuBtn}
           ${CHEV_R}
         </div>`;
       }).join("")}
@@ -174,14 +181,14 @@
       const visFiles = colFiles.filter((f) => matchesSearch(f.name) || matchesSearch(f.contact_name));
 
       if (!visFolders.length && !visFiles.length) {
-        return `<div class="jbf-col" data-jbf-col="${idx + 1}"><div class="jbf-empty-col">${esc(L("此資料夾沒有項目", "Empty folder"))}</div></div>`;
+        return `<div class="jbf-col" data-jbf-col="${idx + 1}" data-jbf-drop-target="${esc(ct.key)}"><div class="jbf-empty-col">${esc(L("拖放檔案至此資料夾", "Drop files into this folder"))}</div></div>`;
       }
 
       const fRows = visFolders.map((f) => {
         const key = "folder:" + f.id;
         const isSel = key === nextTargetKey;
         const isDeepest = isSel && idx + 1 === columnTargets.length - 1 && !selectedFileObj;
-        return `<div class="jbf-row ${isDeepest ? "on-active" : isSel ? "on" : ""}" data-file-folder="${esc(key)}" title="${esc(f.name)}">
+        return `<div class="jbf-row ${isDeepest ? "on-active" : isSel ? "on" : ""}" data-file-folder="${esc(key)}" data-jbf-drop-target="${esc(key)}" title="${esc(f.name)}">
           ${FOLDER_SVG}
           <span class="jbf-row-name">${esc(trunc20(f.name))}</span>
           <button type="button" class="jbf-row-menu" data-folder-menu="${esc(key)}" data-parent-folder="${esc(f.parent_id || "")}" data-name="${esc(f.name)}" aria-label="Folder actions">⋮</button>
@@ -198,7 +205,7 @@
         </div>`;
       }).join("");
 
-      return `<div class="jbf-col" data-jbf-col="${idx + 1}">${fRows}${fileRows}</div>`;
+      return `<div class="jbf-col" data-jbf-col="${idx + 1}" data-jbf-drop-target="${esc(ct.key)}">${fRows}${fileRows}</div>`;
     }).join("");
 
     // Optional Rightmost File Preview Column
@@ -320,9 +327,129 @@
       });
     });
 
-    // Prevent folder menu button click from triggering folder navigation
-    main.querySelectorAll(".jbf-row-menu").forEach((btn) => {
-      btn.addEventListener("click", (ev) => ev.stopPropagation());
+    // Client folder 3-dots menu in Column 0 (create subfolder / delete all files & subfolders)
+    main.querySelectorAll("[data-jbf-client-menu]").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        document.querySelector(".file-action-menu")?.remove();
+        const cid = btn.dataset.jbfClientMenu;
+        const cname = btn.dataset.name || cid;
+        const menu = document.createElement("div");
+        menu.className = "file-action-menu";
+        const r = btn.getBoundingClientRect();
+        menu.style.left = Math.max(8, Math.min(window.innerWidth - 220, r.right - 190)) + "px";
+        menu.style.top = (r.bottom + 6) + "px";
+
+        const addSub = document.createElement("button");
+        addSub.type = "button";
+        addSub.textContent = L("+ 新增子資料夾", "+ New subfolder");
+        addSub.onclick = async () => {
+          menu.remove();
+          if (typeof createFileFolder === "function") await createFileFolder(null, cid);
+        };
+        menu.appendChild(addSub);
+
+        const delAll = document.createElement("button");
+        delAll.type = "button";
+        delAll.className = "danger";
+        delAll.textContent = L("刪除所有檔案及資料夾", "Delete all files & folders");
+        delAll.onclick = async () => {
+          menu.remove();
+          if (!confirm(L(`確定刪除「${cname}」內的所有檔案及資料夾？（會計記錄會保留）`, `Delete all files and subfolders in "${cname}"? (Accounting records will be preserved)`))) return;
+          try {
+            const clientFolders = customFolders.filter((f) => String(f.client_id || "") === String(cid));
+            const allFiles = [];
+            const rootFiles = await fetch("/books/files?client=" + encodeURIComponent(cid)).then((x) => (x.ok ? x.json() : [])).catch(() => []);
+            allFiles.push(...rootFiles);
+            for (const cf of clientFolders) {
+              const ff = await fetch("/books/files?folder=" + encodeURIComponent(cf.id)).then((x) => (x.ok ? x.json() : [])).catch(() => []);
+              allFiles.push(...ff);
+            }
+            for (const f of allFiles) {
+              await fetch("/books/files/" + encodeURIComponent(f.id) + "?unlink=1", { method: "DELETE" }).catch(() => {});
+            }
+            // Delete deepest folders first
+            const sortedFolders = [...clientFolders].sort((a, b) => (b.parent_id ? 1 : 0) - (a.parent_id ? 1 : 0));
+            for (const cf of sortedFolders) {
+              await fetch("/books/file-folders/" + encodeURIComponent(cf.id), { method: "DELETE" }).catch(() => {});
+            }
+            if (typeof showNotice === "function") showNotice(L(`✅ 已清空「${cname}」的所有檔案與資料夾`, `✅ Cleared all files & folders in "${cname}"`), true);
+            if (typeof fileFolder !== "undefined") fileFolder = cid;
+            if (typeof render === "function") await render();
+          } catch (e) {
+            if (typeof showNotice === "function") showNotice(e.message || String(e), false);
+          }
+        };
+        menu.appendChild(delAll);
+        document.body.appendChild(menu);
+      });
+    });
+
+    // Per-folder AND per-column Drag & Drop upload (supports files AND macOS folders)
+    const uploadFilesToTarget = async (targetKey, entries) => {
+      if (!entries.length) return;
+      let okCount = 0;
+      let errMsg = "";
+      for (const entry of entries) {
+        const file = entry.file || entry;
+        const subpath = entry.subpath || "";
+        const params = new URLSearchParams({ name: file.name });
+        if (String(targetKey).startsWith("folder:")) {
+          params.set("folder", String(targetKey).slice(7));
+        } else if (targetKey && targetKey !== "unassigned") {
+          params.set("client", String(targetKey));
+        } else {
+          params.set("client", "unassigned");
+        }
+        if (subpath) params.set("subpath", subpath);
+        try {
+          const r = await fetch("/books/files?" + params.toString(), {
+            method: "POST",
+            headers: { "content-type": file.type || "application/octet-stream" },
+            body: file,
+          });
+          if (!r.ok) {
+            const d = await r.json().catch(() => ({}));
+            errMsg = d.error || `HTTP ${r.status}`;
+          } else {
+            okCount++;
+          }
+        } catch (e) {
+          errMsg = e.message || String(e);
+        }
+      }
+      if (okCount > 0 && typeof showNotice === "function") {
+        showNotice(L(`✅ 已成功上載 ${okCount} 份檔案`, `✅ Uploaded ${okCount} file(s)`), true);
+      } else if (errMsg && typeof showNotice === "function") {
+        showNotice(errMsg, false);
+      }
+      if (typeof fileFolder !== "undefined" && targetKey) fileFolder = targetKey;
+      if (typeof render === "function") await render();
+    };
+
+    main.querySelectorAll("[data-jbf-drop-target]").forEach((el) => {
+      el.addEventListener("dragover", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        main.querySelectorAll(".jbf-drop-over").forEach((x) => { if (x !== el) x.classList.remove("jbf-drop-over"); });
+        el.classList.add("jbf-drop-over");
+      });
+      el.addEventListener("dragleave", (ev) => {
+        if (!el.contains(ev.relatedTarget)) el.classList.remove("jbf-drop-over");
+      });
+      el.addEventListener("drop", async (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        main.querySelectorAll(".jbf-drop-over").forEach((x) => x.classList.remove("jbf-drop-over"));
+        const targetKey = el.dataset.jbfDropTarget;
+        let entries = [];
+        if (typeof window.jbExtractDroppedFiles === "function" && ev.dataTransfer) {
+          entries = await window.jbExtractDroppedFiles(ev.dataTransfer);
+        } else if (ev.dataTransfer?.files?.length) {
+          entries = [...ev.dataTransfer.files].map((file) => ({ file, subpath: "" }));
+        }
+        if (entries.length) await uploadFilesToTarget(targetKey, entries);
+      });
     });
 
     // Live search filter
