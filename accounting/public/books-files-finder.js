@@ -10,7 +10,27 @@
   };
 
   const FOLDER_SVG = `<svg class="jbf-ico-folder" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4DA3FF" d="M2.5 6.5A2.5 2.5 0 0 1 5 4h4.17a2.5 2.5 0 0 1 1.77.73l1.33 1.33c.28.28.66.44 1.06.44H19a2.5 2.5 0 0 1 2.5 2.5v8.5A2.5 2.5 0 0 1 19 20H5a2.5 2.5 0 0 1-2.5-2.5v-11z"/><path fill="#7AC0FF" d="M2.5 8.5h19v9A2.5 2.5 0 0 1 19 20H5a2.5 2.5 0 0 1-2.5-2.5v-9z"/></svg>`;
-  const FILE_SVG = `<svg class="jbf-ico-file" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
+  function fileIconSvg(name = "", mime = "") {
+    const ext = (String(name || "").toLowerCase().match(/\.([a-z0-9]{2,5})$/) || [])[1] || "";
+    const m = String(mime || "").toLowerCase();
+    let tag = ext.toUpperCase().slice(0, 4) || "FILE";
+    let bg = "#64748b";
+    if (ext === "pdf" || m === "application/pdf") { tag = "PDF"; bg = "#dc2626"; }
+    else if (ext === "docx" || ext === "doc" || m.includes("word")) { tag = ext === "doc" ? "DOC" : "DOCX"; bg = "#2563eb"; }
+    else if (ext === "xlsx" || ext === "xls" || ext === "csv" || m.includes("spreadsheet") || m.includes("excel")) { tag = ext ? ext.toUpperCase() : "XLS"; bg = "#16a34a"; }
+    else if (ext === "jpg" || ext === "jpeg") { tag = "JPG"; bg = "#7c3aed"; }
+    else if (ext === "png") { tag = "PNG"; bg = "#0891b2"; }
+    else if (ext === "gif") { tag = "GIF"; bg = "#d97706"; }
+    else if (ext === "webp" || m.startsWith("image/")) { tag = ext ? ext.toUpperCase().slice(0, 4) : "IMG"; bg = "#9333ea"; }
+    else if (ext === "txt") { tag = "TXT"; bg = "#475569"; }
+    const fs = tag.length >= 4 ? "6.2" : "7.2";
+    return `<svg class="jbf-ico-file" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+      <path d="M5 2.5h9l5 5V20a1.5 1.5 0 0 1-1.5 1.5h-12A1.5 1.5 0 0 1 4 20V4A1.5 1.5 0 0 1 5 2.5z" fill="#fff" stroke="#cbd5e1" stroke-width="1.2"/>
+      <path d="M14 2.5v5h5" fill="#e2e8f0"/>
+      <rect x="2.5" y="11" width="19" height="8.5" rx="2.4" fill="${bg}"/>
+      <text x="12" y="17.4" text-anchor="middle" font-size="${fs}" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,sans-serif" fill="#fff">${tag}</text>
+    </svg>`;
+  }
   const CHEV_R = `<svg class="jbf-chev" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 5.5 12 10l-4.5 4.5"/></svg>`;
   const BACK_SVG = `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 5 7.5 10l5 5"/></svg>`;
   const FWD_SVG = `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 5 12.5 10l-5 5"/></svg>`;
@@ -199,7 +219,7 @@
       const fileRows = visFiles.map((f) => {
         const isSel = selectedFileObj && String(selectedFileObj.id) === String(f.id);
         return `<div class="jbf-row ${isSel ? "on-active" : ""}" data-jbf-select-file="${esc(f.id)}" title="${esc(f.name)}">
-          ${FILE_SVG}
+          ${fileIconSvg(f.name, f.mime)}
           <span class="jbf-row-name">${esc(trunc20(f.name))}</span>
           <button type="button" class="jbf-row-menu" data-file-menu="${esc(f.id)}" data-name="${esc(f.name)}" aria-label="File actions">⋮</button>
         </div>`;
@@ -221,7 +241,7 @@
         ? `<div class="jbf-preview-thumb"><img src="${esc(inlineUrl)}" alt="${esc(f.name)}"></div>`
         : isPdf
           ? `<div class="jbf-preview-thumb" style="height:200px;"><iframe src="${esc(inlineUrl)}" title="${esc(f.name)}" style="width:100%;height:100%;border:0;"></iframe></div>`
-          : `<div class="jbf-preview-thumb" style="height:120px;color:var(--muted,#94a3b8);">${FILE_SVG}</div>`;
+          : `<div class="jbf-preview-thumb" style="height:120px;color:var(--muted,#94a3b8);">${fileIconSvg(f.name, f.mime)}</div>`;
 
       previewHtml = `<div class="jbf-preview-col">
         ${thumb}
@@ -259,11 +279,6 @@
       <div class="ios-sales files-page">
         <div class="ios-title-row" style="margin-bottom:8px;">
           <div><h1>${esc(L("檔案", "Files"))}</h1></div>
-          <div class="ios-actions">
-            <button type="button" class="btn" data-folder-create>+ ${esc(L("新增資料夾", "Folder"))}</button>
-            ${canSubfolder ? `<button type="button" class="btn" data-subfolder-create>+ ${esc(L("子資料夾", "Subfolder"))}</button>` : ""}
-            <label class="btn primary" style="cursor:pointer">${esc(L("上載檔案", "Upload file"))}<input id="clientFileUpload" type="file" multiple hidden></label>
-          </div>
         </div>
 
         <div class="jbf-nav-row">
@@ -342,7 +357,7 @@
 
         const addSub = document.createElement("button");
         addSub.type = "button";
-        addSub.textContent = L("+ 新增子資料夾", "+ New subfolder");
+        addSub.textContent = L("+ 新增資料夾", "+ Add folder");
         addSub.onclick = async () => {
           menu.remove();
           if (typeof createFileFolder === "function") await createFileFolder(null, cid);
@@ -382,6 +397,15 @@
         };
         menu.appendChild(delAll);
         document.body.appendChild(menu);
+        setTimeout(() => {
+          const dismiss = (e) => {
+            if (!menu.contains(e.target)) {
+              menu.remove();
+              document.removeEventListener("click", dismiss);
+            }
+          };
+          document.addEventListener("click", dismiss);
+        }, 0);
       });
     });
 

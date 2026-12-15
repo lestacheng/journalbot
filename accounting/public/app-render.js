@@ -626,8 +626,9 @@ function showFileMenu(button) {
   document.querySelector('.file-action-menu')?.remove();
   const isFolder = !!button.dataset.folderMenu, id = isFolder ? button.dataset.folderMenu.replace(/^folder:/,'') : button.dataset.fileMenu;
   const menu = document.createElement('div'); menu.className='file-action-menu'; menu.setAttribute('role','menu');
-  const actions = isFolder ? [['rename','✎','Rename'],['delete','♲','Delete']] : [['rename','✎','Rename'],['move','↪','Move to'],['duplicate','⧉','Duplicate'],['delete','♲','Delete']];
+  const actions = isFolder ? [['add_folder','+','Add folder'],['rename','✎','Rename'],['delete','♲','Delete']] : [['rename','✎','Rename'],['move','↪','Move to'],['duplicate','⧉','Duplicate'],['delete','♲','Delete']];
   actions.forEach(([action,icon,label]) => { const item=document.createElement('button'); item.type='button'; item.setAttribute('role','menuitem'); item.textContent=icon+'  '+label; item.onclick=async () => { menu.remove(); try {
+    if (action === 'add_folder') { await createFileFolder(id, null); return; }
     if (action === 'rename') { const name=prompt('New name:',button.dataset.name); if (name === null || !name.trim()) return; await fileRequest((isFolder?'file-folders/':'files/')+encodeURIComponent(id),'PATCH',{name:name.trim()}); }
     if (action === 'delete') {
       if (!confirm(isFolder?'Delete this folder and its subfolders? Their files will move to Unassigned.':(language==='tc'?'確定要刪除此檔案嗎？':'Delete this file?'))) return;
