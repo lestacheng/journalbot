@@ -26,6 +26,7 @@ import { buildPlaceholderMap, buildDefaultAuditReportDocx, injectDocxTemplate, S
 import { computePbcChecklist, updatePbcItem, resolveFyRange, checkFileFyScope } from "./pbc-checker.mjs";
 import { BankRec } from "./bankrec.js";
 import { BankRules } from "./bankrules.js";
+import { Trade } from "./trade.js";
 import { previewBulkBankAutoPost, executeBulkBankAutoPost } from "./bank-autopost.mjs";
 import { buildClientQueryList, buildQueryListXlsx } from "./client-queries.mjs";
 import { BatchQueue, extractQuickAuditSummary } from "./batch-queue.mjs";
@@ -1840,6 +1841,193 @@ createServer(async (req, res) => {
         file: { id, name, folder_name: folderRow.name },
         engine,
       });
+    }
+    if (path === "/bills/scan-receipt" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const clientParam = url.searchParams.get("client");
+      if (!clientParam) return json(res, 400, { error: "client is required" });
+      const client = await ledger.getClient(clientParam);
+      await assertClientAllowed(req, client.id);
+      const name = String(url.searchParams.get("name") || "receipt").replace(/[\\/\x00-\x1f]/g, "_").slice(0, 180);
+      const chunks = []; let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 20 * 1024 * 1024) return json(res, 413, { error: "File exceeds 20 MB" });
+        chunks.push(chunk);
+      }
+      if (!size) return json(res, 400, { error: "File is empty" });
+      const buf = Buffer.concat(chunks);
+      const sha256 = createHash("sha256").update(buf).digest("hex");
+      const id = randomUUID();
+      const mime = String(req.headers["content-type"] || "application/octet-stream").slice(0, 100);
+      const diskPath = join(fileDir, id);
+      writeFileSync(diskPath, buf, { mode: 0o600 });
+
+      // Archive original receipt under 04_費用及薪酬 (Expenses & Payroll)
+      const expFolderName = "04_費用及薪酬 (Expenses & Payroll)";
+      let folderRow = await ledger.db.get(
+        "SELECT id, name FROM file_folders WHERE client_id=? AND parent_id IS NULL AND (name=? OR name LIKE '04_%') LIMIT 1",
+        client.id, expFolderName
+      );
+      if (!folderRow) {
+        const fid = randomUUID();
+        await ledger.db.run("INSERT INTO file_folders(id, name, parent_id, client_id) VALUES(?, ?, NULL, ?)", fid, expFolderName, client.id);
+        folderRow = { id: fid, name: expFolderName };
+      }
+      try {
+        await ledger.db.run(
+          "INSERT INTO client_files(id,client_id,folder_id,name,mime,size,sha256,uploaded_by,source) VALUES(?,?,?,?,?,?,?,?,?)",
+          id, client.id, folderRow.id, name, mime, size, sha256, actor.actorName || "web", "Bills AI Scanner"
+        );
+      } catch (err) {
+        try { unlinkSync(diskPath); } catch {}
+        throw err;
+      }
+
+      const RECEIPT_VISION_PROMPT = [
+        "You are an expert Hong Kong CPA expense receipt & supplier bill OCR engine.",
+        "Read this receipt / invoice / bill image carefully (Traditional Chinese, Simplified Chinese, or English).",
+        "Extract: merchant/supplier name, transaction date (YYYY-MM-DD), receipt or invoice number, concise item/purpose description (e.g. 'Business dinner', 'Office supplies', 'Taxi fare'), currency code (default HKD if HK$ or $ in Hong Kong), final total amount paid/payable (numeric only, after tax/service charge), and expense category hint.",
+        'At the very end of your response, add ONE final line starting with AUDIT_JSON: followed by a valid single-line JSON object: {"doc_type":"Expense Receipt","counterparty":"Merchant Name","doc_no":"Receipt/Bill No","doc_date":"YYYY-MM-DD","description":"Short item summary","category_hint":"meals_entertainment|office_supplies|rent|utilities|travel|professional_fees|it_software|marketing|general_expense","currency":"HKD","total_amount":0,"figures":[{"label":"Total","amount":0,"currency":"HKD"}]} (use numeric values without commas).',
+      ].join(" ");
+
+      let ex = { text: "", engine: "", structured: null, warning: "" };
+      try {
+        ex = await extractDocumentTextSmart(ledger.db, {
+          diskPath,
+          filename: name,
+          mime,
+          maxPages: 4,
+          forceVision: true,
+          disableTesseract: true,
+          customPrompt: RECEIPT_VISION_PROMPT,
+        });
+      } catch (err) {
+        ex = { text: "", engine: "error", structured: null, warning: err?.message || String(err) };
+      }
+
+      const s = (ex && ex.structured && typeof ex.structured === "object") ? ex.structured : {};
+      const quick = extractQuickAuditSummary(ex.text || "", name, s);
+      const rawDate = String(s.doc_date || quick?.doc_date || "").trim().slice(0, 10);
+      const validDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : new Date().toISOString().slice(0, 10);
+      const supplier = String(s.counterparty || quick?.counterparty || "").trim() || name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").slice(0, 80);
+      const billNo = String(s.doc_no || quick?.doc_no || "").trim().slice(0, 60);
+      const description = String(s.description || s.doc_type || quick?.doc_type || "Expense receipt").trim().slice(0, 200);
+      const currency = String(s.currency || quick?.currency || client.currency || "HKD").trim().toUpperCase().slice(0, 6) || "HKD";
+      const totalAmount = Number(s.total_amount || quick?.total_amount || 0) || 0;
+      const hint = String(s.category_hint || "").toLowerCase();
+
+      // Auto-pick best matching expense account from client's Chart of Accounts
+      const expAccounts = await ledger.db.all(
+        "SELECT code, name FROM accounts WHERE client_id=? AND type='expense' ORDER BY code",
+        client.id
+      );
+      const pickExpenseAccount = () => {
+        const hay = `${hint} ${description} ${supplier}`.toLowerCase();
+        const matchBy = (re) => expAccounts.find((a) => re.test(`${a.code} ${a.name}`));
+        if (/meal|dinner|lunch|food|restaurant|cafe|coffee|entertain|餐|飲|食|飯|茶|酒/.test(hay)) {
+          return matchBy(/entertain|meal|food|餐|應酬|交際/i)?.code;
+        }
+        if (/rent|lease|property|租|管理費/.test(hay)) return matchBy(/rent|lease|租/i)?.code;
+        if (/electric|water|gas|power|internet|telecom|phone|broadband|水|電|煤|電話|寬頻/.test(hay)) return matchBy(/utilit|telecom|phone|水電|通訊/i)?.code;
+        if (/taxi|uber|mtr|flight|hotel|travel|transport|parking|toll|交通|的士|車費|機票|酒店/.test(hay)) return matchBy(/travel|transport|motor|交通|差旅/i)?.code;
+        if (/audit|legal|accounting|consult|professional|核數|律師|顧問|專業/.test(hay)) return matchBy(/professional|audit|legal|consult|專業|核數/i)?.code;
+        if (/software|saas|cloud|server|domain|hosting|it|computer|軟件|雲端|電腦/.test(hay)) return matchBy(/software|it|computer|subscript|軟件|電腦/i)?.code;
+        if (/advertis|market|meta|google ads|facebook|promo|廣告|推廣|市場/.test(hay)) return matchBy(/market|advertis|promo|廣告|市場/i)?.code;
+        if (/stationery|office|print|paper|文具|辦公/.test(hay)) return matchBy(/office|stationery|print|辦公|文具/i)?.code;
+        return null;
+      };
+      const suggestedAccount =
+        pickExpenseAccount() ||
+        expAccounts.find((a) => a.code === "5300")?.code ||
+        expAccounts[0]?.code ||
+        "5300";
+
+      return json(res, 200, {
+        ok: true,
+        file_id: id,
+        file_name: name,
+        mime,
+        engine: ex.engine || "",
+        warning: ex.warning || "",
+        extracted: {
+          supplier,
+          date: validDate,
+          bill_no: billNo,
+          description,
+          currency,
+          amount: Math.round(totalAmount * 100) / 100,
+          account: suggestedAccount,
+          raw_excerpt: String(ex.text || "").slice(0, 400),
+        },
+      });
+    }
+    if (path === "/bills/batch-create" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+      const items = Array.isArray(body.items) ? body.items : [];
+      if (!items.length) return json(res, 400, { error: "No bill items provided" });
+      const trade = new Trade(ledger);
+      const expAccounts = await ledger.db.all("SELECT code FROM accounts WHERE client_id=? AND type='expense' ORDER BY code", client.id);
+      const defaultAcct = expAccounts.find((a) => a.code === "5300")?.code || expAccounts[0]?.code || "5300";
+      const created = [];
+      const errors = [];
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i] || {};
+        const amount = Math.round((Number(it.amount) || 0) * 100) / 100;
+        const supplier = String(it.supplier || "").trim() || "Unknown Supplier";
+        const date = /^\d{4}-\d{2}-\d{2}$/.test(String(it.date || "")) ? String(it.date) : new Date().toISOString().slice(0, 10);
+        const billNo = String(it.bill_no || "").trim().slice(0, 60);
+        const description = String(it.description || "Expense receipt").trim().slice(0, 200);
+        const account = String(it.account || defaultAcct).trim() || defaultAcct;
+        const currency = String(it.currency || client.currency || "HKD").trim().toUpperCase().slice(0, 6) || (client.currency || "HKD");
+        if (!Number.isFinite(amount) || amount <= 0) {
+          errors.push({ index: i, file_id: it.file_id || null, error: "Amount must be greater than 0" });
+          continue;
+        }
+        try {
+          let draft;
+          try {
+            draft = await trade.createDraft(client.id, "bill", {
+              contact: supplier.slice(0, 120),
+              number: billNo || undefined,
+              date,
+              memo: billNo ? `Ref: ${billNo}` : "Imported via AI Receipt Scanner",
+              currency,
+              lines: [{ account, description, amount }],
+            });
+          } catch (dupErr) {
+            if (/already used/i.test(String(dupErr?.message || ""))) {
+              draft = await trade.createDraft(client.id, "bill", {
+                contact: supplier.slice(0, 120),
+                date,
+                memo: billNo ? `Ref: ${billNo}` : "Imported via AI Receipt Scanner",
+                currency,
+                lines: [{ account, description, amount }],
+              });
+            } else {
+              throw dupErr;
+            }
+          }
+          if (draft?.id && it.file_id) {
+            await ledger.db.run(
+              "INSERT INTO record_file_links(client_id, record_kind, record_id, file_id) VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
+              client.id, "bill", draft.id, String(it.file_id)
+            );
+          }
+          created.push({ index: i, file_id: it.file_id || null, id: draft.id, number: draft.number, supplier, amount, date });
+        } catch (err) {
+          errors.push({ index: i, file_id: it.file_id || null, error: err?.message || String(err) });
+        }
+      }
+      if (created.length) {
+        await logActionAudit(client.id, "bills_batch_create", actor, `Created ${created.length} draft bill(s) via AI Receipt Scanner`);
+      }
+      return json(res, 200, { ok: true, created_count: created.length, failed_count: errors.length, bills: created, errors });
     }
     if (path === "/admin/clear-all-data" && req.method === "POST") {
       const actor = actorFromReq(req, "web");

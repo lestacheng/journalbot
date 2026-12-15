@@ -550,13 +550,18 @@ async function renderBillsPurchases(client) {
       "JournalBot bills use draft → issued only (documents.status CHECK allows draft, issued, void). Purchase orders can use awaiting approval. Save & submit for approval on a new bill explains this."
     ) + "</div>";
   } else if (!rows.length) {
-    body = '<div class="ios-card">' + iosEmpty(
-      "There are no items to display",
-      status === "all" ? "Create a bill to record what you owe suppliers." : "Nothing in this status right now.",
-      '<button type="button" class="btn primary" data-jump="new_bill">New bill</button>'
-    ) + "</div>";
+    body = typeof window.jbRenderBillsScannerSection === "function"
+      ? window.jbRenderBillsScannerSection(client, false)
+      : '<div class="ios-card">' + iosEmpty(
+          "There are no items to display",
+          status === "all" ? "Create a bill to record what you owe suppliers." : "Nothing in this status right now.",
+          '<button type="button" class="btn primary" data-jump="new_bill">New bill</button>'
+        ) + "</div>";
   } else {
-    body = '<div class="ios-table-wrap ios-inv-table"><table><thead><tr>' + iosBillSortHead() + '<th></th></tr></thead><tbody>' +
+    const scannerBar = typeof window.jbRenderBillsScannerSection === "function"
+      ? window.jbRenderBillsScannerSection(client, true)
+      : "";
+    body = scannerBar + '<div class="ios-table-wrap ios-inv-table"><table><thead><tr>' + iosBillSortHead() + '<th></th></tr></thead><tbody>' +
       rows.map((d) => {
         let acts = '<div class="row-actions">';
         if (d.status === "draft") {
@@ -583,6 +588,9 @@ async function renderBillsPurchases(client) {
     '</div></div><button type="button" class="btn primary" data-jump="new_bill">+ New</button></div></div>' +
     adv + filters + body
   );
+  if (typeof window.jbMountBillsScanner === "function") {
+    window.jbMountBillsScanner(client, () => render());
+  }
   const billMoreBtn = document.getElementById("billMoreBtn");
   const billMoreMenu = document.getElementById("billMoreMenu");
   const setBillMoreOpen = (open, focusFirst) => {
