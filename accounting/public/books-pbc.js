@@ -46,14 +46,21 @@
       .pbc-sec-head p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted, #64748b); }
 
       .pbc-bucket-list { display: flex; flex-direction: column; }
-      .pbc-bucket-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--border, #e5e7eb); align-items: start; }
+      .pbc-bucket-row { border-bottom: 1px solid var(--border, #e5e7eb); }
       .pbc-bucket-row:last-child { border-bottom: 0; }
+      .pbc-bucket-head { display: grid; grid-template-columns: 20px 32px minmax(0, 1fr) auto; gap: 12px; padding: 14px 18px; align-items: center; cursor: pointer; transition: background 0.12s ease; }
+      .pbc-bucket-head:hover { background: var(--bg-subtle, #f8fafc); }
+      .pbc-acc-chev { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted, #64748b); transition: transform 0.16s ease; }
+      .pbc-bucket-row.is-open .pbc-acc-chev { transform: rotate(90deg); color: var(--fg, #0f172a); }
+      .pbc-bucket-body { display: none; padding: 0 18px 14px 74px; }
+      .pbc-bucket-row.is-open .pbc-bucket-body { display: block; }
       .pbc-bucket-title { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .pbc-bucket-desc { font-size: 12.5px; color: var(--muted, #64748b); margin: 4px 0 8px; }
       .pbc-req-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
       .pbc-req-chip { font-size: 11.5px; padding: 2px 8px; border-radius: 6px; background: var(--bg-subtle, #f3f6fa); color: var(--fg, #1e293b); border: 1px solid var(--border, #e5e7eb); }
       .pbc-file-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-      .pbc-file-chip { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; border: 1px solid #dbeafe; }
+      .pbc-file-chip { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; border: 1px solid #dbeafe; text-decoration: none; }
+      .pbc-file-chip:hover { text-decoration: underline; }
       .pbc-file-chip.approved { background: #ecfdf5; color: #047857; border-color: #bbf7d0; }
       .pbc-note-box { margin-top: 6px; font-size: 12px; color: var(--muted, #475569); background: var(--bg-subtle, #f8fafc); padding: 6px 10px; border-radius: 8px; border-left: 3px solid #94a3b8; }
       .pbc-row-acts { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
@@ -200,31 +207,37 @@
               const vis = statusVisual(b.status);
               const title = isTc() ? b.title_tc : b.title_en;
               const reqDocs = isTc() ? b.required_docs_tc : b.required_docs_en;
-              return `<div class="pbc-bucket-row" data-pbc-bucket="${h(b.key)}">
-                <span class="pbc-icon ${vis.cls}" title="${h(vis.label)}">${vis.icon}</span>
-                <div>
+              const expandedSet = (window.__jbPbcExpandedBuckets = window.__jbPbcExpandedBuckets || new Set());
+              const isOpen = expandedSet.has(b.key);
+              return `<div class="pbc-bucket-row${isOpen ? " is-open" : ""}" data-pbc-bucket="${h(b.key)}">
+                <div class="pbc-bucket-head" data-pbc-acc-toggle="${h(b.key)}" role="button" tabindex="0" aria-expanded="${isOpen ? "true" : "false"}">
+                  <span class="pbc-acc-chev" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
+                  <span class="pbc-icon ${vis.cls}" title="${h(vis.label)}">${vis.icon}</span>
                   <div class="pbc-bucket-title">
                     <span>${h(title)}</span>
                     <span class="pbc-pill ${vis.cls}">${vis.icon} ${h(vis.label)}</span>
                     ${b.file_count ? `<span class="ios-badge">${h(L(`${b.file_count} 份檔案（${b.approved_count} 已批核）`, `${b.file_count} file(s) (${b.approved_count} approved)`))}</span>` : ""}
                   </div>
+                  <div class="pbc-row-acts">
+                    ${b.status !== "verified"
+                      ? `<button type="button" class="btn small" data-pbc-set="${h(b.key)}" data-pbc-status="verified">${h(L("✓ 標記核實", "✓ Verify"))}</button>`
+                      : `<button type="button" class="btn small" data-pbc-set="${h(b.key)}" data-pbc-status="">${h(L("重設自動", "Auto"))}</button>`}
+                    ${b.status !== "waived"
+                      ? `<button type="button" class="btn small" data-pbc-set="${h(b.key)}" data-pbc-status="waived">${h(L("不適用", "N/A"))}</button>`
+                      : ""}
+                    <button type="button" class="btn small" data-pbc-note="${h(b.key)}" data-pbc-cur-note="${h(b.note || "")}">${h(L("備註", "Note"))}</button>
+                  </div>
+                </div>
+                <div class="pbc-bucket-body">
                   <div class="pbc-req-chips">
                     ${reqDocs.map((d) => `<span class="pbc-req-chip">${h(d)}</span>`).join("")}
                   </div>
                   ${b.files.length ? `<div class="pbc-file-chips">
-                    ${b.files.slice(0, 8).map((f) => `<span class="pbc-file-chip ${f.review_status === "approved" ? "approved" : ""}" title="${h(f.category || f.review_status)}">${f.review_status === "approved" ? "✓ " : ""}${h(f.name)}</span>`).join("")}
-                    ${b.files.length > 8 ? `<span class="pbc-file-chip">+${b.files.length - 8}</span>` : ""}
+                    ${b.files.map((f) => f.id
+                      ? `<a class="pbc-file-chip ${f.review_status === "approved" ? "approved" : ""}" href="/books/files/${encodeURIComponent(f.id)}?client=${encodeURIComponent(client)}" target="_blank" rel="noopener" title="${h(f.category || f.review_status)}">${f.review_status === "approved" ? "✓ " : ""}${h(f.name)}</a>`
+                      : `<span class="pbc-file-chip ${f.review_status === "approved" ? "approved" : ""}" title="${h(f.category || f.review_status)}">${f.review_status === "approved" ? "✓ " : ""}${h(f.name)}</span>`).join("")}
                   </div>` : ""}
                   ${b.note ? `<div class="pbc-note-box">${h(L("備註：", "Note: "))}${h(b.note)}</div>` : ""}
-                </div>
-                <div class="pbc-row-acts">
-                  ${b.status !== "verified"
-                    ? `<button type="button" class="btn small" data-pbc-set="${h(b.key)}" data-pbc-status="verified">${h(L("✓ 標記核實", "✓ Verify"))}</button>`
-                    : `<button type="button" class="btn small" data-pbc-set="${h(b.key)}" data-pbc-status="">${h(L("重設自動", "Auto"))}</button>`}
-                  ${b.status !== "waived"
-                    ? `<button type="button" class="btn small" data-pbc-set="${h(b.key)}" data-pbc-status="waived">${h(L("不適用", "N/A"))}</button>`
-                    : ""}
-                  <button type="button" class="btn small" data-pbc-note="${h(b.key)}" data-pbc-cur-note="${h(b.note || "")}">${h(L("備註", "Note"))}</button>
                 </div>
               </div>`;
             }).join("")}
@@ -402,6 +415,31 @@
       if (rescanBtn) {
         rescanBtn.onclick = () => renderPbcChecklistPage(client, { rescan: true });
       }
+
+      // Wire PBC bucket accordion toggle
+      const expandedSet = (window.__jbPbcExpandedBuckets = window.__jbPbcExpandedBuckets || new Set());
+      main.querySelectorAll("[data-pbc-acc-toggle]").forEach((head) => {
+        const toggle = () => {
+          const key = head.dataset.pbcAccToggle;
+          const row = head.closest(".pbc-bucket-row");
+          if (!row) return;
+          const willOpen = !row.classList.contains("is-open");
+          row.classList.toggle("is-open", willOpen);
+          head.setAttribute("aria-expanded", String(willOpen));
+          if (willOpen) expandedSet.add(key);
+          else expandedSet.delete(key);
+        };
+        head.addEventListener("click", (ev) => {
+          if (ev.target.closest("button, a, input")) return;
+          toggle();
+        });
+        head.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            toggle();
+          }
+        });
+      });
 
       // Wire Bank account sub-tabs
       main.querySelectorAll("[data-pbc-bank-idx]").forEach((btn) => {
