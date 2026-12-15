@@ -154,7 +154,6 @@
               <span class="pbc-icon ${data.readiness_pct === 100 ? "ok" : data.readiness_pct >= 50 ? "warn" : "bad"}">${data.readiness_pct === 100 ? TICK_SVG : WARN_SVG}</span>
             </div>
             <div class="pbc-bar"><span style="width:${data.readiness_pct}%"></span></div>
-            <span class="pbc-kpi-sub">${h(L(`已通過 ${data.passed_checks} / ${data.total_checks} 項核心核對`, `${data.passed_checks} / ${data.total_checks} core checks passed`))}</span>
           </div>
 
           <div class="pbc-kpi">
@@ -163,7 +162,6 @@
               <span>${verifiedBuckets} / 5</span>
               <span class="pbc-icon ${verifiedBuckets === 5 ? "ok" : "warn"}">${verifiedBuckets === 5 ? TICK_SVG : WARN_SVG}</span>
             </div>
-            <span class="pbc-kpi-sub">${h(verifiedBuckets === 5 ? L("全部 5 類資料已收齊及核實", "All 5 buckets verified") : L(`尚欠 ${5 - verifiedBuckets} 類資料未核實`, `${5 - verifiedBuckets} bucket(s) still pending`))}</span>
           </div>
 
           <div class="pbc-kpi">
@@ -172,9 +170,6 @@
               <span>${activeAcc.verified_count} / 13</span>
               <span class="pbc-icon ${bankKpiOk ? "ok" : bc.summary.continuity_breaks_count > 0 ? "bad" : "warn"}">${bankKpiOk ? TICK_SVG : bc.summary.continuity_breaks_count > 0 ? CROSS_SVG : WARN_SVG}</span>
             </div>
-            <span class="pbc-kpi-sub">${h(bankKpiOk
-              ? L("全部月份齊全，跨月結餘差異 0.00", "All 13 months continuous (0.00 variance)")
-              : L(`缺漏 ${bc.summary.missing_months_count} 個月 · 斷層 ${bc.summary.continuity_breaks_count} 處`, `${bc.summary.missing_months_count} missing · ${bc.summary.continuity_breaks_count} break(s)`))}</span>
           </div>
 
           <div class="pbc-kpi">
@@ -183,7 +178,6 @@
               <span>${un.total_count || 0}</span>
               <span class="pbc-icon ${unKpiOk ? "ok" : "warn"}">${unKpiOk ? TICK_SVG : WARN_SVG}</span>
             </div>
-            <span class="pbc-kpi-sub">${h(unKpiOk ? L("沒有待辦異常或未對賬項目", "All clear — ready for Stage 2/4") : L(`未分析 ${un.unanalysed_files_count} · 待批核 ${un.pending_reviews_count} · 異常 ${un.open_exceptions_count} · 未對賬 ${un.unreconciled_bank_lines_count}`, `${un.unanalysed_files_count} unanalysed · ${un.pending_reviews_count} pending · ${un.open_exceptions_count} exceptions`))}</span>
           </div>
         </div>
 
