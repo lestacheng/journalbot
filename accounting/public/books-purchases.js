@@ -199,22 +199,38 @@ async function renderPurchaseOrdersIos(client) {
     { id: "billed", label: "Billed", count: billed.length },
   ];
   const dateTypeOpts = [["any", "Any date"], ["order", "Order date"], ["delivery", "Delivery date"]];
-  const adv =
-    '<div class="ios-adv-filters">' +
-    '<label class="ios-field"><span>Start date</span><input type="date" lang="en-CA" id="poDateFrom" value="' + esc(__jbPoDateFrom || "") + '"></label>' +
-    '<label class="ios-field"><span>End date</span><input type="date" lang="en-CA" id="poDateTo" value="' + esc(__jbPoDateTo || "") + '"></label>' +
-    '<label class="ios-field"><span>Date type</span><select id="poDateType">' +
+  const hasPoDateFilter = Boolean(__jbPoDateFrom || __jbPoDateTo || (__jbPoDateType && __jbPoDateType !== "any"));
+  const poDateBtnLabel = (__jbPoDateFrom || __jbPoDateTo)
+    ? ((__jbPoDateFrom || "…") + " → " + (__jbPoDateTo || "…"))
+    : "Date";
+  const poDatePopover =
+    '<div class="ios-popover">' +
+    '<button type="button" class="btn' + (hasPoDateFilter ? ' primary' : '') + '" id="poDateBtn" aria-haspopup="true" aria-expanded="false" style="display:inline-flex;align-items:center;gap:6px">' +
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>' +
+    '<span>' + esc(poDateBtnLabel) + '</span></button>' +
+    '<div class="ios-filter-panel" id="poDatePanel" hidden style="min-width:250px;padding:12px">' +
+    '<div style="display:flex;flex-direction:column;gap:10px">' +
+    '<label class="ios-field" style="width:100%"><span>Start date</span><input type="date" lang="en-CA" id="poDateFrom" value="' + esc(__jbPoDateFrom || "") + '" style="width:100%"></label>' +
+    '<label class="ios-field" style="width:100%"><span>End date</span><input type="date" lang="en-CA" id="poDateTo" value="' + esc(__jbPoDateTo || "") + '" style="width:100%"></label>' +
+    '<label class="ios-field" style="width:100%"><span>Date type</span><select id="poDateType" style="width:100%">' +
     dateTypeOpts.map(([v, l]) => '<option value="' + v + '"' + (__jbPoDateType === v ? " selected" : "") + ">" + l + "</option>").join("") +
-    "</select></label>" +
-    '<div class="ios-popover"><button type="button" class="btn" id="poFilterBtn">Filter</button>' +
+    '</select></label>' +
+    '<div class="ios-actions" style="justify-content:flex-end;gap:8px;margin-top:2px">' +
+    '<button type="button" class="btn small" id="poDateClear">Clear</button>' +
+    '<button type="button" class="btn small primary" id="poDateApply">Apply</button>' +
+    '</div></div></div></div>';
+  const poFilterPopover =
+    '<div class="ios-popover"><button type="button" class="btn" id="poFilterBtn" aria-haspopup="true" aria-expanded="false">Filter</button>' +
     '<div class="ios-filter-panel" id="poFilterPanel" hidden>' +
     '<label><input type="checkbox" id="poFiltVoided"' + (showVoided ? " checked" : "") + '><span>Deleted &amp; voided</span></label>' +
     '<div class="ios-actions" style="margin-top:10px"><button type="button" class="btn primary" id="poFilterApply">Apply</button></div>' +
-    "</div></div>" +
-    '<div class="ios-popover"><button type="button" class="btn" id="poColsBtn">Columns</button>' +
+    "</div></div>";
+  const poColsPopover =
+    '<div class="ios-popover"><button type="button" class="btn" id="poColsBtn" aria-haspopup="true" aria-expanded="false">Columns</button>' +
     '<div class="ios-cols-panel" id="poColsPanel" hidden>' +
     IOS_PO_COL_DEFS.map((c) => '<label><input type="checkbox" data-po-col="' + c.id + '"' + (__jbPoCols[c.id] !== false ? " checked" : "") + (c.always ? " disabled" : "") + "><span>" + esc(c.label) + "</span></label>").join("") +
-    "</div></div></div>";
+    "</div></div>";
+  const adv = "";
   const filters =
     '<div class="ios-inv-filters">' +
     '<label class="ios-inv-select"><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Status</span>' +
@@ -223,6 +239,7 @@ async function renderPurchaseOrdersIos(client) {
     '</select><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></label>' +
     '<label class="ios-inv-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
     '<input type="search" id="poSearch" aria-label="Search purchase orders" placeholder="Search contact, number or reference" autocomplete="off" value="' + esc(__jbPoSearch || "") + '"></label>' +
+    poDatePopover + poFilterPopover + poColsPopover +
     (query || __jbPoDateFrom || __jbPoDateTo ? '<span class="ios-inv-result">' + rows.length + " of " + statusTotal + " shown</span>" : "") +
     "</div>";
   const vis = iosPoVisibleCols();
@@ -279,33 +296,63 @@ async function renderPurchaseOrdersIos(client) {
     poMoreMenu.hidden = true;
     poMoreBtn?.setAttribute("aria-expanded", "false");
   });
+  const poDateBtn = document.getElementById("poDateBtn");
+  const poDatePanel = document.getElementById("poDatePanel");
+  const poFilterBtn = document.getElementById("poFilterBtn");
+  const poFilterPanel = document.getElementById("poFilterPanel");
+  const poColsBtn = document.getElementById("poColsBtn");
+  const poColsPanel = document.getElementById("poColsPanel");
+  const closeAllPoPopovers = (except) => {
+    if (except !== poDatePanel && poDatePanel) { poDatePanel.hidden = true; poDateBtn?.setAttribute("aria-expanded", "false"); }
+    if (except !== poFilterPanel && poFilterPanel) { poFilterPanel.hidden = true; poFilterBtn?.setAttribute("aria-expanded", "false"); }
+    if (except !== poColsPanel && poColsPanel) { poColsPanel.hidden = true; poColsBtn?.setAttribute("aria-expanded", "false"); }
+  };
+  poDateBtn?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const open = poDatePanel.hidden;
+    closeAllPoPopovers(poDatePanel);
+    poDatePanel.hidden = !open;
+    poDateBtn.setAttribute("aria-expanded", String(open));
+  });
+  poDatePanel?.addEventListener("click", (ev) => ev.stopPropagation());
   const applyPoDates = () => {
     __jbPoDateFrom = document.getElementById("poDateFrom")?.value || "";
     __jbPoDateTo = document.getElementById("poDateTo")?.value || "";
     __jbPoDateType = document.getElementById("poDateType")?.value || "any";
     render();
   };
-  document.getElementById("poDateFrom")?.addEventListener("change", applyPoDates);
-  document.getElementById("poDateTo")?.addEventListener("change", applyPoDates);
-  document.getElementById("poDateType")?.addEventListener("change", applyPoDates);
-  document.getElementById("poFilterBtn")?.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    const p = document.getElementById("poFilterPanel");
-    const c = document.getElementById("poColsPanel");
-    if (p) p.hidden = !p.hidden;
-    if (c) c.hidden = true;
+  document.getElementById("poDateApply")?.addEventListener("click", applyPoDates);
+  document.getElementById("poDateClear")?.addEventListener("click", () => {
+    __jbPoDateFrom = "";
+    __jbPoDateTo = "";
+    __jbPoDateType = "any";
+    render();
   });
+  poFilterBtn?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const open = poFilterPanel.hidden;
+    closeAllPoPopovers(poFilterPanel);
+    poFilterPanel.hidden = !open;
+    poFilterBtn.setAttribute("aria-expanded", String(open));
+  });
+  poFilterPanel?.addEventListener("click", (ev) => ev.stopPropagation());
   document.getElementById("poFilterApply")?.addEventListener("click", () => {
     __jbPoFilter.showVoided = !!document.getElementById("poFiltVoided")?.checked;
     render();
   });
-  document.getElementById("poColsBtn")?.addEventListener("click", (ev) => {
+  poColsBtn?.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    const c = document.getElementById("poColsPanel");
-    const p = document.getElementById("poFilterPanel");
-    if (c) c.hidden = !c.hidden;
-    if (p) p.hidden = true;
+    const open = poColsPanel.hidden;
+    closeAllPoPopovers(poColsPanel);
+    poColsPanel.hidden = !open;
+    poColsBtn.setAttribute("aria-expanded", String(open));
   });
+  poColsPanel?.addEventListener("click", (ev) => ev.stopPropagation());
+  if (window.__jbPoPopoverDocClick) {
+    document.removeEventListener("click", window.__jbPoPopoverDocClick);
+  }
+  window.__jbPoPopoverDocClick = () => closeAllPoPopovers(null);
+  document.addEventListener("click", window.__jbPoPopoverDocClick);
   document.getElementById("poColsPanel")?.addEventListener("change", (ev) => {
     const t = ev.target.closest("[data-po-col]");
     if (!t) return;
