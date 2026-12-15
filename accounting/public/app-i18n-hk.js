@@ -30,10 +30,11 @@
 
     // --- Sales Sub-tabs ---
     "Sales overview": "銷售概覽",
+    "Sales Overview": "銷售概覽",
     "Invoices": "銷售發票",
     "New invoice": "新增發票",
     "Repeating invoices": "定期發票",
-    "Credit notes": "貸項通知單",
+    "Credit notes": "貸項通知書",
     "Statements": "客戶結單",
     "Quotes": "報價單",
     "Products and services": "產品與服務",
@@ -46,9 +47,10 @@
 
     // --- Purchases Sub-tabs ---
     "Purchases overview": "採購概覽",
-    "Bills": "採購帳單",
-    "New bill": "新增帳單",
-    "Repeating bills": "定期帳單",
+    "Purchases Overview": "採購概覽",
+    "Bills": "採購賬單",
+    "New bill": "新增賬單",
+    "Repeating bills": "定期賬單",
     "Purchase orders": "採購單",
     "Expenses": "開支報銷",
     "Suppliers": "供應商",
@@ -78,7 +80,7 @@
     "Conversion Details": "轉換設定",
     "Closing Entry Settings": "年結分錄設定",
     "Lock period through year-end date after posting (prevents backdated edits)": "過賬後鎖定至年結日（防止追溯修改）",
-    "Import PDF statement": "匯入 PDF 對帳單",
+    "Import PDF statement": "匯入 PDF 月結單",
     "Auto-post unmatched": "一鍵批量智能入賬",
     "Books open": "賬簿開放",
     "Add statement lines": "新增對賬流水",
@@ -145,7 +147,7 @@
     "Create new draft record": "建立新草稿會計記錄",
     "Link to existing record": "關聯至現有會計記錄",
     "Draft Manual Journal": "草稿手工日記賬",
-    "Draft Bill (AP)": "草稿採購帳單 (應付賬)",
+    "Draft Bill (AP)": "草稿採購賬單 (應付賬)",
     "Draft Invoice (AR)": "草稿銷售發票 (應收賬)",
     "Fixed Asset": "固定資產",
     "Approve & Create Draft": "批核並建立草稿",
@@ -205,7 +207,7 @@
     "Run backup now": "立即備份",
     "Restore drill": "還原演練驗證",
     "Enable scheduled automation": "啟用排程自動化",
-    "Generate due repeating invoices, bills & journals": "自動產生到期定期發票、帳單及日記賬",
+    "Generate due repeating invoices, bills & journals": "自動產生到期定期發票、賬單及日記賬",
     "Post due auto-reversing journals": "自動過賬到期反向沖銷分錄",
     "Daily run time (HKT, 24h)": "每日執行時間（香港時間）",
     "Save schedule": "儲存排程",
@@ -412,7 +414,336 @@
     "No analyses for this client yet.": "此客戶尚未有 AI 分析記錄。",
     "Select a client first.": "請先選擇客戶。",
     "Loading…": "載入中…",
+
+    // --- Home, Sales & Purchases Overview Dashboards ---
+    "Business Overview": "業務概覽",
+    "Total Expenses": "總開支",
+    "Net Profit / (Loss)": "淨溢利 / (虧損)",
+    "Bank & Cash Balance": "銀行及現金結餘",
+    "Cash In & Out": "現金流入及流出",
+    "Cash in and out": "現金流入及流出",
+    "Cash In": "現金流入",
+    "Cash Out": "現金流出",
+    "Cash in": "現金流入",
+    "Cash out": "現金流出",
+    "Net": "淨額",
+    "Profit & Loss Breakdown": "損益結構分析",
+    "P&L Report": "損益表",
+    "Margin": "利潤率",
+    "Receivables & Payables Ageing": "應收及應付賬齡分析",
+    "Receivables": "應收賬款",
+    "Payables": "應付賬款",
+    "No open receivables or payables": "暫無未結算應收或應付賬款",
+    "Issue invoices or enter bills to track AR/AP ageing buckets here.": "發出銷售發票或輸入採購賬單後，此處會顯示應收／應付賬齡分佈。",
+    "Bank & Cash Accounts": "銀行及現金賬戶",
+    "Reconcile": "銀行對賬",
+    "Total Sales": "總銷售額",
+    "Monthly Sales Trend": "每月銷售趨勢",
+    "Confirmed": "已確認",
+    "No invoice trend data yet": "暫無銷售趨勢數據",
+    "Upload revenue documents in Step 2 or issue invoices to see monthly sales trends.": "於第 2 步上載收入文件或發出銷售發票後，此處會顯示每月銷售趨勢。",
+    "Invoice Status Breakdown": "發票狀態分佈",
+    "All Invoices": "所有發票",
+    "Receivables Ageing": "應收賬齡分析",
+    "AR Report": "應收賬報表",
+    "No open receivables": "暫無未收應收賬款",
+    "Issue invoices to track receivables ageing buckets here.": "發出銷售發票後，此處會顯示應收賬齡分佈。",
+    "Top Customers": "主要客戶排名",
+    "Top 5 by invoiced amount": "按開票金額首 5 位",
+    "No customer sales yet": "暫無客戶銷售記錄",
+    "Upload revenue docs or create invoices to see top customers.": "上載收入文件或建立發票後，此處會顯示主要客戶排名。",
+    "Invoices owed to you": "應收客戶發票",
+    "Bills you need to pay": "應付供應商賬單",
+    "Bills to pay": "待付賬單",
+    "Bills outstanding": "未付賬單",
+    "Bills and payments": "賬單及付款",
+    "Invoices and payments": "發票及收款",
+    "Money coming in": "預期收款",
+    "Due this week": "本週到期",
+    "Due next week": "下週到期",
+    "Total balance": "總結餘",
+    "Available to pay out": "可提取餘額",
+    "Billable expenses": "可向客戶收費開支",
+    "No billable expenses to invoice": "暫無可開票開支",
+    "Customers owing the most": "欠款最多客戶",
+    "No contacts have an outstanding amount": "目前沒有客戶尚欠款項",
+    "View all": "檢視全部",
+    "View all invoices": "檢視全部發票",
+    "View all bills": "檢視全部賬單",
+
+    // --- Bills, Invoices, Purchase Orders, Quotes, Credit Notes ---
+    "+ New": "+ 新增",
+    "Start date": "開始日期",
+    "End date": "結束日期",
+    "Date type": "日期類型",
+    "Any date": "任何日期",
+    "Transaction date": "交易日期",
+    "Paid date": "付款日期",
+    "Order date": "訂購日期",
+    "Delivery date": "送貨日期",
+    "Filter": "篩選",
+    "Columns": "顯示欄位",
+    "Import": "匯入",
+    "Review duplicates": "檢查重複單據",
+    "Supplier advances": "供應商預付款",
+    "Customer advances": "客戶預收款",
+    "Deleted & voided": "已刪除及作廢",
+    "Shows voided bills only while checked": "勾選後僅顯示已作廢賬單",
+    "Show overdue bills": "僅顯示逾期賬單",
+    "Include purchase credit notes": "包含採購貸項通知書",
+    "Opens the credit notes page when applied": "套用後將前往貸項通知書頁面",
+    "New purchase order": "新增採購單",
+    "New credit note": "新增貸項通知書",
+    "New quote": "新增報價單",
+    "New repeating bill": "新增定期賬單",
+    "New repeating invoice": "新增定期發票",
+    "Open repeating bills": "開啟定期賬單",
+    "Create bill": "建立賬單",
+    "Create invoice": "建立發票",
+    "Create repeating invoice": "建立定期發票",
+    "Save as draft": "儲存為草稿",
+    "Approve for sending": "批核並發送",
+    "Send statements": "發送客戶結單",
+    "Invoice reminders": "發票催款提醒",
+    "Mark billed": "標記為已開賬單",
+    "Submit": "提交",
+    "Pay": "付款",
+    "Record overpayment": "記錄超額付款",
+    "There are no items to display": "暫無記錄顯示",
+    "Nothing in this status right now.": "此狀態目前沒有記錄。",
+    "Create a bill to record what you owe suppliers.": "建立採購賬單以記錄應付供應商款項。",
+    "Create a purchase order before the bill arrives.": "在收到供應商賬單前預先建立採購單。",
+    "No repeating bills yet": "暫無定期賬單",
+    "Schedule bills that arrive on a cycle.": "設定定期循環產生的供應商賬單。",
+    "No bills match your search": "沒有符合搜尋條件的賬單",
+    "No purchase orders match your search": "沒有符合搜尋條件的採購單",
+    "Try a different contact, amount or reference, or clear the search.": "請嘗試其他聯絡人、金額或參考編號，或清除搜尋條件。",
+    "Try a different contact, number or reference.": "請嘗試其他聯絡人、編號或參考編號。",
+    "Search contact, amount or reference": "搜尋聯絡人、金額或參考編號",
+    "Search contact, number or reference": "搜尋聯絡人、編號或參考編號",
+    "Search customer, number or reference": "搜尋客戶、編號或參考編號",
+    "Repeat every": "重複頻率",
+    "Day(s)": "日",
+    "Week(s)": "週",
+    "Month(s)": "月",
+    "Year(s)": "年",
+    "Every": "每",
+    "Next": "下次日期",
+    "Next invoice date": "下次開票日期",
+    "Sent": "已發送",
+    "Accepted": "已接受",
+    "Declined": "已拒絕",
+    "Invoiced": "已開發票",
+    "Billed": "已開賬單",
+    "Due": "到期日",
+    "Amount due": "應付金額",
+    "Available": "可用餘額",
+    "Allocations": "核銷分配",
+    "No allocations yet.": "尚未有任何核銷分配。",
+    "Allocate credit": "分配貸項",
+    "Allocate advance": "分配預付款",
+    "Allocate overpayment": "分配超額款項",
+    "Back to bills": "返回採購賬單",
+    "Back to invoices": "返回銷售發票",
+    "Bill": "採購賬單",
+    "Invoice": "銷售發票",
+    "Quote": "報價單",
+    "Credit note": "貸項通知書",
+    "Repeating invoice": "定期發票",
+    "Bill number": "賬單編號",
+    "Bill total": "賬單總額",
+    "Credit note number": "貸項通知書編號",
+    "Supplier name": "供應商名稱",
+    "Customer name": "客戶名稱",
+    "Delivery": "送貨",
+    "Delivery address": "送貨地址",
+    "Delivery instructions": "送貨指示",
+    "Billing address": "賬單地址",
+    "Date raised": "開立日期",
+    "Attention": "收件人",
+    "Awaiting approval is not used for bills": "採購賬單不設「待批核」狀態",
+    "Bring bills in from a CSV file": "從 CSV 檔案匯入採購賬單",
+    "Choose CSV": "選擇 CSV 檔案",
+    "Automatic reminder schedule": "自動催款排程",
+    "Automatic email reminders are not available yet.": "自動電郵催款功能尚未啟用。",
+
+    // --- Accounting, Reporting, Tax, Contacts, Projects, Files, Admin ---
+    "Code": "編號",
+    "Difference": "差異",
+    "Active": "啟用中",
+    "Archive": "封存",
+    "Restore": "還原",
+    "Auto": "自動",
+    "None": "無",
+    "Now": "現在",
+    "Open": "未結算",
+    "Asset": "資產",
+    "Liability": "負債",
+    "Equity": "權益",
+    "Income": "收入",
+    "Expense": "開支",
+    "Asset account": "資產科目",
+    "Asset ID": "資產編號",
+    "Bank": "銀行",
+    "Bank line ID": "銀行流水編號",
+    "Opening": "期初",
+    "Closing": "期末",
+    "Closing Rate": "期末匯率",
+    "Close Dr": "期末借方",
+    "Close Cr": "期末貸方",
+    "Compare with": "比較期間",
+    "Compare debit": "比較借方",
+    "Compare credit": "比較貸方",
+    "Cash basis": "現金制",
+    "Cash Basis": "現金制",
+    "Accrual basis": "權責發生制",
+    "Accrual Basis": "權責發生制",
+    "Balance per books": "賬面結餘",
+    "Balance per statement": "月結單結餘",
+    "Books balance": "賬面結餘",
+    "As at": "截至",
+    "Apply filter": "套用篩選",
+    "Compact": "精簡",
+    "Analytics": "分析",
+    "Annual (est.)": "全年（估算）",
+    "Annually": "每年",
+    "Monthly": "每月",
+    "Quarterly": "每季",
+    "By month": "按月份",
+    "Month": "月份",
+    "Days": "日數",
+    "Avg days": "平均日數",
+    "Count": "筆數",
+    "Kind": "類別",
+    "To": "至",
+    "Tax rate": "稅率",
+    "Basis": "計稅基準",
+    "Component": "稅項組成",
+    "Rate": "比率",
+    "Rate %": "稅率 %",
+    "Based on last purchase": "按上次採購",
+    "Based on last sale": "按上次銷售",
+    "Sales price": "銷售單價",
+    "Purchase price": "採購單價",
+    "Default expense account": "預設開支科目",
+    "Default mileage account": "預設里數開支科目",
+    "New contact": "新增聯絡人",
+    "Add contact": "新增聯絡人",
+    "Add to group": "加入群組",
+    "Addresses": "地址",
+    "Credit limit": "信貸額度",
+    "Block new invoices when credit limit is reached": "達到信貸額度時禁止建立新發票",
+    "Customer and supplier": "同時為客戶及供應商",
+    "Contact, email or address": "搜尋聯絡人、電郵或地址",
+    "Add project": "新增項目",
+    "Add task": "新增任務",
+    "Add time": "新增工時",
+    "Add expense": "新增開支",
+    "Add staff rate": "新增員工費率",
+    "Add account": "新增會計科目",
+    "Add asset": "新增固定資產",
+    "Add attachment": "加入附件",
+    "Add bills": "新增賬單",
+    "Add category": "新增類別",
+    "Add group": "新增群組",
+    "Add item": "新增項目",
+    "Add note": "新增備註",
+    "Add rule": "新增規則",
+    "Add schedule": "新增排程",
+    "Add tax rate": "新增稅率",
+    "Assign": "指派",
+    "Assigned to me": "指派給我",
+    "Billable": "可計費",
+    "Billable hours": "可計費工時",
+    "Budget": "預算",
+    "Charge": "收費",
+    "Chargeable": "可收費",
+    "Cost": "成本",
+    "Cost / hour": "每小時成本",
+    "Cost to you": "成本價",
+    "Custom price": "自訂價格",
+    "Deadline": "截止日期",
+    "Deposit": "按金 / 訂金",
+    "Hours": "小時",
+    "Project": "項目",
+    "Staff": "員工",
+    "Tasks": "任務",
+    "Create draft quote": "建立草稿報價單",
+    "Delete selected": "刪除已選項目",
+    "AI analysis": "AI 分析",
+    "Close preview": "關閉預覽",
+    "Created": "建立時間",
+    "Backup": "備份",
+    "Contains": "包含",
+    "Currency (3-letter ISO)": "貨幣（3 位 ISO 代碼）",
+    "General": "一般設定",
+    "Appearance": "外觀主題",
+    "Users": "用戶管理",
+    "Add folder": "新增資料夾",
+    "Rename": "重新命名",
+    "Duplicate": "複製",
+    "Download": "下載",
+    "Move": "移動",
+    "Back": "返回",
+    "Forward": "前進",
+    "Outstanding": "未結餘額",
   };
+
+  const HK_STATUS_MAP = {
+    "All": "全部",
+    "Draft": "草稿",
+    "Awaiting approval": "待批核",
+    "Awaiting payment": "待付款",
+    "Paid": "已付清",
+    "Repeating": "定期",
+    "Overdue": "已逾期",
+    "Approved": "已批核",
+    "Billed": "已開賬單",
+    "Sent": "已發送",
+    "Accepted": "已接受",
+    "Declined": "已拒絕",
+    "Invoiced": "已開發票",
+    "Void": "已作廢",
+  };
+
+  function jbTranslatePattern(trimmed) {
+    // e.g. "All (0)", "Draft (3)", "Awaiting payment (2)"
+    let m = trimmed.match(/^([A-Za-z ]+?)\s*\((\d+)\)$/);
+    if (m && HK_STATUS_MAP[m[1].trim()]) {
+      return HK_STATUS_MAP[m[1].trim()] + " (" + m[2] + ")";
+    }
+    // e.g. "All projects (5)"
+    m = trimmed.match(/^All projects \((\d+)\)$/);
+    if (m) return "所有項目 (" + m[1] + ")";
+    // e.g. "As at 2026-12-15"
+    m = trimmed.match(/^As at (\d{4}-\d{2}-\d{2})$/);
+    if (m) return "截至 " + m[1];
+    // e.g. "Book balance · As at 2026-12-15"
+    m = trimmed.match(/^Book balance · As at (\d{4}-\d{2}-\d{2})$/);
+    if (m) return "賬面結餘 · 截至 " + m[1];
+    // e.g. "3 of 10 shown"
+    m = trimmed.match(/^(\d+) of (\d+) shown$/);
+    if (m) return "顯示 " + m[1] + " / " + m[2] + " 項";
+    // e.g. "0 invoice(s) · 0 draft(s)"
+    m = trimmed.match(/^(\d+) invoice\(s\) · (\d+) draft\(s\)$/);
+    if (m) return m[1] + " 張發票 · " + m[2] + " 張草稿";
+    // e.g. "Collected 85%"
+    m = trimmed.match(/^Collected (\d+(?:\.\d+)?)%$/);
+    if (m) return "已收款 " + m[1] + "%";
+    // e.g. "Quotes: 0"
+    m = trimmed.match(/^Quotes:\s*(\d+)$/);
+    if (m) return "報價單：" + m[1];
+    // e.g. "Total outstanding HKD 0.00"
+    m = trimmed.match(/^Total outstanding (.+)$/);
+    if (m) return "總應收結餘 " + m[1];
+    // e.g. "AR 0 (0 overdue) · AP 0 (0 overdue)"
+    m = trimmed.match(/^AR (\d+) \((\d+) overdue\) · AP (\d+) \((\d+) overdue\)$/);
+    if (m) return "應收 " + m[1] + " 筆（" + m[2] + " 逾期）· 應付 " + m[3] + " 筆（" + m[4] + " 逾期）";
+    // e.g. "In: HKD 1,000.00 · Out: HKD 500.00"
+    m = trimmed.match(/^In:\s*(.+?)\s*·\s*Out:\s*(.+)$/);
+    if (m) return "存入：" + m[1] + " · 提取：" + m[2];
+    return null;
+  }
 
   function jbT(text) {
     if (typeof language === "undefined" || language !== "tc") return text;
@@ -422,6 +753,8 @@
     if (Object.prototype.hasOwnProperty.call(HK_PHRASES, trimmed)) {
       return raw.replace(trimmed, HK_PHRASES[trimmed]);
     }
+    const pat = jbTranslatePattern(trimmed);
+    if (pat !== null) return raw.replace(trimmed, pat);
     return raw;
   }
 
@@ -437,8 +770,14 @@
       const val = node.nodeValue;
       if (!val || !val.trim()) continue;
       const trimmed = val.trim();
+      let translated = null;
       if (Object.prototype.hasOwnProperty.call(HK_PHRASES, trimmed)) {
-        const next = val.replace(trimmed, HK_PHRASES[trimmed]);
+        translated = HK_PHRASES[trimmed];
+      } else {
+        translated = jbTranslatePattern(trimmed);
+      }
+      if (translated !== null) {
+        const next = val.replace(trimmed, translated);
         if (next !== val) node.nodeValue = next;
       }
     }
@@ -447,9 +786,12 @@
         if (el.closest("[data-no-i18n]")) return;
         for (const attr of ["placeholder", "title", "aria-label"]) {
           const cur = el.getAttribute(attr);
-          if (cur && Object.prototype.hasOwnProperty.call(HK_PHRASES, cur.trim())) {
-            el.setAttribute(attr, HK_PHRASES[cur.trim()]);
-          }
+          if (!cur) continue;
+          const t = cur.trim();
+          const hit = Object.prototype.hasOwnProperty.call(HK_PHRASES, t)
+            ? HK_PHRASES[t]
+            : jbTranslatePattern(t);
+          if (hit !== null) el.setAttribute(attr, hit);
         }
       });
     }
