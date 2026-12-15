@@ -774,6 +774,209 @@
     });
   }
 
+  function renderSalesOverviewDashboard({ main, client, currency, invoices = [], quotes = [], ar = null }) {
+    if (!main) return;
+    ensureStyles();
+
+    const today = (typeof todayHK === "function") ? todayHK() : new Date().toISOString().slice(0, 10);
+    const active = invoices.filter((d) => d.status !== "void");
+    const draft = active.filter((d) => d.status === "draft");
+    const paid = active.filter((d) => d.status === "paid");
+    const open = active.filter((d) => d.status !== "draft" && d.status !== "paid" && Number(d.outstanding ?? d.total ?? 0) > 0.005);
+    const overdue = open.filter((d) => d.due_date && String(d.due_date) < today);
+
+    const sum = (rows, field = "total") => rows.reduce((s, r) => s + Number(r[field] ?? 0), 0);
+    const totalSales = sum(active, "total");
+    const paidAmt = sum(paid, "total") + open.reduce((s, r) => s + Math.max(0, Number(r.total || 0) - Number(r.outstanding || 0)), 0);
+    const awaitAmt = sum(open, "outstanding");
+    const overdueAmt = sum(overdue, "outstanding");
+    const draftAmt = sum(draft, "total");
+
+    const monthMap = new Map();
+    for (const inv of active) {
+      const ym = String(inv.date || "").slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(ym)) continue;
+      if (!monthMap.has(ym)) monthMap.set(ym, { ym, paid: 0, open: 0, draft: 0 });
+      const b = monthMap.get(ym);
+      const tot = Number(inv.total || 0);
+      if (inv.status === "draft") b.draft += tot;
+      else if (inv.status === "paid") b.paid += tot;
+      else {
+        const out = Number(inv.outstanding ?? tot);
+        b.paid += Math.max(0, tot - out);
+        b.open += out;
+      }
+    }
+    const months = [...monthMap.values()].sort((a, b) => a.ym.localeCompare(b.ym)).slice(-8);
+
+    const buildSalesBarChart = () => {
+      if (!months.length) {
+        return `<div class="ov-empty"><strong>${esc(L("尚無發票銷售趨勢數據", "No invoice trend data yet"))}</strong><span>${esc(L("在步驟 2 上載收入單據或建立發票後，此處將顯示每月銷售趨勢。", "Upload revenue documents in Step 2 or issue invoices to see monthly sales trends."))}</span></div>`;
+      }
+      const W = 560, H = 220, padL = 48, padR = 14, padT = 16, padB = 30;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const maxV = Math.max(1, ...months.map((m) => Math.max(m.paid + m.open, m.draft, 1)));
+      const yOf = (v) => padT + plotH - (Math.max(0, v) / maxV) * plotH;
+      const step = plotW / months.length;
+      const bw = Math.min(22, Math.max(10, step * 0.28));
+
+      const gridLines = [0, 0.25, 0.5, 0.75, 1].map((t) => {
+        const val = maxV * t;
+        const y = yOf(val);
+        return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e2e8f0" stroke-dasharray="${t === 0 ? "" : "3 3"}"/>
+          <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="10.5" fill="#64748b">${esc(fmtCompact(val))}</text>`;
+      }).join("");
+
+      const bars = months.map((m, i) => {
+        const cx = padL + step * (i + 0.5);
+        const confirmed = m.paid + m.open;
+        const h1 = Math.max(2, plotH - (yOf(confirmed) - padT));
+        const h2 = Math.max(2, plotH - (yOf(m.draft) - padT));
+        const tip1 = `${m.ym} · ${L("已確認銷售", "Confirmed")}: ${fmtFull(currency, confirmed)}`;
+        const tip2 = `${m.ym} · ${L("草稿發票", "Draft")}: ${fmtFull(currency, m.draft)}`;
+        return `
+          ${confirmed > 0 ? `<rect class="ov-hoverable" data-tip="${esc(tip1)}" x="${(cx - bw - 2).toFixed(1)}" y="${(padT + plotH - h1).toFixed(1)}" width="${bw.toFixed(1)}" height="${h1.toFixed(1)}" rx="5" fill="#10b981"/>` : ""}
+          ${m.draft > 0 ? `<rect class="ov-hoverable" data-tip="${esc(tip2)}" x="${(cx + 2).toFixed(1)}" y="${(padT + plotH - h2).toFixed(1)}" width="${bw.toFixed(1)}" height="${h2.toFixed(1)}" rx="5" fill="#f59e0b"/>` : ""}
+          <text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="10.5" fill="#64748b">${esc(m.ym)}</text>`;
+      }).join("");
+
+      return `<div class="ov-chart-wrap"><svg viewBox="0 0 ${W} ${H}" width="100%" height="220" role="img" aria-label="Monthly sales chart">${gridLines}${bars}</svg></div>`;
+    };
+
+    const denom = Math.max(1, totalSales);
+    const collectedPct = totalSales > 0 ? Math.round((paidAmt / totalSales) * 100) : 0;
+    const R = 48, C = 2 * Math.PI * R;
+    const segPaid = (paidAmt / denom) * C;
+    const segOpen = (awaitAmt / denom) * C;
+    const segDraft = (draftAmt / denom) * C;
+    const barRow = (lbl, amt, color) => {
+      const pct = totalSales > 0 ? Math.min(100, Math.round((amt / totalSales) * 100)) : 0;
+      return `<div class="ov-bar-row"><div class="ov-bar-meta"><span>${esc(lbl)}</span><strong>${esc(fmtFull(currency, amt))}</strong></div><div class="ov-bar-track"><div class="ov-bar-fill" style="width:${pct}%;background:${color}"></div></div></div>`;
+    };
+
+    const arBuckets = ar?.buckets || ar?.totals || null;
+    const arTotal = Number(ar?.total || awaitAmt || 0);
+    const arLines = [
+      { lbl: L("未逾期", "Current"), val: Number(arBuckets?.current || 0), color: "#2563eb" },
+      { lbl: L("逾期 1–30 天", "1–30 days"), val: Number(arBuckets?.["1_30"] || arBuckets?.d1_30 || 0), color: "#f59e0b" },
+      { lbl: L("逾期 31–60 天", "31–60 days"), val: Number(arBuckets?.["31_60"] || arBuckets?.d31_60 || 0), color: "#f97316" },
+      { lbl: L("逾期 61–90 天", "61–90 days"), val: Number(arBuckets?.["61_90"] || arBuckets?.d61_90 || 0), color: "#ef4444" },
+      { lbl: L("逾期 90+ 天", "90+ days"), val: Number(arBuckets?.["90_plus"] || arBuckets?.over_90 || 0), color: "#b91c1c" },
+    ];
+    const hasArAgeing = arLines.some((x) => x.val > 0);
+    const arMax = Math.max(1, ...arLines.map((x) => x.val));
+
+    const custMap = new Map();
+    for (const inv of active) {
+      const name = String(inv.contact_name || inv.contact || L("未命名客戶", "Unnamed Customer")).trim();
+      custMap.set(name, (custMap.get(name) || 0) + Number(inv.total || 0));
+    }
+    const topCusts = [...custMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const topCustMax = Math.max(1, ...(topCusts.map((x) => x[1])));
+
+    main.innerHTML = `
+      <div class="ios-sales ios-accounting">
+        <div class="ios-title-row">
+          <div><h1>${esc(L("銷售概覽", "Sales Overview"))}</h1></div>
+        </div>
+
+        <div class="ov-kpis">
+          <div class="ov-kpi" data-jump="invoices">
+            <span class="ov-kpi-lbl">${esc(L("總銷售額", "Total Sales"))}</span>
+            <span class="ov-kpi-val">${esc(fmtFull(currency, totalSales))}</span>
+          </div>
+          <div class="ov-kpi" data-jump="invoices">
+            <span class="ov-kpi-lbl">${esc(L("已收款", "Paid"))}</span>
+            <span class="ov-kpi-val pos">${esc(fmtFull(currency, paidAmt))}</span>
+          </div>
+          <div class="ov-kpi" data-jump="invoices">
+            <span class="ov-kpi-lbl">${esc(L("待收款", "Awaiting Payment"))}</span>
+            <span class="ov-kpi-val">${esc(fmtFull(currency, awaitAmt))}</span>
+          </div>
+          <div class="ov-kpi" data-jump="invoices">
+            <span class="ov-kpi-lbl">${esc(L("逾期未收", "Overdue"))}</span>
+            <span class="ov-kpi-val ${overdueAmt > 0 ? "neg" : ""}">${esc(fmtFull(currency, overdueAmt))}</span>
+          </div>
+        </div>
+
+        <div class="ov-grid-2">
+          <section class="ov-card">
+            <div class="ov-card-head">
+              <div>
+                <h3>${esc(L("月度銷售趨勢", "Monthly Sales Trend"))}</h3>
+                <div class="ov-card-sub">${esc(L(`共 ${active.length} 份發票 · 草稿 ${draft.length} 份`, `${active.length} invoice(s) · ${draft.length} draft(s)`))}</div>
+              </div>
+              <div class="ov-legend">
+                <span><i style="background:#10b981"></i>${esc(L("已確認", "Confirmed"))}</span>
+                <span><i style="background:#f59e0b"></i>${esc(L("草稿", "Draft"))}</span>
+              </div>
+            </div>
+            ${buildSalesBarChart()}
+          </section>
+
+          <section class="ov-card">
+            <div class="ov-card-head">
+              <div>
+                <h3>${esc(L("發票狀態分佈", "Invoice Status Breakdown"))}</h3>
+                <div class="ov-card-sub">${esc(L(`報價單：${quotes.length} 份`, `Quotes: ${quotes.length}`))}</div>
+              </div>
+              <button type="button" class="btn small" data-jump="invoices">${esc(L("查看全部發票", "All Invoices"))}</button>
+            </div>
+            <div class="ov-donut-wrap">
+              <div class="ov-donut">
+                <svg viewBox="0 0 120 120" width="120" height="120">
+                  <circle cx="60" cy="60" r="${R}" fill="none" stroke="#e2e8f0" stroke-width="14"/>
+                  ${segPaid > 0 ? `<circle cx="60" cy="60" r="${R}" fill="none" stroke="#10b981" stroke-width="14" stroke-dasharray="${segPaid.toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 60 60)"/>` : ""}
+                  ${segOpen > 0 ? `<circle cx="60" cy="60" r="${R}" fill="none" stroke="#2563eb" stroke-width="14" stroke-dasharray="${segOpen.toFixed(1)} ${C.toFixed(1)}" stroke-dashoffset="${(-segPaid).toFixed(1)}" transform="rotate(-90 60 60)"/>` : ""}
+                  ${segDraft > 0 ? `<circle cx="60" cy="60" r="${R}" fill="none" stroke="#f59e0b" stroke-width="14" stroke-dasharray="${segDraft.toFixed(1)} ${C.toFixed(1)}" stroke-dashoffset="${(-(segPaid + segOpen)).toFixed(1)}" transform="rotate(-90 60 60)"/>` : ""}
+                </svg>
+                <div class="ov-donut-center">
+                  <small>${esc(L("收款率", "Collected"))}</small>
+                  <strong>${collectedPct}%</strong>
+                </div>
+              </div>
+              <div class="ov-bars">
+                ${barRow(L(`已收款 (${paid.length})`, `Paid (${paid.length})`), paidAmt, "#10b981")}
+                ${barRow(L(`待收款 (${open.length})`, `Awaiting Payment (${open.length})`), awaitAmt, "#2563eb")}
+                ${barRow(L(`草稿發票 (${draft.length})`, `Draft (${draft.length})`), draftAmt, "#f59e0b")}
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="ov-grid-2">
+          <section class="ov-card">
+            <div class="ov-card-head">
+              <div>
+                <h3>${esc(L("應收賬款賬齡", "Receivables Ageing"))}</h3>
+                <div class="ov-card-sub">${esc(L(`未收總額 ${fmtFull(currency, arTotal)}`, `Total outstanding ${fmtFull(currency, arTotal)}`))}</div>
+              </div>
+              <button type="button" class="btn small" data-jump="ar">${esc(L("賬齡報表", "AR Report"))}</button>
+            </div>
+            ${hasArAgeing
+              ? `<div class="ov-bars">${arLines.map((l) => `<div class="ov-bar-row"><div class="ov-bar-meta"><span>${esc(l.lbl)}</span><strong>${esc(fmtFull(currency, l.val))}</strong></div><div class="ov-bar-track"><div class="ov-bar-fill" style="width:${Math.round((l.val / arMax) * 100)}%;background:${l.color}"></div></div></div>`).join("")}</div>`
+              : `<div class="ov-empty"><strong>${esc(L("目前沒有未收應收賬款", "No open receivables"))}</strong><span>${esc(L("當您發出正式發票後，此處會自動顯示各賬齡分佈。", "Issue invoices to track receivables ageing buckets here."))}</span></div>`}
+          </section>
+
+          <section class="ov-card">
+            <div class="ov-card-head">
+              <div>
+                <h3>${esc(L("主要客戶排行", "Top Customers"))}</h3>
+                <div class="ov-card-sub">${esc(L("按發票總額排序（前 5 名）", "Top 5 by invoiced amount"))}</div>
+              </div>
+              <button type="button" class="btn small" data-jump="customers">${esc(L("客戶名單", "Customers"))}</button>
+            </div>
+            ${topCusts.length
+              ? `<div class="ov-bars">${topCusts.map(([name, amt]) => `<div class="ov-bar-row"><div class="ov-bar-meta"><span>${esc(name)}</span><strong>${esc(fmtFull(currency, amt))}</strong></div><div class="ov-bar-track"><div class="ov-bar-fill" style="width:${Math.round((amt / topCustMax) * 100)}%;background:#0ea5e9"></div></div></div>`).join("")}</div>`
+              : `<div class="ov-empty"><strong>${esc(L("尚無客戶銷售記錄", "No customer sales yet"))}</strong><span>${esc(L("上載收入單據或建立發票後將自動統計主要客戶。", "Upload revenue docs or create invoices to see top customers."))}</span></div>`}
+          </section>
+        </div>
+      </div>`;
+
+    wireTooltips(main);
+  }
+
   window.jbRenderEmptyChatHome = renderEmptyChatHome;
   window.jbRenderRichOverview = renderRichOverview;
+  window.jbRenderSalesOverview = renderSalesOverviewDashboard;
 })();

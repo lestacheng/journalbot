@@ -129,37 +129,23 @@ async function openHomepageEditor(client, widgets) {
 
 
 async function renderSalesOverview(client) {
-  const invoices = await api('list_invoices', { client }).catch(() => []);
-  const quotes = await api('list_quotes', { client }).catch(() => []);
+  const [invoices, quotes, ar] = await Promise.all([
+    api('list_invoices', { client }).catch(() => []),
+    api('list_quotes', { client }).catch(() => []),
+    api('receivables_ageing', { client, as_of: (typeof todayHK === 'function' ? todayHK() : new Date().toISOString().slice(0, 10)) }).catch(() => null),
+  ]);
   const currency = clientList.find((c) => String(c.id) === String(client))?.currency || 'HKD';
-  const draft = invoices.filter((d) => d.status === 'draft');
-  const awaitPay = awaitingPayment(invoices);
-  const overdue = overdueOf(invoices);
-  const qDraft = quotes.filter((q) => q.status === 'draft');
-  const qSent = quotes.filter((q) => q.status === 'sent');
-  const qAcc = quotes.filter((q) => q.status === 'accepted');
-  const qExp = quotes.filter((q) => q.status === 'expired');
-  const sum = (rows, field='total') => rows.reduce((s, r) => s + Number(r[field] || r.outstanding || 0), 0);
-  document.getElementById('main').innerHTML = '<div class="books-home"><h1 class="page-title" style="padding-left:0">Sales overview</h1>' +
-    statusTiles([
-      { label:'Draft', count:draft.length, total:sum(draft), currency, jump:'invoices' },
-      { label:'Awaiting approval', count:0, total:0, currency, jump:'invoices' },
-      { label:'Awaiting payment', count:awaitPay.length, total:sum(awaitPay,'outstanding'), currency, jump:'invoices' },
-      { label:'Overdue', count:overdue.length, total:sum(overdue,'outstanding'), currency, jump:'invoices', overdue:true },
-    ]) +
-    '<div class="overview-layout"><div class="quick-links">' +
-    '<button type="button" data-crud="new-invoice">Create invoice</button>' +
-    '<button type="button" data-jump="repeating_invoices">Create repeating invoice</button>' +
-    '<button type="button" data-jump="online_payments">Online payments</button>' +
-    '<button type="button" data-jump="invoices">View all invoices</button></div>' +
-    '<div class="widget-grid" style="grid-template-columns:1fr">' +
-    '<article class="widget"><h3>Money coming in</h3><div class="widget-metrics"><div><strong>' + moneyText(currency, sum(awaitPay,'outstanding')) + '</strong><span>Outstanding</span></div></div><button type="button" class="btn" data-jump="invoices">View all invoices</button></article>' +
-    '<article class="widget"><h3>Quotes</h3>' + statusTiles([
-      { label:'Draft', count:qDraft.length, total:sum(qDraft), currency, jump:'quotes' },
-      { label:'Sent', count:qSent.length, total:sum(qSent), currency, jump:'quotes' },
-      { label:'Accepted', count:qAcc.length, total:sum(qAcc), currency, jump:'quotes' },
-      { label:'Expired', count:qExp.length, total:sum(qExp), currency, jump:'quotes' },
-    ]) + '</article></div></div></div>';
+  if (typeof window.jbRenderSalesOverview === 'function') {
+    window.jbRenderSalesOverview({
+      main: document.getElementById('main'),
+      client,
+      currency,
+      invoices,
+      quotes,
+      ar,
+    });
+    return;
+  }
 }
 async function renderPurchasesOverview(client) {
   const bills = await api('list_bills', { client }).catch(() => []);
