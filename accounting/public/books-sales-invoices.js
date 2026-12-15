@@ -111,6 +111,17 @@ async function renderSalesOverview(client) {
     api("receivables_ageing", { client, as_of: document.getElementById("to")?.value || todayHK() }).catch(() => ({ customers: [], currency: iosSalesCurrency(client), totals: { total: 0 } })),
   ]);
   const currency = iosSalesCurrency(client);
+  if (typeof window.jbRenderSalesOverview === "function") {
+    window.jbRenderSalesOverview({
+      main: document.getElementById("main"),
+      client,
+      currency,
+      invoices,
+      quotes,
+      ar,
+    });
+    return;
+  }
   const draft = invoices.filter((d) => d.status === "draft");
   const awaitPay = awaitingPayment(invoices);
   const overdue = overdueOf(invoices);
