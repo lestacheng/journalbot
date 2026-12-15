@@ -12,6 +12,7 @@
 
   let selectedFyEnd = "";
   let activeBankIdx = 0;
+  let activePbcTab = "buckets";
 
   function ensurePbcStyles() {
     if (document.getElementById("jb-pbc-styles")) return;
@@ -134,16 +135,7 @@
       const verifiedBuckets = buckets.filter((b) => b.status === "verified" || b.status === "waived").length;
 
       const fyLabel = `FY ${data.fy_start} → ${data.fy_end}`;
-      const actions = `
-        <div class="pbc-fy-bar">
-          <label style="font-size:12.5px;color:var(--muted,#64748b);display:inline-flex;align-items:center;gap:6px;">
-            <span>${h(L("年結日", "FY End"))}</span>
-            <input type="date" id="pbcFyEndInput" value="${h(data.fy_end)}" lang="en-CA">
-          </label>
-          <button type="button" class="btn" id="pbcRescanBtn">${h(L("重新掃描銀行月結單", "Rescan Bank PDFs"))}</button>
-          <button type="button" class="btn primary" data-jump="files">${h(L("上載檔案", "Upload Files"))}</button>
-        </div>
-      `;
+      const actions = `<button type="button" class="btn primary" data-jump="files">${h(L("上載檔案", "Upload Files"))}</button>`;
 
       // Clamp active bank account tab
       const accounts = bc.accounts || [];
@@ -195,8 +187,15 @@
           </div>
         </div>
 
+        <div class="ios-tabs" role="tablist" style="margin-bottom:14px;">
+          <button type="button" role="tab" class="${activePbcTab === "buckets" ? "on" : ""}" aria-selected="${activePbcTab === "buckets"}" data-pbc-tab="buckets">${h(L("必備審計資料", "PBC Document Buckets"))}</button>
+          <button type="button" role="tab" class="${activePbcTab === "bank" ? "on" : ""}" aria-selected="${activePbcTab === "bank"}" data-pbc-tab="bank">${h(L("銀行月結單核對", "Bank Statement Checker"))}</button>
+          <button type="button" role="tab" class="${activePbcTab === "opening" ? "on" : ""}" aria-selected="${activePbcTab === "opening"}" data-pbc-tab="opening">${h(L("期初結餘核對", "Opening Balances Check"))}</button>
+          <button type="button" role="tab" class="${activePbcTab === "unresolved" ? "on" : ""}" aria-selected="${activePbcTab === "unresolved"}" data-pbc-tab="unresolved">${h(L(`未解決事項 (${un.total_count || 0})`, `Unresolved Items (${un.total_count || 0})`))}</button>
+        </div>
+
         <!-- Section 1: 5 Required Document Buckets -->
-        <div class="ios-card pbc-section">
+        ${activePbcTab === "buckets" ? `<div class="ios-card pbc-section">
           <div class="pbc-sec-head">
             <div>
               <h2>${h(L("必備審計資料清單（5 大類別）", "Required PBC Document Buckets (5 Categories)"))}</h2>
@@ -240,10 +239,10 @@
               </div>`;
             }).join("")}
           </div>
-        </div>
+        </div>` : ""}
 
         <!-- Section 2: 12-Month + Post-YE Bank Continuity Checker -->
-        <div class="ios-card pbc-section">
+        ${activePbcTab === "bank" ? `<div class="ios-card pbc-section">
           <div class="pbc-sec-head">
             <div>
               <h2>${h(L("銀行月結單連續性檢查（12 個月 + 年結後第 1 個月）", "12-Month + Post-YE Bank Statement Continuity Checker"))}</h2>
@@ -326,11 +325,10 @@
               </tbody>
             </table>
           </div>
-        </div>
+        </div>` : ""}
 
-        <!-- Section 3: Opening Balances & Unresolved Items -->
-        <div class="pbc-grid-2">
-          <div class="ios-card">
+        <!-- Section 3: Opening Balances -->
+        ${activePbcTab === "opening" ? `<div class="ios-card pbc-section">
             <div class="pbc-sec-head">
               <div>
                 <h2>${h(L("期初結餘核對", "Opening Balances Check"))}</h2>
@@ -358,9 +356,10 @@
               </p>
               ${ob.note ? `<div class="pbc-note-box">${h(L("備註：", "Note: "))}${h(ob.note)}</div>` : ""}
             </div>
-          </div>
+          </div>` : ""}
 
-          <div class="ios-card">
+        <!-- Section 4: Unresolved Items -->
+        ${activePbcTab === "unresolved" ? `<div class="ios-card pbc-section">
             <div class="pbc-sec-head">
               <div>
                 <h2>${h(L("未解決事項總覽", "Unresolved Items"))}</h2>
@@ -386,11 +385,18 @@
                 </div>
               </div>`).join("")}
             </div>
-          </div>
-        </div>
+          </div>` : ""}
       `;
 
       main.innerHTML = shell(pageTitle, fyLabel, actions, body);
+
+      // Wire PBC section tabs
+      main.querySelectorAll("[data-pbc-tab]").forEach((btn) => {
+        btn.onclick = () => {
+          activePbcTab = btn.dataset.pbcTab || "buckets";
+          renderPbcChecklistPage(client);
+        };
+      });
 
       // Wire FY date picker
       const fyInput = main.querySelector("#pbcFyEndInput");
