@@ -255,8 +255,7 @@
       '<div class="ios-card" style="padding:18px">' +
       '<div class="jb-bill-dz" id="jbBillDropZone" role="button" tabindex="0">' +
       '<div class="jb-bill-dz-icon">' + iconSvg + '</div>' +
-      '<h3 class="jb-bill-dz-title">拖放收據或供應商賬單至此進行 AI 識別</h3>' +
-      '<p class="jb-bill-dz-sub">支援一次拖放多張圖片（JPG / PNG / WebP）或 PDF（例如餐飲收據、交通費、供應商發票），系統會以 Vision LLM 自動抽取資料並顯示於下方可編輯表格，核對後一鍵建立草稿賬單。</p>' +
+      '<h3 class="jb-bill-dz-title" style="margin-bottom:14px">拖放收據或供應商賬單至此進行 AI 識別</h3>' +
       '<div class="jb-bill-dz-actions">' +
       '<button type="button" class="btn primary" id="jbBillPickFilesBtn">選擇收據檔案（可多選）</button>' +
       '<button type="button" class="btn" data-jump="new_bill">手動新增賬單 (New bill)</button>' +
@@ -284,7 +283,7 @@
     const statusBadge = (r) => {
       if (r.status === "scanning") return '<span class="jb-bill-scan-st scanning">⏳ AI Vision 識別中…</span>';
       if (r.status === "saved") return '<span class="jb-bill-scan-st saved">✓ 已建立 ' + esc(r.created_number || "") + '</span>';
-      if (r.status === "error") return '<span class="jb-bill-scan-st error" title="' + esc(r.error || "") + '">⚠️ 識別失敗（可手動填寫）</span>';
+      if (r.status === "error") return '<span class="jb-bill-scan-st error" title="' + esc(r.error || "") + '">⚠️ 識別失敗' + (r.error ? "：" + esc(String(r.error).slice(0, 60)) : "（可手動填寫）") + '</span>';
       if (!Number(r.amount) || Number(r.amount) <= 0) return '<span class="jb-bill-scan-st warn">⚠️ 請確認金額</span>';
       return '<span class="jb-bill-scan-st ready">✓ 已識別' + (r.engine ? " · " + esc(r.engine.replace(/^openmausbot_codex:/, "")) : "") + '</span>';
     };

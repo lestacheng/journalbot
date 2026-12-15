@@ -1877,8 +1877,8 @@ createServer(async (req, res) => {
       }
       try {
         await ledger.db.run(
-          "INSERT INTO client_files(id,client_id,folder_id,name,mime,size,sha256,uploaded_by,source) VALUES(?,?,?,?,?,?,?,?,?)",
-          id, client.id, folderRow.id, name, mime, size, sha256, actor.actorName || "web", "Bills AI Scanner"
+          "INSERT INTO client_files(id,client_id,name,mime,size,source,contact_id,folder_id,sha256) VALUES(?,?,?,?,?,'Bills AI Scanner',NULL,?,?)",
+          id, client.id, name, mime, size, folderRow.id, sha256
         );
       } catch (err) {
         try { unlinkSync(diskPath); } catch {}
