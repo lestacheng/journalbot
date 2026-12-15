@@ -187,11 +187,11 @@
           </div>
         </div>
 
-        <div class="ios-tabs" role="tablist" style="margin-bottom:14px;">
-          <button type="button" role="tab" class="${activePbcTab === "buckets" ? "on" : ""}" aria-selected="${activePbcTab === "buckets"}" data-pbc-tab="buckets">${h(L("必備審計資料", "PBC Document Buckets"))}</button>
-          <button type="button" role="tab" class="${activePbcTab === "bank" ? "on" : ""}" aria-selected="${activePbcTab === "bank"}" data-pbc-tab="bank">${h(L("銀行月結單核對", "Bank Statement Checker"))}</button>
-          <button type="button" role="tab" class="${activePbcTab === "opening" ? "on" : ""}" aria-selected="${activePbcTab === "opening"}" data-pbc-tab="opening">${h(L("期初結餘核對", "Opening Balances Check"))}</button>
-          <button type="button" role="tab" class="${activePbcTab === "unresolved" ? "on" : ""}" aria-selected="${activePbcTab === "unresolved"}" data-pbc-tab="unresolved">${h(L(`未解決事項 (${un.total_count || 0})`, `Unresolved Items (${un.total_count || 0})`))}</button>
+        <div class="ios-actions ios-inv-actions" role="tablist" style="margin-bottom:14px;">
+          <button type="button" role="tab" class="btn ${activePbcTab === "buckets" ? "primary" : ""}" aria-selected="${activePbcTab === "buckets"}" data-pbc-tab="buckets">${h(L("必備審計資料", "PBC Document Buckets"))}</button>
+          <button type="button" role="tab" class="btn ${activePbcTab === "bank" ? "primary" : ""}" aria-selected="${activePbcTab === "bank"}" data-pbc-tab="bank">${h(L("銀行月結單核對", "Bank Statement Checker"))}</button>
+          <button type="button" role="tab" class="btn ${activePbcTab === "opening" ? "primary" : ""}" aria-selected="${activePbcTab === "opening"}" data-pbc-tab="opening">${h(L("期初結餘核對", "Opening Balances Check"))}</button>
+          <button type="button" role="tab" class="btn ${activePbcTab === "unresolved" ? "primary" : ""}" aria-selected="${activePbcTab === "unresolved"}" data-pbc-tab="unresolved">${h(L(`未解決事項 (${un.total_count || 0})`, `Unresolved Items (${un.total_count || 0})`))}</button>
         </div>
 
         <!-- Section 1: 5 Required Document Buckets -->
