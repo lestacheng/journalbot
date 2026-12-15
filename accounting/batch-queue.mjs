@@ -7,9 +7,12 @@ import { previewBulkBankAutoPost, executeBulkBankAutoPost } from "./bank-autopos
 import { computePbcChecklist, isLikelyBankStatementFile, resolveFyRange, buildExpectedMonths, checkFileFyScope, inferStatementMonth } from "./pbc-checker.mjs";
 import { BankRec } from "./bankrec.js";
 import { BankRules } from "./bankrules.js";
+import { Trade } from "./trade.js";
 import { getOpsSetting } from "./ops-scheduler.mjs";
 import { DEFAULT_AUDIT_RULES, classifyDocument } from "./doc-prompts.mjs";
 import { saveHkStatPackMeta } from "./hk-statpack.mjs";
+import { savePayrollIr56b, parseEmployeesFromIr56bExtraction } from "./payroll-ir56b.mjs";
+import { saveStatutoryDocs, parseStatutoryFromOcrTexts } from "./statutory-docs.mjs";
 
 const BUCKET_META = {
   bank_cash: { label_tc: "1. 銀行及現金", label_en: "1. Bank & Cash", default_cat: "02_BANKING" },
@@ -671,6 +674,27 @@ export class BatchQueue {
               revId, clientId, fileRow.id, analysis, cat, fileRow.name.slice(0, 120), needsReview, JSON.stringify(taxFigures), JSON.stringify(exceptions)
             );
           }
+
+          // Stream-create linked module record immediately (Draft Invoice for Revenue, Draft Bill / Payroll for Expenses, Statutory store for Statutory)
+          let linkedNote = "";
+          try {
+            const linked = await this.#syncFileToAccountingModule({
+              clientId,
+              fileRow,
+              bucketKey,
+              cat,
+              rawText,
+              structured,
+              taxFigures,
+              revId,
+              fyStart: pbcInit.fy_start,
+              fyEnd: pbcInit.fy_end,
+            });
+            if (linked?.note) linkedNote = linked.note;
+          } catch (syncErr) {
+            console.warn(`[batchQueue] module sync skipped for ${fileRow.name}:`, syncErr?.message || syncErr);
+          }
+
           progress.reviews_created = (progress.reviews_created || 0) + 1;
           progress.files_processed = (progress.files_processed || 0) + 1;
           const firstAmt = taxFigures[0]?.amount ? `${taxFigures[0].currency || "HKD"} ${taxFigures[0].amount}` : "";
@@ -679,7 +703,7 @@ export class BatchQueue {
             review_id: revId,
             name: fileRow.name,
             category: cat,
-            amount: firstAmt,
+            amount: linkedNote ? `${firstAmt ? `${firstAmt} · ` : ""}${linkedNote}` : firstAmt,
             engine,
             status: "saved",
             at: new Date().toISOString(),
@@ -727,5 +751,85 @@ export class BatchQueue {
     } finally {
       this.cancelledIds.delete(id);
     }
+  }
+
+  async #syncFileToAccountingModule({ clientId, fileRow, bucketKey, cat, rawText, structured, taxFigures, revId, fyStart, fyEnd }) {
+    const s = structured && typeof structured === "object" ? structured : {};
+
+    // Step 5: Statutory Company Docs -> sync directly into Statutory Docs store (BR / CI / NAR1)
+    if (bucketKey === "statutory" || cat === "01_STATUTORY") {
+      const patch = parseStatutoryFromOcrTexts([{ id: fileRow.id, name: fileRow.name, text: rawText, structured: s }]);
+      if (Object.keys(patch).length) {
+        await saveStatutoryDocs(this.ledger, clientId, patch);
+        return { note: "已同步至法定公司文件" };
+      }
+      return null;
+    }
+
+    // Step 3 (Payroll / IR56B) -> sync directly into Payroll & IR56B multi-year store
+    if (cat === "05_PAYROLL" && /ir56|bir56/i.test(`${fileRow.name} ${rawText.slice(0, 400)}`)) {
+      const parsed = parseEmployeesFromIr56bExtraction({ rawText, structured: s, fyStart, fyEnd });
+      if (parsed.employees.length) {
+        await savePayrollIr56b(this.ledger, clientId, {
+          fy_end: fyEnd,
+          employer_file_no: parsed.employerFileNo || undefined,
+          source_file_id: fileRow.id,
+          source_file_name: fileRow.name,
+          employees: parsed.employees,
+        });
+        return { note: `已同步至薪酬及 IR56B (${parsed.employees.length}人)` };
+      }
+      return null;
+    }
+
+    // Step 2 (Revenue) -> Draft Sales Invoice; Step 3 (General Expense) -> Draft Purchase Bill
+    const isRevenue = bucketKey === "revenue" || cat === "03_REVENUE";
+    const isExpense = (bucketKey === "expenses_payroll" || cat === "04_EXPENSE") && cat !== "05_PAYROLL";
+    if (!isRevenue && !isExpense) return null;
+
+    const kind = isRevenue ? "invoice" : "bill";
+    const existingLink = await this.db.get(
+      "SELECT record_id FROM record_file_links WHERE client_id=? AND file_id=? AND record_kind=? LIMIT 1",
+      clientId, fileRow.id, kind
+    );
+    if (existingLink) return { note: isRevenue ? `已關聯發票 #${existingLink.record_id}` : `已關聯賬單 #${existingLink.record_id}` };
+
+    const primaryAmt = Number(s.total_amount || 0) || Number(taxFigures?.[0]?.amount || 0);
+    if (!Number.isFinite(primaryAmt) || primaryAmt <= 0) return null;
+
+    const rawDate = String(s.doc_date || taxFigures?.[0]?.period || "").slice(0, 10);
+    const docDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : (fyEnd || new Date().toISOString().slice(0, 10));
+    const contactName = String(s.counterparty || "").trim() || (isRevenue ? "Sales Customer (AI)" : "Supplier (AI)");
+    const docNo = String(s.doc_no || "").trim();
+    const memo = `AI: ${fileRow.name}${docNo ? ` (${docNo})` : ""}`;
+
+    const accts = await this.db.all("SELECT code, name, type FROM accounts WHERE client_id=? ORDER BY code", clientId);
+    const lineAcct = isRevenue
+      ? (accts.find((a) => a.code === "4000")?.code || accts.find((a) => a.type === "income")?.code || "4000")
+      : (accts.find((a) => a.code === "5300")?.code || accts.find((a) => a.type === "expense")?.code || "5300");
+
+    const trade = new Trade(this.ledger);
+    const draft = await trade.createDraft(clientId, kind, {
+      contact: contactName.slice(0, 120),
+      date: docDate,
+      memo: memo.slice(0, 240),
+      lines: [{
+        account: lineAcct,
+        description: `${s.doc_type ? `${s.doc_type} · ` : ""}${fileRow.name}`.slice(0, 200),
+        amount: Math.round(primaryAmt * 100) / 100,
+      }],
+    });
+    if (draft?.id) {
+      await this.db.run(
+        "INSERT INTO record_file_links(client_id, record_kind, record_id, file_id) VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
+        clientId, kind, draft.id, fileRow.id
+      );
+      await this.db.run(
+        "UPDATE document_analysis_reviews SET record_kind=?, record_id=?, updated_at=NOW() WHERE id=?",
+        kind, draft.id, revId
+      );
+      return { note: isRevenue ? `已建銷售發票草稿 ${draft.number}` : `已建採購賬單草稿 ${draft.number}` };
+    }
+    return null;
   }
 }
