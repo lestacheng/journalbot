@@ -249,6 +249,15 @@ async function render() {
     try {
       const customFolders = await fetch('/books/file-folders').then(r => { if (!r.ok) throw new Error('Could not load folders'); return r.json(); });
       if (String(fileFolder).startsWith('folder:') && !customFolders.some(f => 'folder:' + f.id === fileFolder)) fileFolder = 'unassigned';
+      if (typeof window.jbRenderFilesFinder === 'function') {
+        await window.jbRenderFilesFinder({
+          main: $('main'),
+          clientList,
+          customFolders,
+          currentFolder: fileFolder,
+        });
+        return;
+      }
       const response = await fetch('/books/files?' + (String(fileFolder).startsWith('folder:') ? 'folder=' + encodeURIComponent(fileFolder.slice(7)) : 'client=' + encodeURIComponent(fileFolder)));
       if (!response.ok) throw new Error('Could not load files');
       const files = await response.json();
