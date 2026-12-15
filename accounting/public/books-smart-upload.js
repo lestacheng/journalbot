@@ -267,7 +267,7 @@
               </div>
 
               <div>
-                ${selectedMode !== "auto" ? (() => {
+                ${selectedMode !== "auto" && uploadedItems.length === 0 ? (() => {
                   const existingList = bucketFiles[selectedMode] || [];
                   const inFyCnt = existingList.filter((f) => !f.out_of_fy).length;
                   const outFyCnt = existingList.length - inFyCnt;
