@@ -193,15 +193,12 @@
           <div class="pbc-sec-head">
             <div>
               <h2>${h(L("必備審計資料清單（5 大類別）", "Required PBC Document Buckets (5 Categories)"))}</h2>
-              <p>${h(L("系統自動對應已上載及 AI 審閱檔案；綠色剔號代表已收齊及核實，會計師亦可手動核實或加上備註。", "Auto-matched from uploaded & AI-reviewed files. Green tick = received & verified; accountants can also verify or add notes."))}</p>
             </div>
-            <button type="button" class="btn small" data-jump="document_register">${h(L("前往文件登記冊", "Open Doc Register"))}</button>
           </div>
           <div class="pbc-bucket-list">
             ${buckets.map((b) => {
               const vis = statusVisual(b.status);
               const title = isTc() ? b.title_tc : b.title_en;
-              const desc = isTc() ? b.desc_tc : b.desc_en;
               const reqDocs = isTc() ? b.required_docs_tc : b.required_docs_en;
               return `<div class="pbc-bucket-row" data-pbc-bucket="${h(b.key)}">
                 <span class="pbc-icon ${vis.cls}" title="${h(vis.label)}">${vis.icon}</span>
@@ -211,7 +208,6 @@
                     <span class="pbc-pill ${vis.cls}">${vis.icon} ${h(vis.label)}</span>
                     ${b.file_count ? `<span class="ios-badge">${h(L(`${b.file_count} 份檔案（${b.approved_count} 已批核）`, `${b.file_count} file(s) (${b.approved_count} approved)`))}</span>` : ""}
                   </div>
-                  <div class="pbc-bucket-desc">${h(desc)}</div>
                   <div class="pbc-req-chips">
                     ${reqDocs.map((d) => `<span class="pbc-req-chip">${h(d)}</span>`).join("")}
                   </div>
@@ -240,7 +236,6 @@
           <div class="pbc-sec-head">
             <div>
               <h2>${h(L("銀行月結單連續性檢查（12 個月 + 年結後第 1 個月）", "12-Month + Post-YE Bank Statement Continuity Checker"))}</h2>
-              <p>${h(L("自動核對全部 13 個月份是否齊全、每張月結單內部「期初 + 存入 - 提取 == 期末」及跨月「上月期末 == 本月期初 (0.00 差異)」。", "Verifies all 13 months are present, each statement balances internally, and Month N Closing == Month N+1 Opening (0.00 variance)."))}</p>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button type="button" class="btn small" data-jump="bank">${h(L("前往銀行對賬", "Bank Reconciliation"))}</button>
