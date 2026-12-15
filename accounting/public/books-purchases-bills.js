@@ -486,25 +486,40 @@ async function renderBillsPurchases(client) {
     ["due", "Due date"],
     ["paid", "Paid date"],
   ];
-  const adv =
-    '<div class="ios-adv-filters" id="billAdvFilters">' +
-    '<label class="ios-field"><span>Start date</span><input type="date" lang="en-CA" id="billDateFrom" value="' + esc(__jbBillDateFrom || "") + '"></label>' +
-    '<label class="ios-field"><span>End date</span><input type="date" lang="en-CA" id="billDateTo" value="' + esc(__jbBillDateTo || "") + '"></label>' +
-    '<label class="ios-field"><span>Date type</span><select id="billDateType">' +
+  const hasDateFilter = Boolean(__jbBillDateFrom || __jbBillDateTo || (__jbBillDateType && __jbBillDateType !== "any"));
+  const dateBtnLabel = (__jbBillDateFrom || __jbBillDateTo)
+    ? ((__jbBillDateFrom || "…") + " → " + (__jbBillDateTo || "…"))
+    : "Date";
+  const datePickerPopover =
+    '<div class="ios-popover">' +
+    '<button type="button" class="btn' + (hasDateFilter ? ' primary' : '') + '" id="billDateBtn" aria-haspopup="true" aria-expanded="false" style="display:inline-flex;align-items:center;gap:6px">' +
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>' +
+    '<span>' + esc(dateBtnLabel) + '</span></button>' +
+    '<div class="ios-filter-panel" id="billDatePanel" hidden style="min-width:250px;padding:12px">' +
+    '<div style="display:flex;flex-direction:column;gap:10px">' +
+    '<label class="ios-field" style="width:100%"><span>Start date</span><input type="date" lang="en-CA" id="billDateFrom" value="' + esc(__jbBillDateFrom || "") + '" style="width:100%"></label>' +
+    '<label class="ios-field" style="width:100%"><span>End date</span><input type="date" lang="en-CA" id="billDateTo" value="' + esc(__jbBillDateTo || "") + '" style="width:100%"></label>' +
+    '<label class="ios-field" style="width:100%"><span>Date type</span><select id="billDateType" style="width:100%">' +
     dateTypeOpts.map(([v, l]) => '<option value="' + v + '"' + (__jbBillDateType === v ? " selected" : "") + ">" + l + "</option>").join("") +
-    "</select></label>" +
+    '</select></label>' +
+    '<div class="ios-actions" style="justify-content:flex-end;gap:8px;margin-top:2px">' +
+    '<button type="button" class="btn small" id="billDateClear">Clear</button>' +
+    '<button type="button" class="btn small primary" id="billDateApply">Apply</button>' +
+    '</div></div></div></div>';
+  const filterPopover =
     '<div class="ios-popover"><button type="button" class="btn" id="billFilterBtn" aria-haspopup="true" aria-expanded="false">Filter</button>' +
     '<div class="ios-filter-panel" id="billFilterPanel" hidden>' +
     '<label><input type="checkbox" id="billFiltVoided"' + (showVoided ? " checked" : "") + '><span>Deleted &amp; voided<br><span class="ios-note">Shows voided bills only while checked</span></span></label>' +
     '<label><input type="checkbox" id="billFiltOverdue"' + (__jbBillFilter.showOverdueOnly ? " checked" : "") + '><span>Show overdue bills</span></label>' +
     '<label><input type="checkbox" id="billFiltCredit"' + (__jbBillFilter.includeCreditNotes ? " checked" : "") + '><span>Include purchase credit notes<br><span class="ios-note">Opens the credit notes page when applied</span></span></label>' +
     '<div class="ios-actions" style="margin-top:10px"><button type="button" class="btn primary" id="billFilterApply">Apply</button></div>' +
-    "</div></div>" +
+    "</div></div>";
+  const colsPopover =
     '<div class="ios-popover"><button type="button" class="btn" id="billColsBtn" aria-haspopup="true" aria-expanded="false">Columns</button>' +
     '<div class="ios-cols-panel" id="billColsPanel" hidden>' +
     IOS_BILL_COL_DEFS.map((c) => '<label><input type="checkbox" data-bill-col="' + c.id + '"' + (__jbBillCols[c.id] !== false ? " checked" : "") + (c.always ? " disabled" : "") + "><span>" + esc(c.label) + "</span></label>").join("") +
-    "</div></div>" +
-    "</div>";
+    "</div></div>";
+  const adv = "";
   const filters =
     '<div class="ios-inv-filters">' +
     '<label class="ios-inv-select"><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Status</span>' +
@@ -513,6 +528,7 @@ async function renderBillsPurchases(client) {
     '</select><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></label>' +
     '<label class="ios-inv-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
     '<input type="search" id="billSearch" aria-label="Search bills" placeholder="Search contact, amount or reference" autocomplete="off" value="' + esc(__jbBillSearch || "") + '"></label>' +
+    datePickerPopover + filterPopover + colsPopover +
     (query || __jbBillDateFrom || __jbBillDateTo || __jbBillFilter.showOverdueOnly ? '<span class="ios-inv-result">' + rows.length + " of " + statusTotal + " shown</span>" : "") +
     "</div>";
   if (status !== "repeating" && __jbBillSort.key) rows = iosBillSortRows(rows, __jbBillSort, today);
@@ -613,24 +629,46 @@ async function renderBillsPurchases(client) {
     if (ev.key === "ArrowDown") { ev.preventDefault(); items[(i + 1) % items.length]?.focus(); }
     else if (ev.key === "ArrowUp") { ev.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
   });
+  const dateBtn = document.getElementById("billDateBtn");
+  const datePanel = document.getElementById("billDatePanel");
+  const filterBtn = document.getElementById("billFilterBtn");
+  const filterPanel = document.getElementById("billFilterPanel");
+  const colsBtn = document.getElementById("billColsBtn");
+  const colsPanel = document.getElementById("billColsPanel");
+  const closeAllBillPopovers = (except) => {
+    if (except !== datePanel && datePanel) { datePanel.hidden = true; dateBtn?.setAttribute("aria-expanded", "false"); }
+    if (except !== filterPanel && filterPanel) { filterPanel.hidden = true; filterBtn?.setAttribute("aria-expanded", "false"); }
+    if (except !== colsPanel && colsPanel) { colsPanel.hidden = true; colsBtn?.setAttribute("aria-expanded", "false"); }
+  };
+  dateBtn?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const open = datePanel.hidden;
+    closeAllBillPopovers(datePanel);
+    datePanel.hidden = !open;
+    dateBtn.setAttribute("aria-expanded", String(open));
+  });
+  datePanel?.addEventListener("click", (ev) => ev.stopPropagation());
   const applyBillDates = () => {
     __jbBillDateFrom = document.getElementById("billDateFrom")?.value || "";
     __jbBillDateTo = document.getElementById("billDateTo")?.value || "";
     __jbBillDateType = document.getElementById("billDateType")?.value || "any";
     render();
   };
-  document.getElementById("billDateFrom")?.addEventListener("change", applyBillDates);
-  document.getElementById("billDateTo")?.addEventListener("change", applyBillDates);
-  document.getElementById("billDateType")?.addEventListener("change", applyBillDates);
-  const filterBtn = document.getElementById("billFilterBtn");
-  const filterPanel = document.getElementById("billFilterPanel");
+  document.getElementById("billDateApply")?.addEventListener("click", applyBillDates);
+  document.getElementById("billDateClear")?.addEventListener("click", () => {
+    __jbBillDateFrom = "";
+    __jbBillDateTo = "";
+    __jbBillDateType = "any";
+    render();
+  });
   filterBtn?.addEventListener("click", (ev) => {
     ev.stopPropagation();
     const open = filterPanel.hidden;
+    closeAllBillPopovers(filterPanel);
     filterPanel.hidden = !open;
     filterBtn.setAttribute("aria-expanded", String(open));
-    document.getElementById("billColsPanel").hidden = true;
   });
+  filterPanel?.addEventListener("click", (ev) => ev.stopPropagation());
   document.getElementById("billFilterApply")?.addEventListener("click", () => {
     __jbBillFilter.showVoided = !!document.getElementById("billFiltVoided")?.checked;
     __jbBillFilter.showOverdueOnly = !!document.getElementById("billFiltOverdue")?.checked;
@@ -642,15 +680,19 @@ async function renderBillsPurchases(client) {
     }
     render();
   });
-  const colsBtn = document.getElementById("billColsBtn");
-  const colsPanel = document.getElementById("billColsPanel");
   colsBtn?.addEventListener("click", (ev) => {
     ev.stopPropagation();
     const open = colsPanel.hidden;
+    closeAllBillPopovers(colsPanel);
     colsPanel.hidden = !open;
     colsBtn.setAttribute("aria-expanded", String(open));
-    if (filterPanel) filterPanel.hidden = true;
   });
+  colsPanel?.addEventListener("click", (ev) => ev.stopPropagation());
+  if (window.__jbBillsPopoverDocClick) {
+    document.removeEventListener("click", window.__jbBillsPopoverDocClick);
+  }
+  window.__jbBillsPopoverDocClick = () => closeAllBillPopovers(null);
+  document.addEventListener("click", window.__jbBillsPopoverDocClick);
   colsPanel?.addEventListener("change", (ev) => {
     const t = ev.target.closest("[data-bill-col]");
     if (!t) return;
