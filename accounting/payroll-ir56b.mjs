@@ -15,7 +15,7 @@ export function payrollSettingKey(clientId, fyEnd = "") {
 export async function listPayrollIr56bYears(ledger, clientId) {
   const prefix = `payroll_ir56b:${clientId}:`;
   const rows = await ledger.db.all(
-    "SELECT key, value FROM ops_settings WHERE key LIKE ? ORDER BY key DESC",
+    "SELECT key, value_json FROM ops_settings WHERE key LIKE ? ORDER BY key DESC",
     `${prefix}%`
   );
   const years = [];
@@ -23,7 +23,7 @@ export async function listPayrollIr56bYears(ledger, clientId) {
     const fyEnd = String(row.key || "").slice(prefix.length);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(fyEnd)) continue;
     let obj = {};
-    try { obj = JSON.parse(row.value || "{}"); } catch {}
+    try { obj = JSON.parse(row.value_json || "{}"); } catch {}
     const emps = Array.isArray(obj.employees) ? obj.employees : [];
     const dir = r2(emps.filter((e) => e?.is_director).reduce((s, e) => s + (Number(e.ir56b_salary) || 0), 0));
     const staff = r2(emps.filter((e) => !e?.is_director).reduce((s, e) => s + (Number(e.ir56b_salary) || 0), 0));
