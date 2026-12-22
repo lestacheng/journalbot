@@ -433,6 +433,126 @@ async function callVisionLlmWithRetry(preset, imgBuf, mimeType = "image/jpeg", p
   return "";
 }
 
+function runCodexTextCli({ model, codexHome, prompt, timeoutMs = 120000 }) {
+  return new Promise((resolve, reject) => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "jb-codex-txt-"));
+    const outPath = join(tmpDir, "out.txt");
+    const args = [
+      "exec",
+      "--ephemeral",
+      "--skip-git-repo-check",
+      "-s", "read-only",
+      "-m", model,
+      "-o", outPath,
+      prompt,
+    ];
+    const child = spawn("codex", args, {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, CODEX_HOME: codexHome || "/data/.codex" },
+    });
+    let stderr = "";
+    child.stderr.on("data", (d) => { stderr = (stderr + d.toString("utf8")).slice(-2000); });
+    const timer = setTimeout(() => {
+      try { child.kill("SIGKILL"); } catch {}
+      try { rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+      reject(new Error(`OpenMausBot LLM timeout after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      try { rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+      reject(err);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      let text = "";
+      try {
+        if (existsSync(outPath)) text = readFileSync(outPath, "utf8").trim();
+      } catch {}
+      try { rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+      if (text) return resolve(text);
+      reject(new Error(`OpenMausBot LLM exited ${code}: ${stderr.slice(0, 260)}`));
+    });
+  });
+}
+
+/**
+ * Call the connected OpenMausBot LLM (or configured AI preset) with a text prompt.
+ * Returns { text, model, provider }.
+ */
+export async function callConnectedTextLlm(db, { prompt, timeoutMs = 120000 } = {}) {
+  const settings = await getOcrSettings(db);
+  const preset = await resolveVisionPreset(db, settings.preset_id || "");
+  if (!preset) {
+    throw new Error("No OpenMausBot LLM provider is connected. Please connect an AI provider in OpenMausBot / Admin settings.");
+  }
+  const textPrompt = String(prompt || "").trim();
+  if (!textPrompt) throw new Error("Prompt is empty");
+
+  if (preset.provider === "codex_cli") {
+    const text = await runCodexTextCli({ model: preset.model, codexHome: preset.codexHome, prompt: textPrompt, timeoutMs });
+    return { text, model: preset.model, provider: "openmausbot_codex" };
+  }
+
+  const timeout = AbortSignal.timeout(timeoutMs);
+
+  if (preset.provider === "anthropic" || preset.provider === "anthropic_compatible") {
+    const r = await fetch(`${preset.baseUrl}/messages`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": preset.apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model: preset.model,
+        max_tokens: 4096,
+        messages: [{ role: "user", content: textPrompt }],
+      }),
+      signal: timeout,
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d?.error?.message || `Anthropic HTTP ${r.status}`);
+    const text = (d.content || []).map((c) => c.text || "").join("\n").trim();
+    return { text, model: preset.model, provider: preset.provider };
+  }
+
+  if (preset.provider === "gemini") {
+    const endpoint = `${preset.baseUrl}/models/${encodeURIComponent(preset.model)}:generateContent`;
+    const r = await fetch(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": preset.apiKey },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: textPrompt }] }],
+      }),
+      signal: timeout,
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d?.error?.message || `Gemini HTTP ${r.status}`);
+    const text = (d.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("\n").trim();
+    return { text, model: preset.model, provider: "gemini" };
+  }
+
+  // OpenAI-compatible (OpenMausBot openai-compat, OpenAI, OpenRouter, DeepSeek, Kimi, Qwen, etc.)
+  const r = await fetch(`${preset.baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${preset.apiKey}`,
+    },
+    body: JSON.stringify({
+      model: preset.model,
+      max_tokens: 4096,
+      messages: [{ role: "user", content: textPrompt }],
+    }),
+    signal: timeout,
+  });
+  const d = await r.json();
+  if (!r.ok) throw new Error(d?.error?.message || `LLM HTTP ${r.status}`);
+  const text = String(d.choices?.[0]?.message?.content || "").trim();
+  return { text, model: preset.model, provider: preset.provider };
+}
+
 export async function runTesseractAsync(imgPath) {
   for (const lang of ["chi_tra+eng", "eng"]) {
     try {

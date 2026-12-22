@@ -232,37 +232,40 @@ async function renderPurchaseOrdersIos(client) {
     "</div></div>";
   const adv = "";
   const filters =
-    '<div class="ios-inv-filters">' +
-    '<label class="ios-inv-select"><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Status</span>' +
-    '<select id="poStatusFilter" aria-label="Filter purchase orders by status">' +
-    statusOptions.map((o) => '<option value="' + esc(o.id) + '"' + (o.id === status ? " selected" : "") + ">" + esc(o.label) + " (" + o.count + ")</option>").join("") +
-    '</select><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></label>' +
-    '<label class="ios-inv-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
-    '<input type="search" id="poSearch" aria-label="Search purchase orders" placeholder="Search contact, number or reference" autocomplete="off" value="' + esc(__jbPoSearch || "") + '"></label>' +
-    poDatePopover + poFilterPopover + poColsPopover +
-    (query || __jbPoDateFrom || __jbPoDateTo ? '<span class="ios-inv-result">' + rows.length + " of " + statusTotal + " shown</span>" : "") +
-    "</div>";
+    '<div class="hs-toolbar">' +
+      '<label class="hs-status-wrap">' +
+        '<select id="poStatusFilter" aria-label="Filter purchase orders by status">' +
+          statusOptions.map((o) => '<option value="' + esc(o.id) + '"' + (o.id === status ? " selected" : "") + ">" + esc(o.label) + " (" + o.count + ")</option>").join("") +
+        '</select>' +
+      '</label>' +
+      poDatePopover + poFilterPopover + poColsPopover +
+      '<div class="hs-toolbar-right">' +
+        (query || __jbPoDateFrom || __jbPoDateTo ? '<span class="muted" style="font-size:12.5px;">' + rows.length + " of " + statusTotal + " shown</span>" : "") +
+        '<label class="hs-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
+        '<input type="search" id="poSearch" aria-label="Search purchase orders" placeholder="Search ( / )" autocomplete="off" value="' + esc(__jbPoSearch || "") + '"></label>' +
+      '</div>' +
+    '</div>';
   const vis = iosPoVisibleCols();
   function poCell(q, id) {
-    if (id === "number") return "<td><strong>" + esc(q.number) + "</strong></td>";
-    if (id === "contact") return "<td>" + esc(q.contact || "—") + "</td>";
-    if (id === "date") return "<td>" + esc(q.date || "—") + "</td>";
-    if (id === "delivery") return "<td>" + esc(q.delivery_date || "—") + "</td>";
-    if (id === "reference") return "<td>" + esc(iosPoReference(q) || "—") + "</td>";
+    if (id === "number") return '<td><strong style="color:#0b72b9;">' + esc(q.number) + "</strong></td>";
+    if (id === "contact") return "<td>" + esc(q.contact || "--") + "</td>";
+    if (id === "date") return "<td>" + esc(q.date || "--") + "</td>";
+    if (id === "delivery") return "<td>" + esc(q.delivery_date || "--") + "</td>";
+    if (id === "reference") return "<td>" + esc(iosPoReference(q) || "--") + "</td>";
     if (id === "status") return '<td><span class="ios-badge' + (q.status === "draft" ? " draft" : "") + '">' + esc(({ draft: "Draft", awaiting_approval: "Awaiting approval", approved: "Approved", billed: "Billed", void: "Void" }[q.status] || q.status)) + "</span></td>";
     if (id === "sent") return "<td>" + esc(iosPoSentLabel(q)) + "</td>";
     if (id === "currency") return "<td>" + esc(q.currency || currency) + "</td>";
-    if (id === "files") return "<td>—</td>";
+    if (id === "files") return "<td>--</td>";
     if (id === "total") return '<td class="num">' + moneyText(q.currency || currency, q.total) + "</td>";
-    return "<td>—</td>";
+    return "<td>--</td>";
   }
   let body;
   if (query && !rows.length && statusTotal) {
-    body = '<div class="ios-card">' + iosEmpty("No purchase orders match your search", "Try a different contact, number or reference.") + "</div>";
+    body = '<div class="hs-table-wrap">' + iosEmpty("No purchase orders match your search", "Try a different contact, number or reference.") + "</div>";
   } else if (!rows.length) {
-    body = '<div class="ios-card">' + iosEmpty("There are no items to display", "Create a purchase order before the bill arrives.", '<button type="button" class="btn primary" data-jump="new_purchase_order">New purchase order</button>') + "</div>";
+    body = '<div class="hs-table-wrap">' + iosEmpty("There are no items to display", "Create a purchase order before the bill arrives.", '<button type="button" class="btn primary" data-jump="new_purchase_order">+ New</button>') + "</div>";
   } else {
-    body = '<div class="ios-table-wrap ios-inv-table"><table><thead><tr>' + iosPoSortHead() + '<th></th></tr></thead><tbody>' +
+    body = '<div class="hs-table-wrap"><table><thead><tr><th class="hs-chk-col"><input type="checkbox" class="hs-chk" id="poSelectAll" aria-label="Select all purchase orders"></th>' + iosPoSortHead() + '<th></th></tr></thead><tbody>' +
       rows.map((q) => {
         let acts = '<div class="row-actions">';
         if (q.status === "draft" || q.status === "awaiting_approval") {
@@ -275,15 +278,28 @@ async function renderPurchaseOrdersIos(client) {
           acts += '<button type="button" class="btn small" data-po-status="' + esc(q.number) + '" data-status="billed">Mark billed</button>';
         }
         acts += "</div>";
-        return "<tr>" + vis.map((c) => poCell(q, c.id)).join("") + "<td>" + acts + "</td></tr>";
+        return '<tr><td class="hs-chk-col"><input type="checkbox" class="hs-chk" data-po-chk="' + esc(q.number) + '"></td>' + vis.map((c) => poCell(q, c.id)).join("") + '<td class="hs-acts-col">' + acts + "</td></tr>";
       }).join("") + "</tbody></table></div>";
   }
+  const poHead =
+    '<div class="hs-head">' +
+      '<h1>Purchase orders</h1>' +
+      '<div class="hs-head-actions">' +
+        '<div class="ios-popover ios-inv-new">' +
+          '<button type="button" class="hs-circle-btn" id="poMoreBtn" aria-label="More purchase order actions" aria-haspopup="menu" aria-expanded="false" aria-controls="poMoreMenu">⋮</button>' +
+          '<div class="ios-popover-menu" id="poMoreMenu" role="menu" aria-labelledby="poMoreBtn" hidden>' +
+            '<button type="button" role="menuitem" data-ios-export="purchase_orders">Export</button>' +
+          '</div>' +
+        '</div>' +
+        '<button type="button" class="btn primary" data-jump="new_purchase_order">+ New</button>' +
+      '</div>' +
+    '</div>';
   document.getElementById("main").innerHTML = iosPurchasesShell(
-    iosCrumb([{ label: "Purchases overview", jump: "purchases_overview" }, { label: "Purchase orders" }]) +
-    iosTitle("Purchase orders", null, "") +
-    '<div class="invoice-tabs-actions-row"><span></span><div class="ios-actions ios-inv-title-actions"><div class="ios-popover ios-inv-new"><button type="button" class="btn" id="poMoreBtn" aria-label="More purchase order actions" aria-haspopup="menu" aria-expanded="false" aria-controls="poMoreMenu">⋮</button><div class="ios-popover-menu" id="poMoreMenu" role="menu" aria-labelledby="poMoreBtn" hidden><button type="button" role="menuitem" data-ios-export="purchase_orders">Export</button></div></div><button type="button" class="btn primary" data-jump="new_purchase_order">+ New</button></div></div>' +
-    adv + filters + body
+    '<div class="hs-page">' + poHead + adv + filters + body + '</div>'
   );
+  document.getElementById("poSelectAll")?.addEventListener("change", (ev) => {
+    document.querySelectorAll("#main [data-po-chk]").forEach((cb) => { cb.checked = ev.target.checked; });
+  });
   const poMoreBtn = document.getElementById("poMoreBtn");
   const poMoreMenu = document.getElementById("poMoreMenu");
   poMoreBtn?.addEventListener("click", (ev) => {
@@ -592,17 +608,28 @@ async function renderNetworkConnections(client) {
 
 async function renderRepeatingBillsPurchases(client) {
   const rows = await api("list_repeating", { client, kind: "bill" }).catch(() => []);
-  const actions = '<button type="button" class="btn primary" data-jump="new_repeating_bill">New repeating bill</button>';
+  const actions = '<button type="button" class="btn primary" data-jump="new_repeating_bill">+ New</button>';
   const body = rows.length
-    ? '<div class="ios-table-wrap"><table><thead><tr><th>Name</th><th>Every</th><th>Next</th></tr></thead><tbody>' +
-      rows.map((r) => "<tr><td>" + esc(r.name) + "</td><td>" + esc(r.every_n + " " + r.unit) + "</td><td>" + esc(r.next_date) + "</td></tr>").join("") +
+    ? '<div class="hs-table-wrap"><table><thead><tr><th class="hs-chk-col"><input type="checkbox" class="hs-chk" id="repBillSelAll" aria-label="Select all"></th><th>Name</th><th>Every</th><th>Next</th></tr></thead><tbody>' +
+      rows.map((r) => '<tr data-rb-search="' + esc([r.name, r.every_n, r.unit, r.next_date].join(" ").toLowerCase()) + '"><td class="hs-chk-col"><input type="checkbox" class="hs-chk" data-rb-chk="' + esc(r.id) + '"></td><td><strong style="color:#0b72b9;">' + esc(r.name) + "</strong></td><td>" + esc(r.every_n + " " + r.unit) + "</td><td>" + esc(r.next_date || "--") + "</td></tr>").join("") +
       "</tbody></table></div>"
-    : '<div class="ios-card">' + iosEmpty("No repeating bills", "Schedule bills that arrive on a cycle.", actions) + "</div>";
+    : '<div class="hs-table-wrap">' + iosEmpty("No repeating bills", "Schedule bills that arrive on a cycle.", actions) + "</div>";
+  const head = '<div class="hs-head"><h1>Bills</h1><div class="hs-head-actions">' + actions + '</div></div>';
+  const toolbar =
+    '<div class="hs-toolbar">' +
+      '<span class="muted" style="font-size:13px;">' + rows.length + ' repeating bills</span>' +
+      '<div class="hs-toolbar-right"><label class="hs-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="repBillSearch" type="search" placeholder="Search ( / )" autocomplete="off"></label></div>' +
+    '</div>';
   document.getElementById("main").innerHTML = iosPurchasesShell(
-    iosCrumb([{ label: "Purchases overview", jump: "purchases_overview" }, { label: "Bills", jump: "bills" }, { label: "Repeating bills" }]) +
-    iosTitle("Bills", null, "") +
-    '<div class="invoice-tabs-actions-row">' + purchaseDocumentTabs("repeating_bills") + '<div class="ios-actions ios-inv-title-actions"><button type="button" class="btn primary" data-jump="new_repeating_bill">+ New</button></div></div>' + body
+    '<div class="hs-page">' + head + purchaseDocumentTabs("repeating_bills") + toolbar + body + '</div>'
   );
+  document.getElementById("repBillSelAll")?.addEventListener("change", (ev) => {
+    document.querySelectorAll("#main [data-rb-chk]").forEach((cb) => { cb.checked = ev.target.checked; });
+  });
+  document.getElementById("repBillSearch")?.addEventListener("input", (ev) => {
+    const q = ev.target.value.trim().toLowerCase();
+    document.querySelectorAll("[data-rb-search]").forEach((row) => { row.hidden = q && !row.getAttribute("data-rb-search").includes(q); });
+  });
 }
 
 async function renderSuppliersPurchases(client) {
@@ -654,19 +681,20 @@ async function renderSuppliersPurchases(client) {
     ["groups", "Groups"],
     ["smart", "Smart lists"],
   ];
-  const seg = '<div class="ios-segment ios-supplier-tabs">' + tabs.map(([id, label]) =>
-    '<button type="button" data-supplier-tab="' + id + '" class="' + (tab === id ? "on" : "") + '">' + label + "</button>"
-  ).join("") + "</div>";
+  const tabIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/></svg>';
+  const seg = '<nav class="hs-tabs-bar" aria-label="Supplier views">' + tabs.map(([id, label]) =>
+    '<button type="button" data-supplier-tab="' + id + '" class="hs-tab' + (tab === id ? " active" : "") + '">' + tabIcon + '<span>' + label + "</span></button>"
+  ).join("") + "</nav>";
   let body;
   if (tab === "groups") {
     body = rows.length
-      ? '<div class="ios-table-wrap ios-inv-table"><table><thead><tr><th>Group</th><th>Members</th></tr></thead><tbody>' +
-        rows.map((g) => "<tr><td><strong>" + esc(g.name) + "</strong></td><td>" + esc((g.members || []).map((m) => m.name).join(", ") || "—") + "</td></tr>").join("") +
+      ? '<div class="hs-table-wrap"><table><thead><tr><th class="hs-chk-col"><input type="checkbox" class="hs-chk" id="supSelectAll"></th><th>Group</th><th>Members</th></tr></thead><tbody>' +
+        rows.map((g) => '<tr data-sup-search="' + esc([g.name, ...(g.members || []).map((m) => m.name)].join(" ").toLowerCase()) + '"><td class="hs-chk-col"><input type="checkbox" class="hs-chk" data-sup-chk="' + esc(g.id) + '"></td><td><strong style="color:#0b72b9;">' + esc(g.name) + "</strong></td><td>" + esc((g.members || []).map((m) => m.name).join(", ") || "--") + "</td></tr>").join("") +
         "</tbody></table></div>"
-      : '<div class="ios-card">' + iosEmpty(emptyMsg[0], emptyMsg[1]) + "</div>";
+      : '<div class="hs-table-wrap">' + iosEmpty(emptyMsg[0], emptyMsg[1]) + "</div>";
   } else {
     body = rows.length
-      ? '<div class="ios-table-wrap ios-inv-table"><table><thead><tr><th>Name</th><th>Type</th><th class="num">You owe</th><th class="num">They owe</th><th></th></tr></thead><tbody>' +
+      ? '<div class="hs-table-wrap"><table><thead><tr><th class="hs-chk-col"><input type="checkbox" class="hs-chk" id="supSelectAll"></th><th>Name</th><th>Type</th><th class="num">You owe</th><th class="num">They owe</th><th></th></tr></thead><tbody>' +
         rows.map((r) => {
           const n = String(r.name || "").toLowerCase();
           const y = youOwe.get(n) || 0;
@@ -674,16 +702,27 @@ async function renderSuppliersPurchases(client) {
           const act = tab === "archived"
             ? '<button type="button" class="btn small" data-archive-contact="' + r.id + '" data-archived="0">Restore</button>'
             : '<button type="button" class="btn small" data-archive-contact="' + r.id + '" data-archived="1">Archive</button>';
-          return "<tr><td><strong>" + esc(r.name) + "</strong></td><td>" + esc(r.type || "—") + '</td><td class="num">' +
-            (y ? moneyText(currency, y) : "—") + '</td><td class="num">' + (t ? moneyText(currency, t) : "—") + "</td><td>" + act + "</td></tr>";
+          return '<tr data-sup-search="' + esc([r.name, r.type].join(" ").toLowerCase()) + '"><td class="hs-chk-col"><input type="checkbox" class="hs-chk" data-sup-chk="' + esc(r.id) + '"></td><td><strong style="color:#0b72b9;">' + esc(r.name) + "</strong></td><td>" + esc(r.type || "--") + '</td><td class="num">' +
+            (y ? moneyText(currency, y) : "--") + '</td><td class="num">' + (t ? moneyText(currency, t) : "--") + '</td><td class="hs-acts-col">' + act + "</td></tr>";
         }).join("") + "</tbody></table></div>"
-      : '<div class="ios-card">' + iosEmpty(emptyMsg[0], emptyMsg[1], tab === "archived" || tab === "groups" || tab === "smart" ? "" : '<button type="button" class="btn primary" data-crud="add-contact" data-type="supplier">Add contact</button>') + "</div>";
+      : '<div class="hs-table-wrap">' + iosEmpty(emptyMsg[0], emptyMsg[1], tab === "archived" || tab === "groups" || tab === "smart" ? "" : '<button type="button" class="btn primary" data-crud="add-contact" data-type="supplier">+ New</button>') + "</div>";
   }
+  const supHead = '<div class="hs-head"><h1>Suppliers</h1><div class="hs-head-actions">' + (tab === "archived" || tab === "groups" || tab === "smart" ? "" : '<button type="button" class="btn primary" data-crud="add-contact" data-type="supplier">+ New</button>') + '</div></div>';
+  const supToolbar =
+    '<div class="hs-toolbar">' +
+      '<span class="muted" style="font-size:13px;">' + rows.length + ' items</span>' +
+      '<div class="hs-toolbar-right"><label class="hs-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="supSearch" type="search" placeholder="Search ( / )" autocomplete="off"></label></div>' +
+    '</div>';
   document.getElementById("main").innerHTML = iosPurchasesShell(
-    iosCrumb([{ label: "Purchases overview", jump: "purchases_overview" }, { label: "Suppliers" }]) +
-    iosTitle("Suppliers", null, tab === "archived" || tab === "groups" || tab === "smart" ? "" : '<button type="button" class="btn primary" data-crud="add-contact" data-type="supplier">Add contact</button>') +
-    seg + body
+    '<div class="hs-page">' + supHead + seg + supToolbar + body + '</div>'
   );
+  document.getElementById("supSelectAll")?.addEventListener("change", (ev) => {
+    document.querySelectorAll("#main [data-sup-chk]").forEach((cb) => { cb.checked = ev.target.checked; });
+  });
+  document.getElementById("supSearch")?.addEventListener("input", (ev) => {
+    const q = ev.target.value.trim().toLowerCase();
+    document.querySelectorAll("[data-sup-search]").forEach((row) => { row.hidden = q && !row.getAttribute("data-sup-search").includes(q); });
+  });
   document.querySelectorAll("#main [data-supplier-tab]").forEach((b) => {
     b.addEventListener("click", () => {
       __jbSupplierTab = b.getAttribute("data-supplier-tab") || "suppliers";

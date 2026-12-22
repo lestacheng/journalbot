@@ -11,6 +11,7 @@ export const DOC_CATEGORIES = [
   { id: "05_PAYROLL", label: "05_PAYROLL — Payroll, IR56B & MPF", label_tc: "05_PAYROLL — 薪酬、IR56B 報稅表及強積金" },
   { id: "06_FIXED_ASSET", label: "06_FIXED_ASSET — Capital Expenditure & Fixed Assets", label_tc: "06_FIXED_ASSET — 資本性支出及固定資產單據" },
   { id: "07_PRIOR_YEAR", label: "07_PRIOR_YEAR — Prior-Year Audit, FS & Tax Computations", label_tc: "07_PRIOR_YEAR — 上年度審計報告、財務報表及利得稅計算表" },
+  { id: "08_PERSONAL", label: "08_PERSONAL — Personal Docs (Director/Shareholder KYC & Confirmations)", label_tc: "08_PERSONAL — 董事/股東個人文件（身份證明、住址證明、確認書）" },
 ];
 
 export const VALID_DOC_CATEGORIES = new Set(["", ...DOC_CATEGORIES.map((c) => c.id)]);
@@ -109,6 +110,13 @@ export const DEFAULT_DOC_PROMPTS = {
     "Cite exact source filename and page for every figure. Flag missing prior-year IRD assessment notices, unverified exempt interest certificates, or wording discrepancies in exceptions.",
     "If Taxation for the year is $0 / nil (e.g. covered by tax losses), explicitly state that no tax provision journal is required (suggested_record.lines can be empty).",
   ].join("\n"),
+
+  "08_PERSONAL": [
+    "You are a Hong Kong CPA audit senior reviewing a Personal Document (Director/Shareholder HKID, Passport, Proof of Residential Address, KYC/AML form, or Director's Confirmation).",
+    "Extract: person full name (English & Chinese if shown), role (Director / Shareholder / Beneficial Owner), document type, issue/expiry date, and residential address (mask sensitive ID digits in summaries).",
+    "Verify the person matches the company's Register of Directors/Shareholders and flag expired passports/address proofs (>3 months old) in exceptions.",
+    "No accounting journal entry is needed; leave suggested_record.lines empty.",
+  ].join("\n"),
 };
 
 export const DEFAULT_DOC_PROMPTS_TC = {
@@ -172,6 +180,13 @@ export const DEFAULT_DOC_PROMPTS_TC = {
     "強制自我驗算：核對「承前稅務虧損 + 應評稅利潤/(經調整虧損) == 結轉稅務虧損」，並檢查兩級制利得稅率（首 200 萬 8.25%）。",
     "每項數字必須註明來源檔名及頁碼。如欠缺稅務局評稅通知書、銀行豁免利息證明或字眼分歧，必須列入異常清單。",
     "如本年度應繳利得稅為 $0 / 無（例如由承前虧損全數抵銷），請明確註明無需入賬利得稅撥備（suggested_record.lines 可留空）。",
+  ].join("\n"),
+
+  "08_PERSONAL": [
+    "你是一名香港執業會計師事務所的審計主任，現正審閱董事或股東個人文件（香港身份證、護照、住址證明、KYC/AML 表格或董事確認書）。",
+    "請抽取：人士中英文全名、身份（董事 / 股東 / 實益擁有人）、文件類型、簽發/到期日及住址（摘要中請適當遮蓋敏感證件號碼）。",
+    "核對該人士是否與公司董事/股東名冊一致，如護照已過期或住址證明超過 3 個月，請列入異常清單。",
+    "一般無需作會計分錄；suggested_record.lines 留空即可。",
   ].join("\n"),
 };
 

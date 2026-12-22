@@ -60,20 +60,20 @@
     return '<nav class="ios-crumb" aria-label="Breadcrumb">' + root + '<span class="sep">›</span><span>' + ctEsc(title) + "</span></nav>";
   }
   function ctShell(title, body, actionsHtml) {
-    const titleActions = actionsHtml
-      ? (typeof iosTitle === "function"
-          ? iosTitle(title, null, '<div class="ios-actions ios-inv-title-actions">' + actionsHtml + "</div>")
-          : '<div class="ios-title-row"><div><h1>' + ctEsc(title) + '</h1></div><div class="ios-actions ios-inv-title-actions">' + actionsHtml + "</div></div>")
-      : (typeof iosTitle === "function" ? iosTitle(title, null, "") : '<div class="ios-title-row"><div><h1>' + ctEsc(title) + "</h1></div></div>");
-    return '<div class="ios-sales ios-contacts">' + ctCrumb(title) + titleActions + body + "</div>";
+    return '<div class="ios-sales ios-contacts"><div class="hs-page">' +
+      '<div class="hs-head"><h1>' + ctEsc(title) + '</h1>' +
+      (actionsHtml ? '<div class="hs-head-actions">' + actionsHtml + '</div>' : '') +
+      '</div>' + body + '</div></div>';
   }
   function ctFilters(page, selectsHtml, placeholder, shown, total) {
     const q = __ctSearch[page] || "";
-    return '<div class="ios-inv-filters">' + (selectsHtml || "") +
-      (placeholder ? '<label class="ios-inv-search">' + SEARCH_ICON +
-        '<input type="search" data-ct-search="' + page + '" aria-label="' + ctEsc(placeholder) + '" placeholder="' + ctEsc(placeholder) + '" autocomplete="off" value="' + ctEsc(q) + '"></label>' : "") +
-      (q && shown != null ? '<span class="ios-inv-result">' + shown + " of " + total + " shown</span>" : "") +
-      "</div>";
+    const left = selectsHtml || (total != null ? '<span class="muted" style="font-size:13px;">' + total + ' items</span>' : '');
+    return '<div class="hs-toolbar">' + left +
+      '<div class="hs-toolbar-right">' +
+        (q && shown != null ? '<span class="muted" style="font-size:12.5px;">' + shown + " of " + total + " shown</span>" : "") +
+        (placeholder ? '<label class="hs-search">' + SEARCH_ICON +
+          '<input type="search" data-ct-search="' + page + '" aria-label="' + ctEsc(placeholder) + '" placeholder="Search ( / )" autocomplete="off" value="' + ctEsc(q) + '"></label>' : "") +
+      '</div></div>';
   }
   function ctMatches(parts, q) {
     q = String(q || "").trim().toLowerCase();
@@ -104,8 +104,8 @@
     }).map((x) => x[0]);
   }
   function ctEmpty(title, detail, actionHtml) {
-    if (typeof iosEmpty === "function") return '<div class="ios-card">' + iosEmpty(title, detail, actionHtml || "") + "</div>";
-    return '<div class="ios-card"><div class="ios-empty"><strong>' + ctEsc(title) + "</strong><p>" + ctEsc(detail) + "</p>" + (actionHtml || "") + "</div></div>";
+    if (typeof iosEmpty === "function") return '<div class="hs-table-wrap">' + iosEmpty(title, detail, actionHtml || "") + "</div>";
+    return '<div class="hs-table-wrap"><div class="ios-empty"><strong>' + ctEsc(title) + "</strong><p>" + ctEsc(detail) + "</p>" + (actionHtml || "") + "</div></div>";
   }
   function ctBadge(text, cls) {
     return '<span class="ios-badge' + (cls ? " " + cls : "") + '">' + ctEsc(text) + "</span>";
@@ -358,31 +358,31 @@
       return String(r.name || "");
     });
     const defaultType = mode === "supplier" ? "supplier" : "customer";
-    const titleActs = mode === "archived" ? "" : mode === "customer"
-      ? '<div class="ios-popover ios-inv-new"><button type="button" class="btn" id="ctCustomerMoreBtn" aria-label="More customer actions" aria-haspopup="menu" aria-expanded="false">⋮</button>' +
-        '<div class="ios-popover-menu" id="ctCustomerMoreMenu" role="menu" hidden>' +
-        '<button type="button" role="menuitem" data-ct-act="add-to-group" ' + (__ctSelected.size ? "" : "disabled ") + '>Add to group</button>' +
-        '<button type="button" role="menuitem" data-ct-act="merge-selected" ' + (__ctSelected.size === 1 ? "" : "disabled ") + '>Merge</button></div></div>' +
-        '<button type="button" class="btn primary" data-ct-act="new" data-type="customer">New contact</button>'
-      : '<button type="button" class="btn primary" data-ct-act="new" data-type="' + defaultType + '">New contact</button>';
+    const titleActs = mode === "archived" ? "" :
+      '<div class="ios-popover ios-inv-new"><button type="button" class="hs-circle-btn" id="ctCustomerMoreBtn" aria-label="More contact actions" aria-haspopup="menu" aria-expanded="false">⋮</button>' +
+      '<div class="ios-popover-menu" id="ctCustomerMoreMenu" role="menu" hidden>' +
+      '<button type="button" role="menuitem" data-ct-act="add-to-group" ' + (__ctSelected.size ? "" : "disabled ") + '>Add to group</button>' +
+      '<button type="button" role="menuitem" data-ct-act="merge-selected" ' + (__ctSelected.size === 1 ? "" : "disabled ") + '>Merge</button></div></div>' +
+      '<button type="button" class="btn primary" data-ct-act="new" data-type="' + defaultType + '">+ New</button>';
     const filters = ctFilters(page, "", "Search name, email, phone or account number", list.length, total);
     let body;
     if (!total) {
       body = ctEmpty(
         mode === "customer" ? "No customers yet" : mode === "supplier" ? "No suppliers yet" : mode === "archived" ? "No archived contacts" : "No contacts yet",
         mode === "archived" ? "Archived contacts appear here and can be restored." : "Add a contact to use on invoices, bills and quotes.",
-        mode === "archived" ? "" : '<button type="button" class="btn primary" data-ct-act="new" data-type="' + defaultType + '">New contact</button>'
+        mode === "archived" ? "" : '<button type="button" class="btn primary" data-ct-act="new" data-type="' + defaultType + '">+ New</button>'
       );
     } else if (q && !list.length) {
       body = ctEmpty("No contacts match your search", "Try a different name, email or phone, or clear the search.");
     } else {
-      const head = ctSortHead(page, [
-        ["", "", false],
-        ["name", "Contact", false],
-        ["you_owe", "You owe", true],
-        ["they_owe", "They owe", true],
-        ["", "", false],
-      ]);
+      const allChecked = list.length > 0 && list.every((r) => __ctSelected.has(String(r.id)));
+      const head = '<th class="hs-chk-col"><input type="checkbox" class="hs-chk" id="ctSelectAll" aria-label="Select all contacts"' + (allChecked ? ' checked' : '') + '></th>' +
+        ctSortHead(page, [
+          ["name", "Contact", false],
+          ["you_owe", "You owe", true],
+          ["they_owe", "They owe", true],
+          ["", "", false],
+        ]);
       const rowsHtml = list.map((r) => {
         const checked = __ctSelected.has(String(r.id)) ? " checked" : "";
         const overdue = Number(r.overdue || 0) > 0 ? '<div class="ct-overdue">' + ctBadge("Overdue " + ctMoneyText(r.overdue, client), "overdue") + "</div>" : "";
@@ -395,19 +395,21 @@
           acts += '<button type="button" class="btn small" data-ct-act="archive" data-id="' + r.id + '">Archive</button>';
         }
         acts += "</div>";
-        return '<tr><td><input type="checkbox" data-ct-check="' + r.id + '"' + checked + ' aria-label="Select ' + ctEsc(r.name) + '"></td>' +
+        return '<tr><td class="hs-chk-col"><input type="checkbox" class="hs-chk" data-ct-check="' + r.id + '"' + checked + ' aria-label="Select ' + ctEsc(r.name) + '"></td>' +
           "<td>" + ctContactCell(r) + "</td>" +
-          '<td class="num">' + (Number(r.you_owe || 0) ? ctMoneyText(r.you_owe, client) : "—") + "</td>" +
-          '<td class="num">' + (Number(r.they_owe || 0) ? ctMoneyText(r.they_owe, client) : "—") + overdue + "</td>" +
-          "<td>" + acts + "</td></tr>";
+          '<td class="num">' + (Number(r.you_owe || 0) ? ctMoneyText(r.you_owe, client) : "--") + "</td>" +
+          '<td class="num">' + (Number(r.they_owe || 0) ? ctMoneyText(r.they_owe, client) : "--") + overdue + "</td>" +
+          '<td class="hs-acts-col">' + acts + "</td></tr>";
       }).join("");
-      body = '<div class="ios-table-wrap ios-inv-table"><table><thead><tr>' + head + "</tr></thead><tbody>" + rowsHtml + "</tbody></table></div>";
+      body = '<div class="hs-table-wrap"><table><thead><tr>' + head + "</tr></thead><tbody>" + rowsHtml + "</tbody></table></div>";
     }
-    const customerActionsRow = mode === "customer"
-      ? '<div class="invoice-tabs-actions-row"><span></span><div class="ios-actions ios-inv-title-actions">' + titleActs + '</div></div>'
-      : "";
-    document.getElementById("main").innerHTML = ctShell(title, customerActionsRow + filters + body, mode === "customer" ? "" : titleActs);
+    document.getElementById("main").innerHTML = ctShell(title, filters + body, titleActs);
     wireContactsCommon(page);
+    document.getElementById("ctSelectAll")?.addEventListener("change", (ev) => {
+      const on = ev.target.checked;
+      list.forEach((r) => { if (on) __ctSelected.add(String(r.id)); else __ctSelected.delete(String(r.id)); });
+      document.querySelectorAll("#main [data-ct-check]").forEach((cb) => { cb.checked = on; });
+    });
     const customerMoreBtn = document.getElementById("ctCustomerMoreBtn");
     customerMoreBtn?.addEventListener("click", (ev) => {
       ev.stopPropagation();
@@ -423,7 +425,7 @@
     const q = __ctSearch.contact_groups || "";
     let list = (groups || []).filter((g) => ctMatches([g.name, ...(g.members || []).map((m) => m.name)], q));
     list = ctSortRows("contact_groups", list, (g, k) => k === "members" ? (g.members || []).length : String(g.name || ""));
-    const titleActs = '<button type="button" class="btn primary" data-crud="new-group">New group</button>';
+    const titleActs = '<button type="button" class="btn primary" data-crud="new-group">+ New</button>';
     const filters = ctFilters("contact_groups", "", "Search groups or members", list.length, (groups || []).length);
     let body;
     if (!(groups || []).length) {
@@ -431,10 +433,10 @@
     } else {
       const head = ctSortHead("contact_groups", [["name", "Group", false], ["members", "Members", false], ["", "", false]]);
       const rowsHtml = list.map((g) => {
-        const members = (g.members || []).map((m) => m.name).join(", ") || "—";
-        return "<tr><td><strong>" + ctEsc(g.name) + "</strong></td><td>" + ctEsc(members) + '</td><td class="num">' + (g.members || []).length + "</td></tr>";
+        const members = (g.members || []).map((m) => m.name).join(", ") || "--";
+        return "<tr><td><strong style=\"color:#0b72b9;\">" + ctEsc(g.name) + "</strong></td><td>" + ctEsc(members) + '</td><td class="num">' + (g.members || []).length + "</td></tr>";
       }).join("");
-      body = '<div class="ios-table-wrap ios-inv-table"><table><thead><tr>' + head + "</tr></thead><tbody>" + rowsHtml + "</tbody></table></div>";
+      body = '<div class="hs-table-wrap"><table><thead><tr>' + head + "</tr></thead><tbody>" + rowsHtml + "</tbody></table></div>";
     }
     document.getElementById("main").innerHTML = ctShell("Groups", filters + body, titleActs);
     wireContactsCommon("contact_groups");

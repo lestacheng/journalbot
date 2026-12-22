@@ -7,9 +7,10 @@
   s.id = "jb-reporting-ios-style";
   s.textContent = [
     ".ios-reporting{max-width:1180px;margin:0 auto;padding:12px 20px 48px;font-family:-apple-system,BlinkMacSystemFont,\"SF Pro Text\",\"SF Pro Display\",\"Segoe UI\",system-ui,sans-serif}",
-    ".ios-reporting .rpt-tabs{display:flex;flex-wrap:wrap;gap:2px;align-items:center;padding:3px;background:color-mix(in srgb,var(--ink) 6%,var(--card));border-radius:12px;margin:0 0 16px}",
-    ".ios-reporting .rpt-tabs button{border:0;background:transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:600;padding:8px 12px;border-radius:10px;cursor:pointer}",
-    ".ios-reporting .rpt-tabs button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}",
+    ".ios-reporting .rpt-tabs{display:inline-flex;flex-wrap:nowrap;gap:4px;align-items:center;width:fit-content;max-width:100%;padding:4px;background:#f1f3f5;border-radius:12px;margin:0 0 14px;overflow-x:auto;scrollbar-width:none}",
+    ".ios-reporting .rpt-tabs button{border:0;background:transparent;color:#6b7280;font:inherit;font-size:13.5px;font-weight:600;padding:8px 16px;border-radius:9px;cursor:pointer;white-space:nowrap}",
+    ".ios-reporting .rpt-tabs button:hover{color:#1f2937}",
+    ".ios-reporting .rpt-tabs button.on{background:#ffffff;color:#1f2937;box-shadow:0 1px 3px rgba(15,23,42,.08)}",
     ".ios-reporting .rpt-search-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:0 0 16px}",
     ".ios-reporting .rpt-search{position:relative;flex:1 1 240px;max-width:360px}",
     ".ios-reporting .rpt-search input{width:100%;min-height:40px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;padding:8px 12px 8px 36px}",
@@ -153,7 +154,6 @@ const JB_REPORT_GROUPS = [
     ["depreciation_schedule", "Depreciation Schedule", "Estimated depreciation from the fixed asset register.", "computed"],
     ["disposal_schedule", "Disposal Schedule", "Fixed assets marked as disposed.", "computed"],
     ["fixed_asset_reconciliation", "Fixed Asset Reconciliation", "Fixed asset register compared with asset account balances.", "computed"],
-    ["hk_statpack", "HKSAR Statutory & BIR51 Pack", "Draft SME-FRS comparative financial statements, Directors' & Auditor's Report, and IRD BIR51 Profits Tax Computation.", "pack"],
     ["management_report", "Management Report", "Pack of common management reports.", "pack"],
     ["movements_in_equity", "Movements in Equity", "Opening equity, profit and closing equity.", "computed"],
     ["pl", "Profit and Loss", "Income and expenses for a period.", "computed"],
@@ -697,21 +697,11 @@ function jbRptBarChart(series, opts) {
 })();
 
 function jbRptReportingMenuHtml() {
-  const favs = jbRptFavs().map((id) => {
-    const m = jbRptMeta(id);
-    return m ? [id, m[1]] : null;
-  }).filter(Boolean);
   const parts = [];
   parts.push('<button type="button" data-tab="reports_home"' + (tab === "reports_home" ? ' class="on"' : "") + ">All reports</button>");
-  parts.push('<button type="button" data-tab="hk_statpack"' + (tab === "hk_statpack" ? ' class="on"' : "") + ">HKSAR Statutory &amp; BIR51 Pack</button>");
   parts.push('<span class="dd-group">Analytics</span>');
   for (const [id, label] of JB_ANALYTICS_MENU) {
     parts.push('<button type="button" data-tab="' + id + '"' + (tab === id ? ' class="on"' : "") + ">" + esc(label) + "</button>");
-  }
-  parts.push('<span class="dd-group">Favourite reports</span>');
-  if (!favs.length) parts.push('<button type="button" disabled>No favourites yet</button>');
-  for (const [id, label] of favs) {
-    parts.push('<button type="button" data-tab="' + id + '"' + (tab === id ? ' class="on"' : "") + "><span class=\"dd-fav\">★</span>" + esc(label) + "</button>");
   }
   parts.push('<button type="button" data-tab="short_cash"' + (tab === "short_cash" ? ' class="on"' : "") + ">Short-term cash flow</button>");
   parts.push('<button type="button" data-tab="business_snapshot"' + (tab === "business_snapshot" ? ' class="on"' : "") + ">Business snapshot</button>");
@@ -721,7 +711,7 @@ function jbRptReportingMenuHtml() {
 renderTopnav = function renderTopnav() {
   const nav = document.getElementById("topnav");
   if (!nav || typeof sections === "undefined") return;
-  const mainIds = ["home", "sales", "purchases", "reporting", "accounting", "tax", "files", "contacts", "projects", "clients", "chat"];
+  const mainIds = ["home", "sales", "purchases", "reporting", "accounting", "tax", "audit", "files", "contacts", "projects", "clients", "chat"];
   nav.innerHTML = sections.filter((s) => mainIds.includes(s.id)).map((section) => {
     const on = activeSection === section.id ? " on" : "";
     let ddInner;
@@ -744,15 +734,17 @@ renderTopnav = function renderTopnav() {
       }).join("");
     }
     const dd = section.directTab ? "" : '<div class="topnav-dd">' + ddInner + "</div>";
-    return '<div class="topnav-item' + (expandedSection === section.id ? ' open' : '') + '" data-section="' + section.id + '"><button type="button" class="topnav-btn' + on + '" data-section-btn="' + section.id + '">' + esc(section.label || section.id) + "</button>" + dd + "</div>";
+    const grpCls = section.directTab ? " is-direct" : " is-group";
+    return '<div class="topnav-item' + (expandedSection === section.id ? ' open' : '') + '" data-section="' + section.id + '"><button type="button" class="topnav-btn' + grpCls + on + '" data-section-btn="' + section.id + '">' + esc(section.label || section.id) + "</button>" + dd + "</div>";
   }).join("");
   const paths = {
-    home:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+    home:'<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"/>',
     sales:'<path d="M4 7h16l-1 13H5L4 7zM9 7V5a3 3 0 0 1 6 0v2"/>',
     purchases:'<path d="M3 4h2l2 11h10l3-8H6M8 20h.01M17 20h.01"/>',
     reporting:'<path d="M4 20V4M4 20h16M8 16l4-5 3 2 5-7"/>',
     accounting:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h5"/>',
     tax:'<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>',
+    audit:'<path d="M12 3 4 6v5c0 5 3 8 8 10 5-2 8-5 8-10V6z"/><path d="m9 12 2 2 4-4"/>',
     files:'<path d="M3 6h7l2 2h9v11H3z"/>',
     contacts:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5"/>',
     projects:'<rect x="3" y="6" width="18" height="14" rx="2"/><path d="M8 6V4h8v2M3 11h18M10 11v2h4v-2"/>',
@@ -761,20 +753,52 @@ renderTopnav = function renderTopnav() {
     file:'<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6"/>',
     folder:'<path d="M3 6h7l2 2h9v11H3z"/>',
     money:'<circle cx="12" cy="12" r="9"/><path d="M12 7v10M15 9c-1-2-6-2-6 1s6 1 6 4-5 3-6 1"/>',
+    bank:'<path d="M3 10h18M5 10v8M9 10v8M15 10v8M19 10v8M2 18h20M12 3 2 8v2h20V8z"/>',
     clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
     chart:'<path d="M4 20V4M4 20h16M8 16v-4M12 16V8M16 16v-6"/>',
+    tag:'<path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1.2"/>',
+    doccheck:'<path d="M6 3h8l4 4v14H6zM14 3v5h4"/><path d="m9 14 2 2 4-4"/>',
     settings:'<circle cx="12" cy="12" r="3"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/>'
   };
-  const iconForTab = (id) => /contact|customer|supplier|client|staff/.test(id) ? 'contacts' : /file|document/.test(id) ? 'folder' : /bank|payment|money|bill|invoice|credit|tax/.test(id) ? 'money' : /time|repeating/.test(id) ? 'clock' : /report|ledger|balance|profit|cash|journal|snapshot/.test(id) ? 'chart' : /setting|rule/.test(id) ? 'settings' : /project/.test(id) ? 'projects' : 'file';
-  nav.querySelectorAll('[data-section-btn]').forEach((button) => {
-    const id = button.dataset.sectionBtn || button.dataset.tab || '';
-    const key = button.dataset.sectionBtn ? id : iconForTab(id);
-    const label = button.textContent.trim();
+  const iconForTab = (id) =>
+    /bank/.test(id) ? 'bank' :
+    /audit_report|statpack|pbc|statutory/.test(id) ? 'doccheck' :
+    /audit_personal|contact|customer|supplier|client|staff/.test(id) ? 'contacts' :
+    /product|item|quote|purchase_order/.test(id) ? 'tag' :
+    /file|document/.test(id) ? 'folder' :
+    /loan|payment|money|bill|invoice|credit|tax|prior/.test(id) ? 'money' :
+    /time|repeating/.test(id) ? 'clock' :
+    /report|ledger|balance|profit|cash|journal|snapshot|overview|dashboard|trial/.test(id) ? 'chart' :
+    /setting|rule/.test(id) ? 'settings' :
+    /project/.test(id) ? 'projects' : 'file';
+  const makeSvg = (cls, inner) => {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true'); svg.classList.add('nav-icon');
-    svg.innerHTML = paths[key] || paths.file;
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.classList.add(cls);
+    svg.innerHTML = inner;
+    return svg;
+  };
+  nav.querySelectorAll('[data-section-btn]').forEach((button) => {
+    const id = button.dataset.sectionBtn || '';
+    const label = button.textContent.trim();
+    const iconSvg = makeSvg('nav-icon', paths[id] || paths.file);
     const text = document.createElement('span'); text.className = 'nav-label'; text.textContent = label;
-    button.replaceChildren(svg, text); button.title = label; button.setAttribute('aria-label', label);
+    if (button.classList.contains('is-group')) {
+      const chev = makeSvg('nav-chevron', '<path d="m6 9 6 6 6-6"/>');
+      button.replaceChildren(chev, iconSvg, text);
+    } else {
+      button.replaceChildren(iconSvg, text);
+    }
+    button.title = label; button.setAttribute('aria-label', label);
+  });
+  nav.querySelectorAll('.topnav-dd [data-tab]').forEach((button) => {
+    const id = button.dataset.tab || '';
+    const label = button.textContent.trim();
+    const iconSvg = makeSvg('nav-icon', paths[iconForTab(id)] || paths.file);
+    const text = document.createElement('span'); text.className = 'nav-label'; text.textContent = label;
+    button.replaceChildren(iconSvg, text);
+    button.title = label;
   });
 };
 
@@ -799,28 +823,20 @@ async function renderReportsHomeJb() {
   const tabBar = '<div class="rpt-tabs" role="tablist">' + tabs.map(([id, label]) =>
     '<button type="button" data-rpt-home-tab="' + id + '" class="' + (__jbRptHomeTab === id ? "on" : "") + '">' + esc(label) + "</button>"
   ).join("") + "</div>";
-  const searchRow = '<div class="rpt-search-row"><div class="rpt-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="rptFind" type="search" placeholder="Find a report" value="' + esc(__jbRptSearch) + '" /></div>' +
-    (__jbRptHomeTab === "home" ? '<label class="rpt-toggle"><input type="checkbox" id="rptShowDesc"' + (__jbRptShowDesc ? " checked" : "") + " /> Show descriptions</label>" : "") + "</div>";
+  const searchRow = '<div class="hs-toolbar">' +
+    (__jbRptHomeTab === "home" ? '<label class="rpt-toggle"><input type="checkbox" id="rptShowDesc"' + (__jbRptShowDesc ? " checked" : "") + " /> Show descriptions</label>" : '<span></span>') +
+    '<div class="hs-toolbar-right"><label class="hs-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="rptFind" type="search" placeholder="Find a report" autocomplete="off" value="' + esc(__jbRptSearch) + '" /></label></div></div>';
 
   let body = "";
   if (__jbRptHomeTab === "home") {
     const q = (__jbRptSearch || "").trim().toLowerCase();
     const collapsed = jbRptCollapsed();
-    const jumpTargets = [["Favourites", "Favourites"]].concat(JB_REPORT_GROUPS.map(([g]) => [g, g]));
+    const jumpTargets = JB_REPORT_GROUPS.map(([g]) => [g, g]);
     const jump = '<div class="rpt-jump" role="navigation" aria-label="Report sections">' + jumpTargets.map(([id, label]) =>
       '<button type="button" data-rpt-jump-sec="' + esc(id) + '">' + esc(label) + "</button>"
     ).join("") + "</div>";
 
-    const favIds = jbRptFavs();
-    const favItems = favIds.map((id) => jbRptMeta(id)).filter(Boolean)
-      .filter((m) => !q || m[1].toLowerCase().includes(q) || (m[2] || "").toLowerCase().includes(q));
-    const favCollapsed = !!collapsed["Favourites"];
     body += jump;
-    body += '<div class="rpt-sec' + (favCollapsed ? " collapsed" : "") + '" id="rpt-sec-Favourites" data-rpt-sec="Favourites">' +
-      '<button type="button" class="rpt-sec-h" data-rpt-collapse="Favourites"><span class="chev">▾</span><strong>Favourites</strong></button>';
-    if (favItems.length) body += jbRptListColsHtml(favItems, "");
-    else body += '<div class="rpt-list-box" style="padding:14px 12px"><strong style="font-size:13px">No favourites yet</strong><div style="color:var(--muted);font-size:12px;margin-top:4px">Tap the star on any report to pin it here.</div></div>';
-    body += "</div>";
 
     for (const [group, items] of JB_REPORT_GROUPS) {
       const cols = jbRptListColsHtml(items, q);

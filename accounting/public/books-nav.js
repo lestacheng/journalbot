@@ -2,7 +2,7 @@
 function renderTopnav() {
   const nav = document.getElementById('topnav');
   if (!nav || typeof sections === 'undefined') return;
-  const mainIds = ['home','sales','purchases','reporting','accounting','tax','files','contacts','projects','clients','chat'];
+  const mainIds = ['home','sales','purchases','reporting','accounting','tax','audit','files','contacts','projects','clients','chat'];
   nav.innerHTML = sections.filter(s => mainIds.includes(s.id)).map((section) => {
     const on = activeSection === section.id ? ' on' : '';
     const tabs = (section.tabs || []).map(([id, label]) => {

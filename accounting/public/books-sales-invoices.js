@@ -12,7 +12,6 @@ const SALES_FORM_TABS = new Set(["new_invoice","new_credit_note","new_quote","ne
 const SALES_MENU_TABS = [
   ["sales_overview","Sales overview"],
   ["invoices","Invoices"],
-  ["online_payments","Online payments"],
   ["quotes","Quotes"],
   ["products","Products and services"],
   ["customers","Customers"],
@@ -20,6 +19,7 @@ const SALES_MENU_TABS = [
 ];
 let __jbInvStatus = "all";
 let __jbInvSearch = "";
+const __jbInvSelected = new Set();
 let __jbRepeatingSearch = "";
 let __jbRepeatingStatus = "all";
 let __jbCreditSearch = "";
@@ -46,7 +46,7 @@ let __jbQuoteStatus = "all";
 renderTopnav = function renderTopnav() {
   const nav = document.getElementById("topnav");
   if (!nav || typeof sections === "undefined") return;
-  const mainIds = ["home","sales","purchases","reporting","accounting","tax","files","contacts","projects","clients","chat"];
+  const mainIds = ["home","sales","purchases","reporting","accounting","tax","audit","files","contacts","projects","clients","chat"];
   nav.innerHTML = sections.filter((s) => mainIds.includes(s.id)).map((section) => {
     const on = activeSection === section.id ? " on" : "";
     // Sales dropdown standard menu: seven items only. Other sales pages stay registered
@@ -142,7 +142,6 @@ async function renderSalesOverview(client) {
     '<button type="button" class="btn" data-jump="invoice_settings" title="Invoice settings">Settings</button>';
   const quick = ['<button type="button" class="ios-list-btn" data-jump="new_invoice"><span>Create invoice</span><span class="chev">›</span></button>',
     '<button type="button" class="ios-list-btn" data-jump="new_repeating_invoice"><span>Create repeating invoice</span><span class="chev">›</span></button>',
-    '<button type="button" class="ios-list-btn" data-jump="online_payments"><span>Online payments</span><span class="chev">›</span></button>',
     '<button type="button" class="ios-list-btn" data-jump="invoices"><span>View all invoices</span><span class="chev">›</span></button>'].join("");
   const moneyIn = '<div class="widget-metrics"><div><strong>' + moneyText(currency, iosSum(dueThisWeek, "outstanding")) + '</strong><span>Due this week</span></div><div><strong>' + moneyText(currency, iosSum(dueNextWeek, "outstanding")) + '</strong><span>Due next week</span></div></div>' +
     miniBars(awaitPay.slice(0, 8).map((d) => Number(d.outstanding || 0))) +
@@ -151,7 +150,6 @@ async function renderSalesOverview(client) {
     ? '<div class="mini-list">' + topDebtors.map((c) => '<div class="mini-row" style="display:flex;justify-content:space-between;gap:8px;margin:6px 0"><span>' + esc(c.name || c.customer || "") + '</span><strong>' + moneyText(currency, c.total) + '</strong></div>').join("") + "</div>"
     : iosEmpty("No contacts have an outstanding amount", "When customers owe you, the largest balances show up here.");
   const billable = iosEmpty("No billable expenses to invoice", "Expenses marked billable will appear here when that workflow is available.");
-  const online = '<div class="widget-metrics"><div><strong>' + moneyText(currency, 0) + '</strong><span>Total balance</span></div><div><strong>' + moneyText(currency, 0) + '</strong><span>Available to pay out</span></div></div><p class="ios-note">No payment provider is connected. Record invoice payments manually against bank accounts.</p><p class="page-actions" style="margin-top:12px"><button type="button" class="btn" data-jump="online_payments">Online payments</button></p>';
   const quotesTiles = iosTiles([
     { label: "Draft", count: qDraft.length, total: iosSum(qDraft), currency, jump: "quotes" },
     { label: "Sent", count: qSent.length, total: iosSum(qSent), currency, jump: "quotes" },
@@ -171,7 +169,6 @@ async function renderSalesOverview(client) {
     iosCard("Money coming in", moneyIn) +
     iosCard("Customers owing the most", debtors) +
     iosCard("Billable expenses", billable) +
-    iosCard("Online payments", online) +
     "</div></div>" +
     '<div style="display:flex;justify-content:space-between;align-items:center;margin:22px 0 10px"><h2 style="margin:0;font-size:22px">Quotes</h2><button type="button" class="btn" data-jump="quotes">View all</button></div>' +
     quotesTiles +
@@ -247,12 +244,12 @@ function iosInvSortRows(rows, sort, today) {
 }
 
 function invoiceSectionTabs(active) {
-  return '<nav class="ios-invoice-tabs" aria-label="Invoice pages">' + [
+  return '<nav class="hs-seg-tabs" aria-label="Invoice pages">' + [
     ["invoices", "Invoice"], ["repeating_invoices", "Repeating invoice"], ["credit_notes_sales", "Credit note"],
-  ].map(([tabId, label]) => '<button type="button" class="ios-invoice-tab' + (active === tabId ? ' active' : '') + '" data-jump="' + tabId + '"' + (active === tabId ? ' aria-current="page"' : '') + '>' + label + '</button>').join('') + '</nav>';
+  ].map(([tabId, label]) => '<button type="button" class="hs-seg-tab' + (active === tabId ? ' active' : '') + '" data-jump="' + tabId + '"' + (active === tabId ? ' aria-current="page"' : '') + '>' + label + '</button>').join('') + '</nav>';
 }
 function invoiceCommonActions() {
-  return '<div class="ios-actions ios-inv-actions"><button type="button" class="btn" data-jump="statements">Send statements</button><button type="button" class="btn" data-jump="invoice_reminders">Invoice reminders</button><button type="button" class="btn" data-jump="online_payments">Online payments</button></div>';
+  return '<div class="ios-actions ios-inv-actions"><button type="button" class="btn" data-jump="statements">Send statements</button><button type="button" class="btn" data-jump="invoice_reminders">Invoice reminders</button></div>';
 }
 
 function invoiceListingToolbar(active, importAction, exportAction, newAction, extraMenuActions = "") {
@@ -706,65 +703,102 @@ async function renderInvoicesSales(client) {
   const draft = invoices.filter((d) => d.status === "draft");
   const awaitPay = awaitingPayment(invoices);
   const paid = invoices.filter((d) => d.status === "issued" && Number(d.outstanding || 0) <= 0);
+  const overdueList = overdueOf(invoices);
   let rows = invoices;
   if (status === "draft") rows = draft;
   else if (status === "awaiting_approval") rows = [];
   else if (status === "awaiting_payment") rows = awaitPay;
   else if (status === "paid") rows = paid;
-  else if (status === "overdue") rows = overdueOf(invoices);
-  const statusTotal = rows.length;
+  else if (status === "overdue") rows = overdueList;
   if (query) {
     rows = rows.filter((d) => iosInvMatchesSearch([d.number, d.customer, iosInvStatusLabel(d, today), d.status, d.date, d.due_date, d.reference], query));
   }
-  // Action row inside the Invoices page, above the filter row. Import and Export
-  // moved to the title row, before the New button.
-  const actions =
-    '<button type="button" class="btn" data-jump="statements">Send statements</button>' +
-    '<button type="button" class="btn" data-jump="invoice_reminders">Invoice reminders</button>' +
-    '<button type="button" class="btn" data-jump="online_payments">Online payments</button>';
   const statusOptions = [
-    { id: "all", label: "All", count: invoices.length },
-    { id: "draft", label: "Draft", count: draft.length },
-    { id: "awaiting_approval", label: "Awaiting approval", count: 0 },
-    { id: "awaiting_payment", label: "Awaiting payment", count: awaitPay.length },
-    { id: "paid", label: "Paid", count: paid.length },
+    { id: "all", label: "All (" + invoices.length + ")" },
+    { id: "draft", label: "Draft (" + draft.length + ")" },
+    { id: "awaiting_approval", label: "Awaiting approval (0)" },
+    { id: "awaiting_payment", label: "Awaiting payment (" + awaitPay.length + ")" },
+    { id: "paid", label: "Paid (" + paid.length + ")" },
+    { id: "overdue", label: "Overdue (" + overdueList.length + ")" },
   ];
-  if (status === "overdue") statusOptions.push({ id: "overdue", label: "Overdue", count: overdueOf(invoices).length });
-  const filters =
-    '<div class="ios-inv-filters">' +
-    '<label class="ios-inv-select"><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Status</span>' +
-    '<select id="invStatusFilter" aria-label="Filter invoices by status">' +
-    statusOptions.map((o) => '<option value="' + esc(o.id) + '"' + (o.id === status ? " selected" : "") + ">" + esc(o.label) + " (" + o.count + ")</option>").join("") +
-    '</select><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></label>' +
-    '<label class="ios-inv-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
-    '<input type="search" id="invSearch" aria-label="Search invoices" placeholder="Search number, contact or status" autocomplete="off" value="' + esc(__jbInvSearch || "") + '"></label>' +
-    (query ? '<span class="ios-inv-result">' + rows.length + " of " + statusTotal + " shown</span>" : "") +
-    "</div>";
+  const hasActiveFilter = status !== "all" || Boolean(query);
+  const toolbarHtml =
+    '<div class="hs-toolbar">' +
+      '<label class="hs-status-wrap">' +
+        '<select id="invStatusFilter" aria-label="Filter invoices by status">' +
+          statusOptions.map((o) => '<option value="' + esc(o.id) + '"' + (o.id === status ? ' selected' : '') + '>' + esc(o.label) + '</option>').join('') +
+        '</select>' +
+      '</label>' +
+      (hasActiveFilter ? '<button type="button" class="hs-filter-clear" id="invClearFilters">Clear</button>' : '') +
+      '<div class="hs-toolbar-right">' +
+        (hasActiveFilter ? '<span class="muted" style="font-size:12.5px;">' + rows.length + ' of ' + invoices.length + ' shown</span>' : '') +
+        '<label class="hs-search">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
+          '<input type="search" id="invSearch" aria-label="Search invoices" placeholder="Search ( / )" autocomplete="off" value="' + esc(__jbInvSearch || "") + '">' +
+        '</label>' +
+      '</div>' +
+    '</div>';
+  const filtersRowHtml = '';
+
   if (status !== "repeating" && __jbInvSort.key) rows = iosInvSortRows(rows, __jbInvSort, today);
+  const allChecked = rows.length > 0 && rows.every((d) => __jbInvSelected.has(d.number));
   let body;
-  if (query && !rows.length && statusTotal) {
-    body = '<div class="ios-card">' + iosEmpty("No invoices match your search", "Try a different number, contact or status, or clear the search.") + "</div>";
+  if (hasActiveFilter && !rows.length && invoices.length) {
+    body = '<div class="hs-table-wrap">' + iosEmpty("No invoices match your filters", "Try adjusting your status, customer, date range, or search query.", '<button type="button" class="btn" id="invClearEmpty">Clear filters</button>') + '</div>';
   } else if (!rows.length) {
-    body = '<div class="ios-card">' + iosEmpty(
+    body = '<div class="hs-table-wrap">' + iosEmpty(
       "There are no items to display",
       status === "all" ? "Create a new invoice to get paid for your work." : "Nothing in this status right now.",
       '<button type="button" class="btn primary" data-jump="new_invoice">+ New</button>'
-    ) + "</div>";
+    ) + '</div>';
   } else {
-    body = '<div class="ios-table-wrap ios-inv-table"><table><thead><tr>' + iosInvSortHead() + '<th></th></tr></thead><tbody>' +
+    body = '<div class="hs-table-wrap"><table><thead><tr>' +
+      '<th class="hs-chk-col"><input type="checkbox" class="hs-chk" id="invSelectAll" aria-label="Select all invoices"' + (allChecked ? ' checked' : '') + '></th>' +
+      iosInvSortHead() + '<th></th></tr></thead><tbody>' +
       rows.map((d) => {
         const overdue = d.status === "issued" && Number(d.outstanding) > 0 && d.due_date && d.due_date < today;
         const st = overdue ? "Overdue" : (d.status === "issued" && Number(d.outstanding) <= 0 ? "Paid" : d.status);
-        const acts = '<button type="button" class="btn small" data-record-files="invoice" data-record-id="' + esc(d.number) + '">Files</button><button type="button" class="btn small" data-record-history="invoice" data-record-id="' + esc(d.number) + '">History</button><button type="button" class="invoice-action-icon invoice-menu-toggle" data-invoice-menu="' + esc(d.number) + '" data-status="' + esc(d.status) + '" data-who="' + esc(d.customer || '') + '" data-amt="' + esc(d.outstanding || 0) + '" aria-label="Actions for ' + esc(d.number) + '" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg></button>';
-        return '<tr><td><button type="button" class="invoice-preview-link" data-invoice-preview="' + esc(d.number) + '">' + esc(d.number) + '</button></td><td>' + esc(d.customer || "—") + "</td><td>" + esc(d.date || "—") + "</td><td>" + esc(d.due_date || "—") + '</td><td><span class="ios-badge' + (overdue ? " overdue" : d.status === "draft" ? " draft" : "") + '">' + esc(st) + "</span></td>" +
-          '<td class="num">' + moneyText(d.currency || currency, d.total) + '</td><td class="num">' + (d.status === "issued" ? moneyText(d.currency || currency, d.outstanding) : "—") + "</td><td>" + acts + "</td></tr>";
-      }).join("") + "</tbody></table></div>";
+        const checked = __jbInvSelected.has(d.number);
+        const acts = '<button type="button" class="btn small" data-record-files="invoice" data-record-id="' + esc(d.number) + '">Files</button> <button type="button" class="btn small" data-record-history="invoice" data-record-id="' + esc(d.number) + '">History</button> <button type="button" class="invoice-action-icon invoice-menu-toggle" data-invoice-menu="' + esc(d.number) + '" data-status="' + esc(d.status) + '" data-who="' + esc(d.customer || '') + '" data-amt="' + esc(d.outstanding || 0) + '" aria-label="Actions for ' + esc(d.number) + '" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg></button>';
+        return '<tr>' +
+          '<td class="hs-chk-col"><input type="checkbox" class="hs-chk" data-inv-chk="' + esc(d.number) + '" aria-label="Select ' + esc(d.number) + '"' + (checked ? ' checked' : '') + '></td>' +
+          '<td><button type="button" class="invoice-preview-link" data-invoice-preview="' + esc(d.number) + '">' + esc(d.number) + '</button></td>' +
+          '<td>' + esc(d.customer || "--") + '</td>' +
+          '<td>' + esc(d.date || "--") + '</td>' +
+          '<td>' + esc(d.due_date || "--") + '</td>' +
+          '<td><span class="ios-badge' + (overdue ? " overdue" : d.status === "draft" ? " draft" : "") + '">' + esc(st) + '</span></td>' +
+          '<td class="num">' + moneyText(d.currency || currency, d.total) + '</td>' +
+          '<td class="num">' + (d.status === "issued" ? moneyText(d.currency || currency, d.outstanding) : "--") + '</td>' +
+          '<td class="hs-acts-col">' + acts + '</td></tr>';
+      }).join("") + '</tbody></table></div>';
   }
+  const headHtml =
+    '<div class="hs-head">' +
+      '<h1>Invoices</h1>' +
+      '<div class="hs-head-actions">' +
+        '<div class="ios-popover ios-inv-new">' +
+          '<button type="button" class="hs-circle-btn" data-invoice-more aria-haspopup="menu" aria-expanded="false" aria-label="More actions">⋮</button>' +
+          '<div class="ios-popover-menu" data-invoice-more-menu hidden>' +
+            '<button type="button" data-jump="import_invoices">Import</button>' +
+            '<button type="button" data-ios-export="invoices">Export</button>' +
+            '<button type="button" data-advances="invoice">Customer advances</button>' +
+            '<button type="button" data-jump="statements">Send statements</button>' +
+            '<button type="button" data-jump="invoice_reminders">Invoice reminders</button>' +
+          '</div>' +
+        '</div>' +
+        '<button type="button" class="btn primary" data-jump="new_invoice">+ New</button>' +
+      '</div>' +
+    '</div>';
+
   document.getElementById("main").innerHTML = '<div class="ios-sales">' +
-    iosCrumb([{ label: "Sales overview", jump: "sales_overview" }, { label: "Invoices" }]) +
-    iosTitle("Invoices", null, '') +
-    invoiceListingToolbar("invoices", '<button type="button" data-jump="import_invoices">Import</button>', '<button type="button" data-ios-export="invoices">Export</button>', 'data-jump="new_invoice"', '<button type="button" data-advances="invoice">Customer advances</button><button type="button" data-jump="statements">Send statements</button><button type="button" data-jump="invoice_reminders">Invoice reminders</button><button type="button" data-jump="online_payments">Online payments</button>') +
-    filters + body + "</div>";
+    '<div class="hs-page">' +
+      headHtml +
+      invoiceSectionTabs("invoices") +
+      toolbarHtml +
+      filtersRowHtml +
+      body +
+    '</div></div>';
+
   document.querySelectorAll("#main [data-inv-sort]").forEach((b) => {
     b.addEventListener("click", () => {
       const key = b.getAttribute("data-inv-sort");
@@ -776,6 +810,26 @@ async function renderInvoicesSales(client) {
   document.getElementById("invStatusFilter")?.addEventListener("change", (ev) => {
     __jbInvStatus = ev.target.value || "all";
     render();
+  });
+  const clearAll = () => {
+    __jbInvStatus = "all";
+    __jbInvSearch = "";
+    render();
+  };
+  document.getElementById("invClearFilters")?.addEventListener("click", clearAll);
+  document.getElementById("invClearEmpty")?.addEventListener("click", clearAll);
+  document.getElementById("invSelectAll")?.addEventListener("change", (ev) => {
+    const on = ev.target.checked;
+    rows.forEach((d) => { if (on) __jbInvSelected.add(d.number); else __jbInvSelected.delete(d.number); });
+    document.querySelectorAll("#main [data-inv-chk]").forEach((cb) => { cb.checked = on; });
+  });
+  document.querySelectorAll("#main [data-inv-chk]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      const num = cb.getAttribute("data-inv-chk");
+      if (cb.checked) __jbInvSelected.add(num); else __jbInvSelected.delete(num);
+      const selAll = document.getElementById("invSelectAll");
+      if (selAll) selAll.checked = rows.length > 0 && rows.every((d) => __jbInvSelected.has(d.number));
+    });
   });
   wireInvoiceListingToolbar();
   const searchEl = document.getElementById("invSearch");

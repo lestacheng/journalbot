@@ -32,7 +32,8 @@ import { buildClientQueryList, buildQueryListXlsx } from "./client-queries.mjs";
 import { BatchQueue, extractQuickAuditSummary } from "./batch-queue.mjs";
 import { getPayrollIr56b, savePayrollIr56b, parseEmployeesFromIr56bExtraction, IR56B_VISION_PROMPT, parseIr56bPageOutputs } from "./payroll-ir56b.mjs";
 import { getStatutoryDocs, saveStatutoryDocs, parseStatutoryFromOcrTexts } from "./statutory-docs.mjs";
-import { getOcrSettings, saveOcrSettings, extractDocumentTextSmart } from "./vision-ocr.mjs";
+import { buildDraftAuditReportPdf, resolveDraftReportModel } from "./audit-report-pdf.mjs";
+import { getOcrSettings, saveOcrSettings, extractDocumentTextSmart, callConnectedTextLlm } from "./vision-ocr.mjs";
 import { sendEmail, sendTestEmail } from "./mailer.mjs";
 
 async function runTesseractOcrAsync(imgPath) {
@@ -796,7 +797,7 @@ createServer(async (req, res) => {
       );
       if (existingDup) {
         const fn = String(existingDup.folder_name || "");
-        const guessBucket = /法定|statutory/i.test(fn) ? "statutory" : /銀行|bank/i.test(fn) ? "bank_cash" : /收入|revenue/i.test(fn) ? "revenue" : /上年度|prior/i.test(fn) ? "prior_audit_tax" : "expenses_payroll";
+        const guessBucket = /法定|statutory/i.test(fn) ? "statutory" : /貸款|loan/i.test(fn) ? "loans" : /個人|personal/i.test(fn) ? "personal_docs" : /銀行|bank/i.test(fn) ? "bank_cash" : /收入|revenue/i.test(fn) ? "revenue" : /上年度|prior/i.test(fn) ? "prior_audit_tax" : "expenses_payroll";
         return json(res, 200, {
           ok: true,
           duplicate: true,
@@ -818,20 +819,23 @@ createServer(async (req, res) => {
 
       const BUCKET_FOLDERS = {
         bank_cash: { folder: "02_銀行及現金 (Bank & Cash)", doc_cat: "02_BANKING" },
+        loans: { folder: "02b_銀行貸款 (Loans)", doc_cat: "02_LOAN" },
         revenue: { folder: "03_收入與應收 (Revenue)", doc_cat: "03_REVENUE" },
         expenses_payroll: { folder: "04_費用及薪酬 (Expenses & Payroll)", doc_cat: "04_EXPENSE" },
         prior_audit_tax: { folder: "05_上年度審計及報稅 (Prior Audit & Tax)", doc_cat: "07_PRIOR_YEAR" },
+        personal_docs: { folder: "06_個人文件 (Personal Docs)", doc_cat: "08_PERSONAL" },
         statutory: { folder: "01_法定公司文件 (Statutory)", doc_cat: "01_STATUTORY" },
       };
       const DOC_TO_BUCKET = {
         "01_STATUTORY": "statutory",
         "02_BANKING": "bank_cash",
-        "02_LOAN": "bank_cash",
+        "02_LOAN": "loans",
         "03_REVENUE": "revenue",
         "04_EXPENSE": "expenses_payroll",
         "05_PAYROLL": "expenses_payroll",
         "06_FIXED_ASSET": "expenses_payroll",
         "07_PRIOR_YEAR": "prior_audit_tax",
+        "08_PERSONAL": "personal_docs",
       };
 
       let bucketKey = forcedBucket && BUCKET_FOLDERS[forcedBucket] ? forcedBucket : "";
@@ -1322,10 +1326,65 @@ createServer(async (req, res) => {
       const body = JSON.parse(await readBody(req) || "{}");
       const client = await ledger.getClient(body.client);
       await assertClientAllowed(req, client.id);
-      const cur = await getStatutoryDocs(ledger, client.id);
-      const targetFiles = (cur.statutory_files || []).slice(0, 8);
+
+      let targetFiles = [];
+      if (body.file_id) {
+        const single = await ledger.db.get("SELECT id, name, mime FROM client_files WHERE id=? AND client_id=?", String(body.file_id), client.id);
+        if (!single) return json(res, 404, { error: "Uploaded file not found" });
+        targetFiles = [single];
+      } else {
+        const cur = await getStatutoryDocs(ledger, client.id);
+        targetFiles = (cur.statutory_files || []).slice(0, 8);
+      }
       if (!targetFiles.length) return json(res, 404, { error: "未找到已上載的 BR / CI / NAR1 法定公司文件，請先上載。" });
+
+      const STATUTORY_VISION_PROMPT = [
+        "You are a Hong Kong CPA Vision OCR extractor reading a Hong Kong statutory company document (Certificate of Incorporation CI, Business Registration Certificate BR, or Annual Return NAR1).",
+        body.doc_kind ? `Expected document type: ${String(body.doc_kind).toUpperCase()}.` : "",
+        "Carefully read ALL visible text in the image (both English and Traditional Chinese) and return STRICT JSON ONLY (no markdown fences, no commentary) with this exact schema (use empty string \"\" if not shown on this page, or empty array [] for directors/shareholders):",
+        "{",
+        '  "company_name_en": "",',
+        '  "company_name_tc": "",',
+        '  "cr_number": "",',
+        '  "incorporation_date": "YYYY-MM-DD",',
+        '  "br_number": "",',
+        '  "br_branch_no": "",',
+        '  "br_valid_from": "YYYY-MM-DD",',
+        '  "br_valid_to": "YYYY-MM-DD",',
+        '  "business_nature": "",',
+        '  "registered_office": "",',
+        '  "nar1_date": "YYYY-MM-DD",',
+        '  "company_secretary": "",',
+        '  "issued_shares": "",',
+        '  "paid_up_capital": "",',
+        '  "directors": [{ "name": "", "role": "Director", "appointed_date": "" }],',
+        '  "shareholders": [{ "name": "", "shares": "", "share_class": "Ordinary", "amount": "" }]',
+        "}",
+        "Rules:",
+        "- br_number must be the 8-digit BR number (without the -000 branch suffix); put the 3-digit branch suffix (e.g. 000) in br_branch_no.",
+        "- Convert all dates to YYYY-MM-DD if clearly legible.",
+        "- For CI: extract company_name_en, company_name_tc, cr_number (No. / 公司編號), incorporation_date.",
+        "- For BR: extract company_name_en, company_name_tc, br_number, br_branch_no, br_valid_from (Date of Commencement), br_valid_to (Date of Expiry), business_nature, registered_office (Address).",
+        "- For NAR1: extract nar1_date (Date of Return / Made up date), company_secretary, issued_shares, paid_up_capital, directors, shareholders, and registered_office if shown.",
+      ].filter(Boolean).join("\n");
+
+      const tryParseJson = (txt) => {
+        if (!txt) return null;
+        try {
+          const cleaned = String(txt).replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+          const a = cleaned.indexOf("{");
+          const b = cleaned.lastIndexOf("}");
+          return JSON.parse(a >= 0 && b > a ? cleaned.slice(a, b + 1) : cleaned);
+        } catch { return null; }
+      };
+
       const extracted = [];
+      const mergedVision = {};
+      const allDirectors = [];
+      const allShareholders = [];
+      let usedEngine = "";
+      const strKeys = ["company_name_en", "company_name_tc", "cr_number", "incorporation_date", "br_number", "br_branch_no", "br_valid_from", "br_valid_to", "business_nature", "registered_office", "nar1_date", "company_secretary", "issued_shares", "paid_up_capital"];
+
       for (const f of targetFiles) {
         const diskPath = join(fileDir, f.id);
         const ex = await extractDocumentTextSmart(ledger.db, {
@@ -1335,21 +1394,64 @@ createServer(async (req, res) => {
           maxPages: 6,
           forceVision: true,
           disableTesseract: true,
+          customPrompt: STATUTORY_VISION_PROMPT,
         });
-        extracted.push({
-          id: f.id,
-          name: f.name,
-          text: typeof ex === "string" ? ex : String(ex?.text || ""),
-          structured: typeof ex === "object" && ex?.structured ? ex.structured : null,
-        });
+        const text = typeof ex === "string" ? ex : String(ex?.text || "");
+        if (ex?.engine) usedEngine = ex.engine;
+        const candidates = [];
+        if (Array.isArray(ex?.pageOutputs)) {
+          for (const po of ex.pageOutputs) {
+            const parsed = tryParseJson(typeof po === "string" ? po : po?.text);
+            if (parsed) candidates.push(parsed);
+          }
+        }
+        const wholeParsed = tryParseJson(text);
+        if (wholeParsed) candidates.push(wholeParsed);
+        if (ex?.structured && typeof ex.structured === "object") candidates.push(ex.structured);
+
+        for (const obj of candidates) {
+          for (const k of strKeys) {
+            const val = String(obj?.[k] || "").trim();
+            if (val && val !== "YYYY-MM-DD" && !mergedVision[k]) mergedVision[k] = val;
+          }
+          if (Array.isArray(obj?.directors)) {
+            for (const d of obj.directors) {
+              const name = String(d?.name || "").trim();
+              if (name && !allDirectors.some((x) => x.name.toLowerCase() === name.toLowerCase())) {
+                allDirectors.push({ name, role: String(d?.role || "Director").trim(), appointed_date: String(d?.appointed_date || "").trim() });
+              }
+            }
+          }
+          if (Array.isArray(obj?.shareholders)) {
+            for (const s of obj.shareholders) {
+              const name = String(s?.name || "").trim();
+              if (name && !allShareholders.some((x) => x.name.toLowerCase() === name.toLowerCase())) {
+                allShareholders.push({ name, shares: String(s?.shares || "").trim(), share_class: String(s?.share_class || "Ordinary").trim(), amount: String(s?.amount || "").trim() });
+              }
+            }
+          }
+        }
+
+        extracted.push({ id: f.id, name: f.name, text });
       }
-      const patch = parseStatutoryFromOcrTexts(extracted);
+
+      // Regex fallback for any missing fields
+      const regexPatch = parseStatutoryFromOcrTexts(extracted);
+      const finalPatch = { ...regexPatch, ...mergedVision };
+      if (allDirectors.length) finalPatch.directors = allDirectors;
+      if (allShareholders.length) finalPatch.shareholders = allShareholders;
+
+      const cur = await getStatutoryDocs(ledger, client.id);
+      const existingSources = Array.isArray(cur.source_files) ? cur.source_files : [];
+      const sourceMap = new Map(existingSources.map((s) => [s.id, s]));
+      for (const f of targetFiles) sourceMap.set(f.id, { id: f.id, name: f.name });
+
       const saved = await saveStatutoryDocs(ledger, client.id, {
-        ...patch,
-        source_files: targetFiles.map((f) => ({ id: f.id, name: f.name })),
+        ...finalPatch,
+        source_files: [...sourceMap.values()],
       });
-      await logActionAudit(client.id, "extract_statutory_docs", actor, `Extracted statutory company details from ${targetFiles.length} file(s)`);
-      return json(res, 200, { ok: true, files_processed: targetFiles.length, data: saved });
+      await logActionAudit(client.id, "extract_statutory_docs", actor, `Vision-extracted statutory details from ${targetFiles.map((f) => f.name).join(", ")} (${usedEngine || "default"})`);
+      return json(res, 200, { ok: true, files_processed: targetFiles.length, engine: usedEngine, extracted: finalPatch, data: saved });
     }
     if (path === "/document-register" && req.method === "GET") {
       const client = await ledger.getClient(url.searchParams.get("client"));
@@ -1624,6 +1726,490 @@ createServer(async (req, res) => {
       }
       const parsed = parseBankStatementText(rawText, filename);
       return json(res, 200, { ok: true, file_id: body.file_id || null, filename, pages, ocr_used: ocrUsed, ...parsed });
+    }
+    if (path === "/bank-statement/ai-analyze" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+      if (!body.file_id) return json(res, 400, { error: "file_id is required" });
+
+      const f = await ledger.db.get("SELECT id,client_id,name,mime FROM client_files WHERE id=?", body.file_id);
+      if (!f) return json(res, 404, { error: "File not found" });
+      await assertFileAllowed(req, f);
+      if (Number(f.client_id) !== Number(client.id)) return json(res, 400, { error: "File belongs to a different client" });
+
+      const filename = f.name;
+      const diskPath = join(fileDir, f.id);
+      const mime = String(f.mime || "").toLowerCase();
+      let rawText = "";
+      let ocrUsed = false;
+      let pages = 1;
+      if (mime === "application/pdf" || filename.toLowerCase().endsWith(".pdf")) {
+        const ex = await extractPdfTextWithOcrAsync(diskPath, 10);
+        rawText = ex.text;
+        ocrUsed = ex.ocrUsed;
+        pages = ex.pages;
+      } else {
+        rawText = readFileSync(diskPath, "utf8").slice(0, 80000);
+      }
+
+      const parsed = parseBankStatementText(rawText, filename);
+      const accountKey = String(body.account_key || "").trim();
+      const secs = Array.isArray(parsed.sections) ? parsed.sections : [];
+      let chosenSection = parsed;
+      if (secs.length) {
+        const keyLow = accountKey.toLowerCase();
+        chosenSection =
+          secs.find((s) => s.name && (keyLow.includes(String(s.name).toLowerCase()) || String(s.name).toLowerCase().includes(keyLow))) ||
+          (keyLow.includes("saving") ? secs.find((s) => /saving/i.test(String(s.name || ""))) : null) ||
+          (keyLow.includes("current") ? secs.find((s) => /current/i.test(String(s.name || ""))) : null) ||
+          secs[0];
+      }
+
+      const lines = Array.isArray(chosenSection.lines) ? chosenSection.lines : (parsed.lines || []);
+      const txnTypes = Array.isArray(body.txn_types) && body.txn_types.length
+        ? body.txn_types.map((t) => ({ id: String(t.id || ""), label: String(t.label || t.label_tc || t.id || "") })).filter((t) => t.id)
+        : [
+            { id: "bank_transfer", label: "Bank Transfer / FPS" },
+            { id: "cheque", label: "Cheque" },
+            { id: "cash", label: "Cash / ATM" },
+            { id: "bank_charges", label: "Bank Charges / Fees" },
+            { id: "bank_interest", label: "Bank Interest" },
+            { id: "payroll_mpf", label: "Payroll / MPF" },
+            { id: "rent_utilities", label: "Rent & Utilities" },
+            { id: "loan_financing", label: "Loan / Financing" },
+            { id: "tax_statutory", label: "Tax / Statutory" },
+            { id: "director_rp", label: "Director / Related Party" },
+            { id: "sales_receipt", label: "Sales / Receipt" },
+            { id: "operating_expense", label: "Operating Expense" },
+          ];
+      const allowedTypeIds = new Set(txnTypes.map((t) => t.id));
+      const relatedParties = Array.isArray(body.related_parties) ? body.related_parties.map((x) => String(x || "").trim()).filter(Boolean) : [];
+      const lang = body.lang === "en" ? "en" : "tc";
+
+      const compactRows = lines.slice(0, 120).map((l, idx) => ({
+        i: idx,
+        date: l.date || "",
+        details: String(l.description || "").slice(0, 180),
+        ref: l.reference || "",
+        deposit: Number(l.money_in) || 0,
+        withdrawal: Number(l.money_out) || 0,
+        balance: l.balance ?? null,
+      }));
+
+      const prompt = [
+        "You are a Hong Kong CPA audit senior analyzing ONE monthly bank statement for audit working papers.",
+        `Client: ${client.name} (${client.currency || "HKD"})`,
+        `Statement File: ${filename}`,
+        accountKey ? `Account: ${accountKey}` : "",
+        `Opening Balance: ${chosenSection.opening_balance ?? "N/A"}, Total Deposit: ${chosenSection.total_in ?? 0}, Total Withdrawal: ${chosenSection.total_out ?? 0}, Closing Balance: ${chosenSection.closing_balance ?? "N/A"}`,
+        relatedParties.length ? `Directors / Related-Party Watchlist: ${relatedParties.join(", ")}` : "",
+        "",
+        "Allowed Transaction Type IDs (pick ONLY from these exact IDs):",
+        JSON.stringify(txnTypes),
+        "",
+        "Transactions to analyze (index i = 0..N-1):",
+        JSON.stringify(compactRows),
+        "",
+        "Return STRICT JSON ONLY (no markdown fences, no commentary outside JSON) with this exact schema:",
+        "{",
+        `  "summary": "1-2 sentence audit summary in ${lang === "tc" ? "Traditional Chinese (Hong Kong accounting terms)" : "English"}",`,
+        '  "rows": [',
+        "    {",
+        '      "i": 0,',
+        '      "type_id": "exact_id_from_allowed_list",',
+        '      "attention": false,',
+        '      "reason": "short reason ONLY if attention=true (e.g. round-sum transfer, related party, director transfer, unusual large amount, unclear counterparty)",',
+        '      "is_income": false,',
+        '      "is_expense": false',
+        "    }",
+        "  ]",
+        "}",
+        "Rules:",
+        "- Include every index i from the transactions list.",
+        "- Set is_income=true ONLY for deposits that appear to be operating/taxable revenue or interest (NOT inter-account transfers, director injections, or loans).",
+        "- Set is_expense=true ONLY for withdrawals that appear to be operating expenses or bank charges (NOT inter-account transfers, director drawings, or loan principal repayments).",
+        "- Set attention=true for director/related-party transfers, large round-sum transfers, cash withdrawals, unclear descriptions, or items requiring vouching.",
+      ].filter(Boolean).join("\n");
+
+      const llmRes = await callConnectedTextLlm(ledger.db, { prompt, timeoutMs: 120000 });
+      const rawOut = String(llmRes.text || "").trim();
+      let aiJson = null;
+      try {
+        const cleaned = rawOut.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+        const firstBrace = cleaned.indexOf("{");
+        const lastBrace = cleaned.lastIndexOf("}");
+        aiJson = JSON.parse(firstBrace >= 0 && lastBrace > firstBrace ? cleaned.slice(firstBrace, lastBrace + 1) : cleaned);
+      } catch (parseErr) {
+        throw new Error("AI returned invalid JSON format. Please try again.");
+      }
+
+      const aiRows = (Array.isArray(aiJson?.rows) ? aiJson.rows : []).map((r) => ({
+        i: Number(r.i),
+        type_id: allowedTypeIds.has(String(r.type_id || "")) ? String(r.type_id) : "",
+        attention: Boolean(r.attention),
+        reason: String(r.reason || "").trim().slice(0, 240),
+        is_income: Boolean(r.is_income),
+        is_expense: Boolean(r.is_expense),
+      })).filter((r) => Number.isInteger(r.i) && r.i >= 0 && r.i < lines.length);
+
+      await logActionAudit(client.id, "ai_analyze_bank_statement", actor, `AI analyzed ${filename} (${lines.length} lines, model ${llmRes.model})`);
+      return json(res, 200, {
+        ok: true,
+        file_id: f.id,
+        filename,
+        pages,
+        ocr_used: ocrUsed,
+        model: llmRes.model,
+        provider: llmRes.provider,
+        summary: String(aiJson?.summary || "").trim(),
+        ai_rows: aiRows,
+        opening_balance: chosenSection.opening_balance ?? null,
+        closing_balance: chosenSection.closing_balance ?? null,
+        total_in: chosenSection.total_in ?? 0,
+        total_out: chosenSection.total_out ?? 0,
+        lines,
+        parsed,
+      });
+    }
+    if (path === "/audit/loan-signals" && req.method === "GET") {
+      const client = await ledger.getClient(url.searchParams.get("client"));
+      await assertClientAllowed(req, client.id);
+      const forceRescan = url.searchParams.get("rescan") === "1";
+
+      const LOAN_RE = /\b(LOAN|REPAYMENT|INSTALMENT|INSTALLMENT|PRINCIPAL|MORTGAGE|SME|SFGS|100%\s*SME|FINANCING|HIRE\s*PURCHASE|HP\s*INST|FINANCE\s*LEASE|CREDIT\s*FACILITY|FACILITY\s*FEE|LOAN\s*INT(?:EREST)?|OVERDRAFT|TERM\s*LOAN|REVOLVING|DRAWDOWN|GUARANTEE\s*FEE|贷款|貸款|還款|按揭|融資|分期|本金|透支)\b/i;
+      const classifyLoanItem = (desc, dep, wd) => {
+        const d = String(desc || "");
+        if (/loan\s*int|int(?:erest)?\s*(?:repay|paid|charge|debit)|利息/i.test(d)) {
+          return { kind_en: "Loan Interest", kind_tc: "貸款利息", proof_en: "Loan interest advice & repayment schedule", proof_tc: "貸款利息通知書及還款時間表" };
+        }
+        if (/sme|sfgs|100%|guarantee\s*fee|中小企|百分百/i.test(d)) {
+          return { kind_en: "SME Financing", kind_tc: "中小企融資擔保", proof_en: "SME 100% Guarantee Loan statement & facility letter", proof_tc: "百分百擔保特惠貸款月結單及授信函" };
+        }
+        if (/mortgage|hire\s*purchase|hp\s*inst|finance\s*lease|按揭|租購|租賃/i.test(d)) {
+          return { kind_en: "Mortgage / Lease", kind_tc: "按揭 / 租賃", proof_en: "Mortgage / hire purchase agreement & schedule", proof_tc: "按揭 / 租購協議及還款表" };
+        }
+        if (dep > 0 || /drawdown|disbursement|放款|提取貸款/i.test(d)) {
+          return { kind_en: "Loan Drawdown", kind_tc: "貸款提取 (入賬)", proof_en: "Loan facility letter & drawdown confirmation", proof_tc: "貸款授信函及放款確認書" };
+        }
+        if (/principal|repay|instalment|installment|還款|本金|分期/i.test(d)) {
+          return { kind_en: "Loan Repayment", kind_tc: "貸款還款 / 本金", proof_en: "Loan repayment schedule (principal/interest split)", proof_tc: "貸款還款時間表（本金與利息分拆）" };
+        }
+        if (/facility\s*fee|credit\s*facility|overdraft|term\s*loan|revolving|透支/i.test(d)) {
+          return { kind_en: "Facility / Overdraft", kind_tc: "授信 / 透支", proof_en: "Bank facility letter & year-end balance confirmation", proof_tc: "銀行授信函及年結日餘額確認書" };
+        }
+        return { kind_en: "Loan / Financing", kind_tc: "貸款 / 融資", proof_en: "Loan statement or repayment schedule", proof_tc: "貸款月結單或還款時間表" };
+      };
+      const extractLoanRef = (desc) => {
+        const m = String(desc || "").match(/\b(\d{3}-\d{6}-\d{3}|\d{9,14})\b/);
+        return m ? m[1] : "";
+      };
+
+      // Find all client bank statement PDFs
+      const extractFn = async (f) => {
+        const diskPath = join(fileDir, f.id);
+        const mime = String(f.mime || "").toLowerCase();
+        if (mime === "application/pdf" || String(f.name || "").toLowerCase().endsWith(".pdf")) {
+          return extractPdfTextWithOcrAsync(diskPath, 6);
+        }
+        return { text: readFileSync(diskPath, "utf8").slice(0, 80000) };
+      };
+      const pbc = await computePbcChecklist(ledger, { clientId: client.id, extractTextFn: extractFn }).catch(() => ({ bank_continuity: { accounts: [] } }));
+      const uniqueFiles = new Map();
+      for (const acc of pbc.bank_continuity?.accounts || []) {
+        for (const m of acc.timeline || []) {
+          if (m.file_id && !uniqueFiles.has(m.file_id)) {
+            uniqueFiles.set(m.file_id, { file_id: m.file_id, file_name: m.file_name || "", ym: m.ym || "" });
+          }
+        }
+      }
+
+      const fileIdsSig = [...uniqueFiles.keys()].sort().join(",");
+      if (!globalThis.__jbLoanSignalsCache) globalThis.__jbLoanSignalsCache = new Map();
+      const cacheEntry = globalThis.__jbLoanSignalsCache.get(String(client.id));
+      if (!forceRescan && cacheEntry && cacheEntry.sig === fileIdsSig && Date.now() - cacheEntry.ts < 120_000) {
+        return json(res, 200, cacheEntry.data);
+      }
+
+      const items = [];
+      const seenKeys = new Set();
+      const facilityRefs = new Set();
+
+      // 1. Scan uploaded bank statement PDFs
+      for (const meta of uniqueFiles.values()) {
+        try {
+          const f = await ledger.db.get("SELECT id,name,mime FROM client_files WHERE id=? AND client_id=?", meta.file_id, client.id);
+          if (!f) continue;
+          const ex = await extractFn(f);
+          const parsed = parseBankStatementText(ex.text || "", f.name);
+          const secs = Array.isArray(parsed.sections) && parsed.sections.length ? parsed.sections : [{ name: parsed.bank_name || "Bank Statement", lines: parsed.lines || [] }];
+          for (const sec of secs) {
+            for (const l of sec.lines || []) {
+              const desc = String(l.description || "");
+              const match = LOAN_RE.exec(desc);
+              if (!match) continue;
+              const dep = Number(l.money_in) || 0;
+              const wd = Number(l.money_out) || 0;
+              const dedupKey = `${l.date || ""}|${desc.toLowerCase().slice(0, 80)}|${dep.toFixed(2)}|${wd.toFixed(2)}`;
+              if (seenKeys.has(dedupKey)) continue;
+              seenKeys.add(dedupKey);
+              const cls = classifyLoanItem(desc, dep, wd);
+              const refNo = extractLoanRef(desc);
+              if (refNo) facilityRefs.add(refNo);
+              items.push({
+                date: l.date || "",
+                ym: meta.ym || (l.date ? String(l.date).slice(0, 7) : ""),
+                account: sec.name || parsed.bank_name || "",
+                file_id: f.id,
+                file_name: f.name,
+                description: desc,
+                reference: l.reference || refNo || "",
+                loan_ref: refNo,
+                deposit: dep,
+                withdrawal: wd,
+                matched_keyword: match[0],
+                source: "pdf",
+                ...cls,
+              });
+            }
+          }
+        } catch {}
+      }
+
+      // 2. Also scan imported bank_statement_lines in PostgreSQL
+      const dbLines = await ledger.db.all(
+        `SELECT b.date, b.description, b.reference, b.money_in, b.money_out, a.name AS account_name, a.code AS account_code
+         FROM bank_statement_lines b LEFT JOIN accounts a ON a.id = b.bank_account_id
+         WHERE b.client_id = ? ORDER BY b.date DESC, b.id DESC LIMIT 2000`,
+        client.id
+      ).catch(() => []);
+      for (const l of dbLines) {
+        const desc = String(l.description || "");
+        const match = LOAN_RE.exec(desc);
+        if (!match) continue;
+        const dep = Math.round((Number(l.money_in) || 0)) / 100;
+        const wd = Math.round((Number(l.money_out) || 0)) / 100;
+        const dedupKey = `${l.date || ""}|${desc.toLowerCase().slice(0, 80)}|${dep.toFixed(2)}|${wd.toFixed(2)}`;
+        if (seenKeys.has(dedupKey)) continue;
+        seenKeys.add(dedupKey);
+        const cls = classifyLoanItem(desc, dep, wd);
+        const refNo = extractLoanRef(desc);
+        if (refNo) facilityRefs.add(refNo);
+        items.push({
+          date: l.date || "",
+          ym: l.date ? String(l.date).slice(0, 7) : "",
+          account: l.account_name ? `${l.account_code || ""} ${l.account_name}`.trim() : "Imported Bank Line",
+          file_id: null,
+          file_name: "",
+          description: desc,
+          reference: l.reference || refNo || "",
+          loan_ref: refNo,
+          deposit: dep,
+          withdrawal: wd,
+          matched_keyword: match[0],
+          source: "imported",
+          ...cls,
+        });
+      }
+
+      items.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+      const totalDrawdown = Math.round(items.reduce((s, r) => s + (r.deposit || 0), 0) * 100) / 100;
+      const totalRepayment = Math.round(items.reduce((s, r) => s + (r.withdrawal || 0), 0) * 100) / 100;
+      const payload = {
+        ok: true,
+        scanned_files: uniqueFiles.size,
+        facility_refs: [...facilityRefs],
+        total_drawdown: totalDrawdown,
+        total_repayment: totalRepayment,
+        items,
+      };
+      globalThis.__jbLoanSignalsCache.set(String(client.id), { sig: fileIdsSig, ts: Date.now(), data: payload });
+      return json(res, 200, payload);
+    }
+    const readAuditReports = async (clientId) => {
+      const raw = await getOpsSetting(ledger.db, `audit_reports:${clientId}`, { items: [] });
+      if (Array.isArray(raw)) return raw;
+      if (Array.isArray(raw?.items)) return raw.items;
+      // Recover if previously saved as a bare array (getOpsSetting spreads arrays into { "0": ..., "1": ... })
+      const vals = Object.keys(raw || {}).filter((k) => /^\d+$/.test(k)).sort((a, b) => Number(a) - Number(b)).map((k) => raw[k]).filter((v) => v && v.id && v.file_id);
+      return vals;
+    };
+    if (path === "/audit/reports" && req.method === "GET") {
+      const client = await ledger.getClient(url.searchParams.get("client"));
+      await assertClientAllowed(req, client.id);
+      const list = await readAuditReports(client.id);
+      return json(res, 200, { ok: true, reports: list });
+    }
+    if (path === "/audit/generate-report" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+
+      const from = String(body.from || "").trim();
+      const to = String(body.to || "").trim();
+      const reportDate = String(body.report_date || new Date().toISOString().slice(0, 10)).trim();
+      const auditorFirm = String(body.auditor_firm || "").trim();
+      const auditorCert = String(body.auditor_cert || "").trim();
+      const isDraft = body.is_draft !== false;
+
+      const [pack, statutory] = await Promise.all([
+        computeHkStatPack(ledger, { client: client.id, from: from || undefined, to: to || undefined }),
+        getStatutoryDocs(ledger, client.id),
+      ]);
+
+      const list = await readAuditReports(client.id);
+      const nextVer = list.reduce((mx, r) => Math.max(mx, Number(r.version) || 0), 0) + 1;
+
+      const pdfBuf = await buildDraftAuditReportPdf({
+        pack,
+        statutory,
+        options: { from, to, report_date: reportDate, auditor_firm: auditorFirm, auditor_cert: auditorCert, is_draft: isDraft },
+      });
+
+      const fyeYear = String((pack.period?.to || to || "2026")).slice(2, 4);
+      const safeCo = String(statutory.company_name_en || client.name || "Company")
+        .replace(/[^A-Za-z0-9\s-]/g, "")
+        .trim()
+        .replace(/\s+/g, " ")
+        .slice(0, 40) || "Company";
+      const fileName = `${safeCo} FS FY${fyeYear} v${nextVer}${isDraft ? " (Draft)" : ""}.pdf`;
+
+      // Ensure "07_審計報告 (Audit Reports)" folder exists
+      const folderName = "07_審計報告 (Audit Reports)";
+      let folder = await ledger.db.get("SELECT id FROM file_folders WHERE client_id=? AND name=? AND parent_id IS NULL LIMIT 1", client.id, folderName);
+      if (!folder) {
+        const fid = randomUUID();
+        await ledger.db.run("INSERT INTO file_folders(id,client_id,name,parent_id) VALUES(?,?,?,NULL)", fid, client.id, folderName);
+        folder = { id: fid };
+      }
+
+      const fileId = randomUUID();
+      const sha256 = createHash("sha256").update(pdfBuf).digest("hex");
+      writeFileSync(join(fileDir, fileId), pdfBuf, { mode: 0o600 });
+      await ledger.db.run(
+        "INSERT INTO client_files(id,client_id,name,mime,size,source,folder_id,sha256) VALUES(?,?,?,?,?,?,?,?)",
+        fileId, client.id, fileName, "application/pdf", pdfBuf.length, "portal", folder.id, sha256
+      );
+
+      const record = {
+        id: randomUUID(),
+        version: nextVer,
+        file_id: fileId,
+        file_name: fileName,
+        size: pdfBuf.length,
+        period_from: pack.period?.from || from || "",
+        period_to: pack.period?.to || to || "",
+        report_date: reportDate,
+        auditor_firm: auditorFirm || pack.company?.auditor_firm || "",
+        auditor_cert: auditorCert,
+        status: isDraft ? "draft" : "final",
+        generated_by: actor.actorName || "user",
+        generated_at: new Date().toISOString(),
+      };
+      const updated = [record, ...list];
+      await saveOpsSetting(ledger.db, `audit_reports:${client.id}`, { items: updated });
+      await logActionAudit(client.id, "generate_audit_report", actor, `Generated ${fileName} (FY ${record.period_from} to ${record.period_to})`);
+      return json(res, 201, { ok: true, report: record, reports: updated });
+    }
+    if (path === "/audit/reports" && req.method === "DELETE") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+      const reportId = String(body.id || "").trim();
+      const list = await readAuditReports(client.id);
+      const target = list.find((r) => r.id === reportId);
+      const next = list.filter((r) => r.id !== reportId);
+      await saveOpsSetting(ledger.db, `audit_reports:${client.id}`, { items: next });
+      if (target?.file_id) {
+        try { unlinkSync(join(fileDir, target.file_id)); } catch {}
+        await ledger.db.run("DELETE FROM client_files WHERE id=? AND client_id=?", target.file_id, client.id).catch(() => {});
+      }
+      return json(res, 200, { ok: true, reports: next });
+    }
+    if (path === "/audit/report-data" && req.method === "GET") {
+      const client = await ledger.getClient(url.searchParams.get("client"));
+      await assertClientAllowed(req, client.id);
+      const reportId = String(url.searchParams.get("id") || "").trim();
+      const list = await readAuditReports(client.id);
+      const report = list.find((r) => r.id === reportId);
+      if (!report) return json(res, 404, { error: "Report not found" });
+      const [pack, statutory] = await Promise.all([
+        computeHkStatPack(ledger, { client: client.id, from: report.period_from || undefined, to: report.period_to || undefined }),
+        getStatutoryDocs(ledger, client.id),
+      ]);
+      const model = resolveDraftReportModel({
+        pack,
+        statutory,
+        options: {
+          from: report.period_from,
+          to: report.period_to,
+          report_date: report.report_date,
+          auditor_firm: report.auditor_firm,
+          auditor_cert: report.auditor_cert,
+          is_draft: report.status !== "final",
+        },
+        overrides: report.overrides || {},
+      });
+      return json(res, 200, { ok: true, report, model, currency: pack.currency || "HKD" });
+    }
+    if (path === "/audit/update-report" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole === "viewer") return json(res, 403, { error: "Viewer accounts have read-only access" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const client = await ledger.getClient(body.client);
+      await assertClientAllowed(req, client.id);
+      const reportId = String(body.id || "").trim();
+      const overrides = body.overrides && typeof body.overrides === "object" ? body.overrides : {};
+      const list = await readAuditReports(client.id);
+      const idx = list.findIndex((r) => r.id === reportId);
+      if (idx === -1) return json(res, 404, { error: "Report not found" });
+      const target = list[idx];
+
+      const [pack, statutory] = await Promise.all([
+        computeHkStatPack(ledger, { client: client.id, from: target.period_from || undefined, to: overrides.period_to || target.period_to || undefined }),
+        getStatutoryDocs(ledger, client.id),
+      ]);
+
+      const pdfBuf = await buildDraftAuditReportPdf({
+        pack,
+        statutory,
+        options: {
+          from: target.period_from,
+          to: overrides.period_to || target.period_to,
+          report_date: overrides.report_date || target.report_date,
+          auditor_firm: overrides.auditor_firm || target.auditor_firm,
+          auditor_cert: overrides.auditor_cert ?? target.auditor_cert,
+          is_draft: overrides.is_draft !== undefined ? Boolean(overrides.is_draft) : target.status !== "final",
+        },
+        overrides,
+      });
+
+      const sha256 = createHash("sha256").update(pdfBuf).digest("hex");
+      writeFileSync(join(fileDir, target.file_id), pdfBuf, { mode: 0o600 });
+      await ledger.db.run("UPDATE client_files SET size=?, sha256=? WHERE id=? AND client_id=?", pdfBuf.length, sha256, target.file_id, client.id);
+
+      const updatedRecord = {
+        ...target,
+        size: pdfBuf.length,
+        period_to: overrides.period_to || target.period_to,
+        report_date: overrides.report_date || target.report_date,
+        auditor_firm: overrides.auditor_firm || target.auditor_firm,
+        auditor_cert: overrides.auditor_cert ?? target.auditor_cert,
+        status: overrides.is_draft === false ? "final" : "draft",
+        overrides,
+        updated_at: new Date().toISOString(),
+      };
+      const next = [...list];
+      next[idx] = updatedRecord;
+      await saveOpsSetting(ledger.db, `audit_reports:${client.id}`, { items: next });
+      await logActionAudit(client.id, "update_audit_report", actor, `Updated & rebuilt ${updatedRecord.file_name}`);
+      return json(res, 200, { ok: true, report: updatedRecord, reports: next });
     }
     if (path === "/bank-statement/import" && req.method === "POST") {
       const actor = actorFromReq(req, "web");

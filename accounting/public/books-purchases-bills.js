@@ -75,9 +75,9 @@ let __jbPoSearch = "";
 let __jbPoSort = { key: "", dir: "asc" };
 
 function purchaseDocumentTabs(active) {
-  return '<nav class="ios-invoice-tabs" aria-label="Bills pages">' + [
+  return '<nav class="hs-seg-tabs" aria-label="Bills pages">' + [
     ["bills", "Bills"], ["repeating_bills", "Repeating bills"], ["credit_notes_purchase", "Credit notes"],
-  ].map(([tabId, label]) => '<button type="button" class="ios-invoice-tab' + (active === tabId ? ' active' : '') + '" data-jump="' + tabId + '"' + (active === tabId ? ' aria-current="page"' : '') + '>' + label + '</button>').join('') + '</nav>';
+  ].map(([tabId, label]) => '<button type="button" class="hs-seg-tab' + (active === tabId ? ' active' : '') + '" data-jump="' + tabId + '"' + (active === tabId ? ' aria-current="page"' : '') + '>' + label + '</button>').join('') + '</nav>';
 }
 
 const IOS_BILL_COL_DEFS = [
@@ -290,7 +290,7 @@ const _renderTopnavPurchases = typeof renderTopnav === "function" ? renderTopnav
 renderTopnav = function renderTopnav() {
   const nav = document.getElementById("topnav");
   if (!nav || typeof sections === "undefined") return;
-  const mainIds = ["home","sales","purchases","reporting","accounting","tax","files","contacts","projects","clients","chat"];
+  const mainIds = ["home","sales","purchases","reporting","accounting","tax","audit","files","contacts","projects","clients","chat"];
   nav.innerHTML = sections.filter((s) => mainIds.includes(s.id)).map((section) => {
     const on = activeSection === section.id ? " on" : "";
     let sourceTabs;
@@ -521,63 +521,66 @@ async function renderBillsPurchases(client) {
     "</div></div>";
   const adv = "";
   const filters =
-    '<div class="ios-inv-filters">' +
-    '<label class="ios-inv-select"><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Status</span>' +
-    '<select id="billStatusFilter" aria-label="Filter bills by status">' +
-    statusOptions.map((o) => '<option value="' + esc(o.id) + '"' + (o.id === status ? " selected" : "") + ">" + esc(o.label) + " (" + o.count + ")</option>").join("") +
-    '</select><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></label>' +
-    '<label class="ios-inv-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
-    '<input type="search" id="billSearch" aria-label="Search bills" placeholder="Search contact, amount or reference" autocomplete="off" value="' + esc(__jbBillSearch || "") + '"></label>' +
-    datePickerPopover + filterPopover + colsPopover +
-    (query || __jbBillDateFrom || __jbBillDateTo || __jbBillFilter.showOverdueOnly ? '<span class="ios-inv-result">' + rows.length + " of " + statusTotal + " shown</span>" : "") +
-    "</div>";
+    '<div class="hs-toolbar">' +
+      '<label class="hs-status-wrap">' +
+        '<select id="billStatusFilter" aria-label="Filter bills by status">' +
+          statusOptions.map((o) => '<option value="' + esc(o.id) + '"' + (o.id === status ? " selected" : "") + ">" + esc(o.label) + " (" + o.count + ")</option>").join("") +
+        '</select>' +
+      '</label>' +
+      datePickerPopover + filterPopover + colsPopover +
+      '<div class="hs-toolbar-right">' +
+        (query || __jbBillDateFrom || __jbBillDateTo || __jbBillFilter.showOverdueOnly ? '<span class="muted" style="font-size:12.5px;">' + rows.length + " of " + statusTotal + " shown</span>" : "") +
+        '<label class="hs-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
+        '<input type="search" id="billSearch" aria-label="Search bills" placeholder="Search ( / )" autocomplete="off" value="' + esc(__jbBillSearch || "") + '"></label>' +
+      '</div>' +
+    '</div>';
   if (status !== "repeating" && __jbBillSort.key) rows = iosBillSortRows(rows, __jbBillSort, today);
   __jbLastBillExportRows = status === "repeating" ? [] : rows.slice();
   const vis = iosBillVisibleCols();
   function billCell(d, id) {
-    if (id === "number") return "<td><strong>" + esc(d.number) + "</strong></td>";
-    if (id === "contact") return "<td>" + esc(d.supplier || d.contact || "—") + "</td>";
-    if (id === "date") return "<td>" + esc(d.date || "—") + "</td>";
-    if (id === "due") return "<td>" + esc(d.due_date || "—") + "</td>";
+    if (id === "number") return '<td><strong style="color:#0b72b9;">' + esc(d.number) + "</strong></td>";
+    if (id === "contact") return "<td>" + esc(d.supplier || d.contact || "--") + "</td>";
+    if (id === "date") return "<td>" + esc(d.date || "--") + "</td>";
+    if (id === "due") return "<td>" + esc(d.due_date || "--") + "</td>";
     if (id === "status") {
       const overdue = d.status === "issued" && Number(d.outstanding) > 0 && d.due_date && d.due_date < today;
       const st = iosBillStatusLabel(d, today);
       return '<td><span class="ios-badge' + (overdue ? " overdue" : d.status === "draft" ? " draft" : d.status === "void" ? "" : "") + '">' + esc(st) + "</span></td>";
     }
-    if (id === "reference") return "<td>" + esc(iosBillReference(d) || "—") + "</td>";
+    if (id === "reference") return "<td>" + esc(iosBillReference(d) || "--") + "</td>";
     if (id === "total") return '<td class="num">' + moneyText(d.currency || currency, d.total) + "</td>";
-    if (id === "owed") return '<td class="num">' + (d.status === "issued" ? moneyText(d.currency || currency, d.outstanding) : "—") + "</td>";
-    return "<td>—</td>";
+    if (id === "owed") return '<td class="num">' + (d.status === "issued" ? moneyText(d.currency || currency, d.outstanding) : "--") + "</td>";
+    return "<td>--</td>";
   }
   let body;
   if (query && !rows.length && statusTotal) {
-    body = '<div class="ios-card">' + iosEmpty("No bills match your search", "Try a different contact, amount or reference, or clear the search.") + "</div>";
+    body = '<div class="hs-table-wrap">' + iosEmpty("No bills match your search", "Try a different contact, amount or reference, or clear the search.") + "</div>";
   } else if (status === "repeating") {
     const repActions = '<button type="button" class="btn primary" data-jump="new_repeating_bill">New repeating bill</button>' +
       ' <button type="button" class="btn" data-jump="repeating_bills">Open repeating bills</button>';
     body = repeating.length
-      ? '<div class="ios-table-wrap"><table><thead><tr><th>Name</th><th>Every</th><th>Next</th></tr></thead><tbody>' +
+      ? '<div class="hs-table-wrap"><table><thead><tr><th>Name</th><th>Every</th><th>Next</th></tr></thead><tbody>' +
         rows.map((r) => "<tr><td>" + esc(r.name) + "</td><td>" + esc(r.every_n + " " + r.unit) + "</td><td>" + esc(r.next_date) + "</td></tr>").join("") +
         '</tbody></table></div><p class="ios-actions" style="margin-top:12px">' + repActions + "</p>"
-      : '<div class="ios-card">' + iosEmpty("No repeating bills yet", "Schedule bills that arrive on a cycle.", repActions) + "</div>";
+      : '<div class="hs-table-wrap">' + iosEmpty("No repeating bills yet", "Schedule bills that arrive on a cycle.", repActions) + "</div>";
   } else if (status === "awaiting_approval") {
-    body = '<div class="ios-card">' + iosEmpty(
+    body = '<div class="hs-table-wrap">' + iosEmpty(
       "Awaiting approval is not used for bills",
-      "JournalBot bills use draft → issued only (documents.status CHECK allows draft, issued, void). Purchase orders can use awaiting approval. Save & submit for approval on a new bill explains this."
+      "JournalBot bills use draft → issued only (documents.status CHECK allows draft, issued, void). Purchase orders can use awaiting approval."
     ) + "</div>";
   } else if (!rows.length) {
     body = typeof window.jbRenderBillsScannerSection === "function"
       ? window.jbRenderBillsScannerSection(client, false)
-      : '<div class="ios-card">' + iosEmpty(
+      : '<div class="hs-table-wrap">' + iosEmpty(
           "There are no items to display",
           status === "all" ? "Create a bill to record what you owe suppliers." : "Nothing in this status right now.",
-          '<button type="button" class="btn primary" data-jump="new_bill">New bill</button>'
+          '<button type="button" class="btn primary" data-jump="new_bill">+ New</button>'
         ) + "</div>";
   } else {
     const scannerBar = typeof window.jbRenderBillsScannerSection === "function"
       ? window.jbRenderBillsScannerSection(client, true)
       : "";
-    body = scannerBar + '<div class="ios-table-wrap ios-inv-table"><table><thead><tr>' + iosBillSortHead() + '<th></th></tr></thead><tbody>' +
+    body = scannerBar + '<div class="hs-table-wrap"><table><thead><tr><th class="hs-chk-col"><input type="checkbox" class="hs-chk" id="billSelectAll" aria-label="Select all bills"></th>' + iosBillSortHead() + '<th></th></tr></thead><tbody>' +
       rows.map((d) => {
         let acts = '<div class="row-actions">';
         if (d.status === "draft") {
@@ -589,21 +592,31 @@ async function renderBillsPurchases(client) {
           acts += '<button type="button" class="btn small danger" data-crud="void-bill" data-no="' + esc(d.number) + '">Void</button>';
         }
         acts += '<button type="button" class="btn small" data-record-files="bill" data-record-id="' + esc(d.number) + '">Files</button><button type="button" class="btn small" data-record-history="bill" data-record-id="' + esc(d.number) + '">History</button></div>';
-        return "<tr>" + vis.map((c) => billCell(d, c.id)).join("") + "<td>" + acts + "</td></tr>";
+        return '<tr><td class="hs-chk-col"><input type="checkbox" class="hs-chk" data-bill-chk="' + esc(d.number) + '"></td>' + vis.map((c) => billCell(d, c.id)).join("") + '<td class="hs-acts-col">' + acts + "</td></tr>";
       }).join("") + "</tbody></table></div>";
   }
+  const billHead =
+    '<div class="hs-head">' +
+      '<h1>Bills</h1>' +
+      '<div class="hs-head-actions">' +
+        '<div class="ios-popover ios-inv-new">' +
+          '<button type="button" class="hs-circle-btn" id="billMoreBtn" aria-label="More bill actions" aria-haspopup="menu" aria-expanded="false" aria-controls="billMoreMenu">⋮</button>' +
+          '<div class="ios-popover-menu" id="billMoreMenu" role="menu" aria-labelledby="billMoreBtn" hidden>' +
+            '<button type="button" role="menuitem" data-jump="import_bills">Import</button>' +
+            '<button type="button" role="menuitem" data-ios-export="bills">Export</button>' +
+            '<button type="button" role="menuitem" data-ios-review-dups="1">Review duplicates</button>' +
+            '<button type="button" role="menuitem" data-advances="bill">Supplier advances</button>' +
+          '</div>' +
+        '</div>' +
+        '<button type="button" class="btn primary" data-jump="new_bill">+ New</button>' +
+      '</div>' +
+    '</div>';
   document.getElementById("main").innerHTML = iosPurchasesShell(
-    iosCrumb([{ label: "Purchases overview", jump: "purchases_overview" }, { label: "Bills" }]) +
-    iosTitle("Bills", null, "") +
-    '<div class="invoice-tabs-actions-row">' + purchaseDocumentTabs("bills") + '<div class="ios-actions ios-inv-title-actions"><div class="ios-popover ios-inv-new"><button type="button" class="btn" id="billMoreBtn" aria-label="More bill actions" aria-haspopup="menu" aria-expanded="false" aria-controls="billMoreMenu">⋮</button>' +
-    '<div class="ios-popover-menu" id="billMoreMenu" role="menu" aria-labelledby="billMoreBtn" hidden>' +
-    '<button type="button" role="menuitem" data-jump="import_bills">Import</button>' +
-    '<button type="button" role="menuitem" data-ios-export="bills">Export</button>' +
-    '<button type="button" role="menuitem" data-ios-review-dups="1">Review duplicates</button>' +
-    '<button type="button" role="menuitem" data-advances="bill">Supplier advances</button>' +
-    '</div></div><button type="button" class="btn primary" data-jump="new_bill">+ New</button></div></div>' +
-    adv + filters + body
+    '<div class="hs-page">' + billHead + purchaseDocumentTabs("bills") + adv + filters + body + '</div>'
   );
+  document.getElementById("billSelectAll")?.addEventListener("change", (ev) => {
+    document.querySelectorAll("#main [data-bill-chk]").forEach((cb) => { cb.checked = ev.target.checked; });
+  });
   if (typeof window.jbMountBillsScanner === "function") {
     window.jbMountBillsScanner(client, () => render());
   }

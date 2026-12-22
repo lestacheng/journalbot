@@ -240,13 +240,12 @@ async function renderNewCreditNotePage(client) {
 
 async function renderNewQuotePage(client) {
   const currency = iosSalesCurrency(client);
-  const actions = '<button type="button" class="btn" data-ios-save="1">Save</button><button type="button" class="btn primary" data-ios-send="1">Send</button>';
+  const actions = '<button type="button" class="btn" data-jump="quotes">Cancel</button><button type="button" class="btn" data-ios-save="1">Save</button><button type="button" class="btn primary" data-ios-send="1">Send</button>';
   const main = document.getElementById("main");
-  main.innerHTML = '<div class="ios-sales">' +
-    iosCrumb([{ label: "Sales overview", jump: "sales_overview" }, { label: "Quotes", jump: "quotes" }, { label: "New quote" }]) +
-    iosTitle("New quote", { text: "Draft", cls: "draft" }, actions) +
+  main.innerHTML = '<div class="ios-sales"><div class="hs-page">' +
+    '<div class="hs-head"><div style="display:flex;align-items:center;gap:10px;"><h1>New quote</h1><span class="ios-badge draft">Draft</span></div><div class="hs-head-actions">' + actions + '</div></div>' +
     iosDocFormShell({ currency, numberLabel: "Quote number", kind: "quote", titleSummary: true, terms: "", note: "Save keeps a draft quote. Send marks it as sent in the books (email delivery is not connected)." }) +
-    "</div>";
+    '</div></div>';
   async function save(send) {
     const form = main.querySelector("#iosDocForm");
     const fd = new FormData(form);
@@ -317,47 +316,103 @@ async function renderNewRepeatingInvoicePage(client) {
   });
 }
 
+let __jbQuoteSearch = "";
+
 async function renderQuotes(client) {
   const rows = await api("list_quotes", { client }).catch(() => []);
   const currency = iosSalesCurrency(client);
   const status = __jbQuoteStatus || "all";
+  const query = String(__jbQuoteSearch || "").trim();
   const counts = {
     all: rows.length,
     draft: rows.filter((q) => q.status === "draft").length,
     sent: rows.filter((q) => q.status === "sent").length,
-    declined: rows.filter((q) => q.status === "declined").length,
     accepted: rows.filter((q) => q.status === "accepted").length,
+    declined: rows.filter((q) => q.status === "declined").length,
     invoiced: rows.filter((q) => q.status === "invoiced").length,
   };
-  let list = rows;
-  if (status !== "all") list = rows.filter((q) => q.status === status);
-  const seg = iosSegment([
-    { id: "all", label: "All", count: counts.all },
-    { id: "draft", label: "Draft", count: counts.draft },
-    { id: "sent", label: "Sent", count: counts.sent },
-    { id: "declined", label: "Declined", count: counts.declined },
-    { id: "accepted", label: "Accepted", count: counts.accepted },
-    { id: "invoiced", label: "Invoiced", count: counts.invoiced },
-  ], status, "data-quote-seg");
+  let list = status === "all" ? rows : rows.filter((q) => q.status === status);
+  if (query) {
+    list = list.filter((q) => iosInvMatchesSearch([q.number, q.contact, q.date, q.expiry_date, q.status, q.memo, q.total], query));
+  }
+  const statusOpts = [
+    { id: "all", label: "All (" + counts.all + ")", tabLabel: "All quotes" },
+    { id: "draft", label: "Draft (" + counts.draft + ")", tabLabel: "Draft" },
+    { id: "sent", label: "Sent (" + counts.sent + ")", tabLabel: "Sent" },
+    { id: "accepted", label: "Accepted (" + counts.accepted + ")", tabLabel: "Accepted" },
+    { id: "declined", label: "Declined (" + counts.declined + ")", tabLabel: "Declined" },
+    { id: "invoiced", label: "Invoiced (" + counts.invoiced + ")", tabLabel: "Invoiced" },
+  ];
+  const tabsHtml =
+    '<nav class="hs-seg-tabs" aria-label="Quote views">' +
+      statusOpts.map((o) =>
+        '<button type="button" class="hs-seg-tab' + (o.id === status ? ' active' : '') + '" data-quote-tab="' + esc(o.id) + '"' + (o.id === status ? ' aria-current="page"' : '') + '>' + esc(o.tabLabel) + '</button>'
+      ).join('') +
+    '</nav>';
+  const hasActiveFilter = status !== "all" || Boolean(query);
   let body;
   if (!list.length) {
-    body = '<div class="ios-card">' + iosEmpty("Start creating quotes", "Select New quote to outline estimated costs for your customers.", '<button type="button" class="btn primary" data-jump="new_quote">New quote</button>') + "</div>";
+    body = '<div class="hs-table-wrap">' + iosEmpty(
+      hasActiveFilter ? "No quotes match your filter" : "Start creating quotes",
+      hasActiveFilter ? "Try switching status or clearing your search query." : "Select + New to outline estimated costs for your customers.",
+      hasActiveFilter ? '<button type="button" class="btn" id="quoteClearEmpty">Clear</button>' : '<button type="button" class="btn primary" data-jump="new_quote">+ New</button>'
+    ) + "</div>";
   } else {
-    body = '<div class="ios-table-wrap ios-inv-table"><table><thead><tr><th>Number</th><th>Contact</th><th>Date</th><th>Status</th><th class="num">Total</th><th></th></tr></thead><tbody>' +
-      list.map(q => '<tr data-q-search="' + esc([q.number,q.contact,q.memo,q.total].join(' ').toLowerCase()) + '"><td><button type="button" class="invoice-preview-link" data-quote-preview="' + esc(q.number) + '">' + esc(q.number) + '</button></td><td>' + esc(q.contact || '') + '</td><td>' + esc(q.date || '') + '</td><td><span class="ios-badge' + (q.status === 'draft' ? ' draft' : '') + '">' + esc(q.status) + '</span></td><td class="num">' + moneyText(q.currency || currency,q.total) + '</td><td><button type="button" class="invoice-action-icon invoice-menu-toggle" data-quote-menu="' + esc(q.number) + '" data-status="' + esc(q.status) + '" aria-label="Actions for ' + esc(q.number) + '" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg></button></td></tr>').join('') + '</tbody></table></div>';
+    body = '<div class="hs-table-wrap"><table><thead><tr><th class="hs-chk-col"><input type="checkbox" class="hs-chk" id="quoteSelectAll" aria-label="Select all quotes"></th><th>Number</th><th>Contact</th><th>Date</th><th>Expiry date</th><th>Status</th><th class="num">Total</th><th></th></tr></thead><tbody>' +
+      list.map(q => '<tr><td class="hs-chk-col"><input type="checkbox" class="hs-chk" data-q-chk="' + esc(q.number) + '" aria-label="Select ' + esc(q.number) + '"></td><td><button type="button" class="invoice-preview-link" data-quote-preview="' + esc(q.number) + '">' + esc(q.number) + '</button></td><td>' + esc(q.contact || '--') + '</td><td>' + esc(q.date || '--') + '</td><td>' + esc(q.expiry_date || '--') + '</td><td><span class="ios-badge' + (q.status === 'draft' ? ' draft' : '') + '">' + esc(q.status) + '</span></td><td class="num">' + moneyText(q.currency || currency,q.total) + '</td><td class="hs-acts-col"><button type="button" class="invoice-action-icon invoice-menu-toggle" data-quote-menu="' + esc(q.number) + '" data-status="' + esc(q.status) + '" aria-label="Actions for ' + esc(q.number) + '" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg></button></td></tr>').join('') + '</tbody></table></div>';
   }
-  document.getElementById("main").innerHTML = '<div class="ios-sales">' +
-    iosTitle("Quotes", null, '') +
-    '<div class="invoice-tabs-actions-row"><div class="quote-tab-row">' + seg + '</div><div class="ios-actions ios-inv-title-actions"><div class="ios-popover ios-inv-new"><button type="button" class="btn" data-invoice-more aria-haspopup="menu" aria-expanded="false" aria-label="More quote actions">⋮</button><div class="ios-popover-menu" data-invoice-more-menu hidden><button type="button" data-quote-import>Import</button><button type="button" data-quote-export>Export</button></div></div><button type="button" class="btn primary" data-jump="new_quote">+ New</button></div></div>' +
-    '<div class="sales-search-row"><label class="ios-inv-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="quoteSearch" type="search" aria-label="Search quotes" placeholder="Search contact, amount, reference or quote number" autocomplete="off"></label></div>' + body + '</div>';
+  const headHtml =
+    '<div class="hs-head">' +
+      '<h1>Quotes</h1>' +
+      '<div class="hs-head-actions">' +
+        '<div class="ios-popover ios-inv-new">' +
+          '<button type="button" class="hs-circle-btn" data-invoice-more aria-haspopup="menu" aria-expanded="false" aria-label="More quote actions">⋮</button>' +
+          '<div class="ios-popover-menu" data-invoice-more-menu hidden>' +
+            '<button type="button" data-quote-import>Import</button>' +
+            '<button type="button" data-quote-export>Export</button>' +
+          '</div>' +
+        '</div>' +
+        '<button type="button" class="btn primary" data-jump="new_quote">+ New</button>' +
+      '</div>' +
+    '</div>';
+  const toolbarHtml =
+    '<div class="hs-toolbar">' +
+      '<label class="hs-status-wrap">' +
+        '<select id="quoteStatusFilter" aria-label="Filter quotes by status">' +
+          statusOpts.map((o) => '<option value="' + esc(o.id) + '"' + (o.id === status ? ' selected' : '') + '>' + esc(o.label) + '</option>').join('') +
+        '</select>' +
+      '</label>' +
+      (hasActiveFilter ? '<button type="button" class="hs-filter-clear" id="quoteClearFilters">Clear</button>' : '') +
+      '<div class="hs-toolbar-right">' +
+        (hasActiveFilter ? '<span class="muted" style="font-size:12.5px;">' + list.length + ' of ' + rows.length + ' shown</span>' : '') +
+        '<label class="hs-search">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
+          '<input id="quoteSearch" type="search" aria-label="Search quotes" placeholder="Search ( / )" autocomplete="off" value="' + esc(__jbQuoteSearch || "") + '">' +
+        '</label>' +
+      '</div>' +
+    '</div>';
+  document.getElementById("main").innerHTML = '<div class="ios-sales"><div class="hs-page">' + headHtml + tabsHtml + toolbarHtml + body + '</div></div>';
   wireInvoiceListingToolbar();
-  document.querySelectorAll("[data-quote-seg]").forEach((btn) => {
-    btn.addEventListener("click", () => { __jbQuoteStatus = btn.getAttribute("data-quote-seg"); render(); });
+  document.querySelectorAll("#main [data-quote-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => { __jbQuoteStatus = btn.getAttribute("data-quote-tab") || "all"; render(); });
+  });
+  document.getElementById("quoteStatusFilter")?.addEventListener("change", (ev) => { __jbQuoteStatus = ev.target.value || "all"; render(); });
+  const clearQuotes = () => { __jbQuoteStatus = "all"; __jbQuoteSearch = ""; render(); };
+  document.getElementById("quoteClearFilters")?.addEventListener("click", clearQuotes);
+  document.getElementById("quoteClearEmpty")?.addEventListener("click", clearQuotes);
+  document.getElementById("quoteSelectAll")?.addEventListener("change", (ev) => {
+    document.querySelectorAll("#main [data-q-chk]").forEach((cb) => { cb.checked = ev.target.checked; });
   });
   const search = document.getElementById("quoteSearch");
   search?.addEventListener("input", () => {
-    const q = search.value.trim().toLowerCase();
-    document.querySelectorAll("[data-q-search]").forEach((row) => { row.hidden = q && !row.getAttribute("data-q-search").includes(q); });
+    __jbQuoteSearch = search.value;
+    clearTimeout(search._timer);
+    search._timer = setTimeout(async () => {
+      const pos = search.selectionStart;
+      await render();
+      const again = document.getElementById("quoteSearch");
+      if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch {} }
+    }, 180);
   });
 }
 // One CSV row per quote; lines are JSON so quantities and tax rates survive export.
@@ -417,54 +472,210 @@ async function renderProducts(client) {
   const rows = await api("list_products", { client }).catch(() => []);
   let body;
   if (!rows.length) {
-    body = '<div class="ios-card">' + iosEmpty("Save time creating invoices", "Add products and services you buy and sell to your invoices, quotes and other documents.", '<button type="button" class="btn primary" data-crud="new-product">New item</button>') + "</div>";
+    body = '<div class="hs-table-wrap">' + iosEmpty("Save time creating invoices", "Add products and services you buy and sell to your invoices, quotes and other documents.", '<button type="button" class="btn primary" data-crud="new-product">+ New</button>') + "</div>";
   } else {
-    body = '<div class="ios-table-wrap ios-inv-table"><table><thead><tr><th>Code</th><th>Name</th><th>Type</th><th class="num">Sales price</th><th class="num">Purchase price</th></tr></thead><tbody>' +
-      rows.map((p) => '<tr data-p-search="' + esc([p.code, p.name].join(" ").toLowerCase()) + '"><td>' + esc(p.code) + '</td><td>' + esc(p.name) + '</td><td>' + esc(p.kind || "") + '</td><td class="num">' + fmt(p.sales_price) + '</td><td class="num">' + fmt(p.purchase_price) + '</td></tr>').join("") +
+    body = '<div class="hs-table-wrap"><table><thead><tr><th class="hs-chk-col"><input type="checkbox" class="hs-chk" id="prodSelectAll" aria-label="Select all items"></th><th>Code</th><th>Name</th><th>Type</th><th class="num">Sales price</th><th class="num">Purchase price</th></tr></thead><tbody>' +
+      rows.map((p) => '<tr data-p-search="' + esc([p.code, p.name, p.kind].join(" ").toLowerCase()) + '" data-p-kind="' + esc(String(p.kind || "").toLowerCase()) + '"><td class="hs-chk-col"><input type="checkbox" class="hs-chk" data-p-chk="' + esc(p.code) + '"></td><td><strong style="color:#0b72b9;">' + esc(p.code) + '</strong></td><td>' + esc(p.name || '--') + '</td><td>' + esc(p.kind || '--') + '</td><td class="num">' + fmt(p.sales_price) + '</td><td class="num">' + fmt(p.purchase_price) + '</td></tr>').join("") +
       "</tbody></table></div>";
   }
-  document.getElementById("main").innerHTML = '<div class="ios-sales">' +
-    iosCrumb([{ label: "Sales overview", jump: "sales_overview" }, { label: "Products and services" }]) +
-    iosTitle("Products and services", null, "") +
-    '<div class="invoice-tabs-actions-row"><span></span><div class="ios-actions ios-inv-title-actions"><div class="ios-popover ios-inv-new"><button type="button" class="btn" data-invoice-more aria-haspopup="menu" aria-expanded="false" aria-label="More product actions">⋮</button><div class="ios-popover-menu" data-invoice-more-menu hidden><button type="button" data-ios-noop="import-products">Import</button><button type="button" data-ios-noop="export-products">Export</button></div></div><button type="button" class="btn primary" data-crud="new-product">+ New</button></div></div>' +
-    '<div class="sales-search-row"><label class="ios-inv-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="productSearch" type="search" aria-label="Search products and services" placeholder="Search products and services" autocomplete="off"></label></div>' + body + "</div>";
+  const headHtml =
+    '<div class="hs-head">' +
+      '<h1>Products and services</h1>' +
+      '<div class="hs-head-actions">' +
+        '<div class="ios-popover ios-inv-new">' +
+          '<button type="button" class="hs-circle-btn" data-invoice-more aria-haspopup="menu" aria-expanded="false" aria-label="More product actions">⋮</button>' +
+          '<div class="ios-popover-menu" data-invoice-more-menu hidden>' +
+            '<button type="button" data-ios-noop="import-products">Import</button>' +
+            '<button type="button" data-ios-noop="export-products">Export</button>' +
+          '</div>' +
+        '</div>' +
+        '<button type="button" class="btn primary" data-crud="new-product">+ New</button>' +
+      '</div>' +
+    '</div>';
+  const toolbarHtml =
+    '<div class="hs-toolbar">' +
+      '<label class="hs-status-wrap">' +
+        '<select id="prodTypeFilter" aria-label="Filter products by type">' +
+          '<option value="all">All (' + rows.length + ')</option>' +
+          '<option value="service">Service</option>' +
+          '<option value="product">Product</option>' +
+        '</select>' +
+      '</label>' +
+      '<div class="hs-toolbar-right">' +
+        '<label class="hs-search">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
+          '<input id="productSearch" type="search" aria-label="Search products and services" placeholder="Search ( / )" autocomplete="off">' +
+        '</label>' +
+      '</div>' +
+    '</div>';
+  document.getElementById("main").innerHTML = '<div class="ios-sales"><div class="hs-page">' + headHtml + toolbarHtml + body + "</div></div>";
   wireInvoiceListingToolbar();
-  document.getElementById("productSearch")?.addEventListener("input", (ev) => {
-    const q = ev.target.value.trim().toLowerCase();
-    document.querySelectorAll("[data-p-search]").forEach((row) => { row.hidden = q && !row.getAttribute("data-p-search").includes(q); });
+  const applyProdFilter = () => {
+    const q = (document.getElementById("productSearch")?.value || "").trim().toLowerCase();
+    const k = (document.getElementById("prodTypeFilter")?.value || "all").toLowerCase();
+    document.querySelectorAll("[data-p-search]").forEach((row) => {
+      const okQ = !q || row.getAttribute("data-p-search").includes(q);
+      const okK = k === "all" || row.getAttribute("data-p-kind") === k;
+      row.hidden = !(okQ && okK);
+    });
+  };
+  document.getElementById("productSearch")?.addEventListener("input", applyProdFilter);
+  document.getElementById("prodTypeFilter")?.addEventListener("change", applyProdFilter);
+  document.getElementById("prodSelectAll")?.addEventListener("change", (ev) => {
+    document.querySelectorAll("#main [data-p-chk]").forEach((cb) => { cb.checked = ev.target.checked; });
   });
 }
+
+const __jbCreditSelected = new Set();
 
 async function renderCreditNotes(client, kind) {
   const rows = await api("list_credit_notes", { client, kind }).catch(() => []);
   const currency = iosSalesCurrency(client);
   const title = kind === "sales" ? "Invoices" : "Bills";
-  const actions = kind === "sales"
-    ? '<button type="button" class="btn" data-ios-noop="import-credit-notes">Import</button><button type="button" class="btn" data-ios-export="credit_notes">Export</button><button type="button" class="btn primary" data-jump="new_credit_note">+ New</button>'
-    : '<button type="button" class="btn primary" data-crud="new-credit-note" data-kind="purchase">+ New</button>';
-  const status = kind === "sales" ? __jbCreditStatus : "all";
-  const query = kind === "sales" ? __jbCreditSearch.trim() : "";
-  const filtered = rows.filter(q => (!status || status === "all" || q.status === status) && (!query || iosInvMatchesSearch([q.number, q.contact, q.status, q.date, q.memo], query)));
+  if (kind !== "sales") {
+    const actions = '<button type="button" class="btn primary" data-crud="new-credit-note" data-kind="purchase">+ New</button>';
+    let body;
+    if (!rows.length) {
+      body = '<div class="hs-table-wrap">' + iosEmpty("No credit notes yet", "Create a credit note when you need to adjust a supplier bill.", actions) + "</div>";
+    } else {
+      body = '<div class="hs-table-wrap"><table><thead><tr><th class="hs-chk-col"><input type="checkbox" class="hs-chk" id="pcnSelectAll" aria-label="Select all"></th><th>Number</th><th>Contact</th><th>Date</th><th>Status</th><th class="num">Total</th><th class="num">Available</th><th></th></tr></thead><tbody>' +
+        rows.map((q) => '<tr data-pcn-search="' + esc([q.number, q.contact, q.status, q.date].join(" ").toLowerCase()) + '" data-pcn-status="' + esc(q.status) + '"><td class="hs-chk-col"><input type="checkbox" class="hs-chk" data-pcn-chk="' + esc(q.number) + '"></td><td><strong style="color:#0b72b9;">' + esc(q.number) + "</strong></td><td>" + esc(q.contact || "--") + "</td><td>" + esc(q.date || "--") + '</td><td><span class="ios-badge' + (q.status === "draft" ? " draft" : "") + '">' + esc(q.status) + '</span></td><td class="num">' + moneyText(q.currency || currency, q.total) + '</td><td class="num">' + (q.status === 'issued' ? moneyText(q.currency || currency, q.available) : '--') + '</td><td class="hs-acts-col">' +
+          (q.status === "draft" ? '<button type="button" class="btn small primary" data-issue-cn="' + esc(q.number) + '" data-kind="' + kind + '">Issue</button> ' : "") +
+          (q.status === 'issued' ? '<button type="button" class="btn small" data-allocate-cn="' + esc(q.number) + '" data-kind="' + kind + '">Allocations</button> ' : '') +
+          (q.status !== "void" ? '<button type="button" class="btn small" data-void-cn="' + esc(q.number) + '" data-kind="' + kind + '" data-status="' + esc(q.status) + '">Void</button>' : '<span class="muted" style="font-size:12px;">Voided ' + esc(q.void_date || '') + '</span>') +
+          "</td></tr>").join("") + "</tbody></table></div>";
+    }
+    const pHead = '<div class="hs-head"><h1>Bills</h1><div class="hs-head-actions">' + actions + '</div></div>';
+    const pToolbar =
+      '<div class="hs-toolbar">' +
+        '<label class="hs-status-wrap"><select id="pcnStatusFilter" aria-label="Filter by status">' +
+          '<option value="all">All (' + rows.length + ')</option>' +
+          '<option value="draft">Draft (' + rows.filter((r) => r.status === "draft").length + ')</option>' +
+          '<option value="issued">Issued (' + rows.filter((r) => r.status === "issued").length + ')</option>' +
+          '<option value="void">Void (' + rows.filter((r) => r.status === "void").length + ')</option>' +
+        '</select></label>' +
+        '<div class="hs-toolbar-right"><label class="hs-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="pcnSearch" type="search" placeholder="Search ( / )" autocomplete="off"></label></div>' +
+      '</div>';
+    document.getElementById("main").innerHTML = '<div class="ios-sales"><div class="hs-page">' + pHead + purchaseDocumentTabs("credit_notes_purchase") + pToolbar + body + "</div></div>";
+    const applyPcn = () => {
+      const q = (document.getElementById("pcnSearch")?.value || "").trim().toLowerCase();
+      const s = document.getElementById("pcnStatusFilter")?.value || "all";
+      document.querySelectorAll("[data-pcn-search]").forEach((row) => {
+        row.hidden = !((!q || row.getAttribute("data-pcn-search").includes(q)) && (s === "all" || row.getAttribute("data-pcn-status") === s));
+      });
+    };
+    document.getElementById("pcnSearch")?.addEventListener("input", applyPcn);
+    document.getElementById("pcnStatusFilter")?.addEventListener("change", applyPcn);
+    document.getElementById("pcnSelectAll")?.addEventListener("change", (ev) => {
+      document.querySelectorAll("#main [data-pcn-chk]").forEach((cb) => { cb.checked = ev.target.checked; });
+    });
+    return;
+  }
+
+  const status = __jbCreditStatus || "all";
+  const query = String(__jbCreditSearch || "").trim();
+  const filtered = rows.filter((q) =>
+    (status === "all" || q.status === status) &&
+    (!query || iosInvMatchesSearch([q.number, q.contact, q.status, q.date, q.memo], query))
+  );
+  const hasActiveFilter = status !== "all" || Boolean(query);
+  const allChecked = filtered.length > 0 && filtered.every((q) => __jbCreditSelected.has(q.number));
+  const statusOpts = [
+    { id: "all", label: "All (" + rows.length + ")" },
+    { id: "draft", label: "Draft (" + rows.filter((r) => r.status === "draft").length + ")" },
+    { id: "issued", label: "Issued (" + rows.filter((r) => r.status === "issued").length + ")" },
+    { id: "void", label: "Void (" + rows.filter((r) => r.status === "void").length + ")" },
+  ];
+  const headHtml =
+    '<div class="hs-head">' +
+      '<h1>Invoices</h1>' +
+      '<div class="hs-head-actions">' +
+        '<div class="ios-popover ios-inv-new">' +
+          '<button type="button" class="hs-circle-btn" data-invoice-more aria-haspopup="menu" aria-expanded="false" aria-label="More actions">⋮</button>' +
+          '<div class="ios-popover-menu" data-invoice-more-menu hidden>' +
+            '<button type="button" data-ios-noop="import-credit-notes">Import</button>' +
+            '<button type="button" data-ios-export="credit_notes">Export</button>' +
+          '</div>' +
+        '</div>' +
+        '<button type="button" class="btn primary" data-jump="new_credit_note">+ New</button>' +
+      '</div>' +
+    '</div>';
+  const toolbarHtml =
+    '<div class="hs-toolbar">' +
+      '<label class="hs-status-wrap">' +
+        '<select id="creditStatusFilter" aria-label="Filter credit notes by status">' +
+          statusOpts.map((o) => '<option value="' + esc(o.id) + '"' + (o.id === status ? ' selected' : '') + '>' + esc(o.label) + '</option>').join('') +
+        '</select>' +
+      '</label>' +
+      (hasActiveFilter ? '<button type="button" class="hs-filter-clear" id="creditClearFilters">Clear</button>' : '') +
+      '<div class="hs-toolbar-right">' +
+        (hasActiveFilter ? '<span class="muted" style="font-size:12.5px;">' + filtered.length + ' of ' + rows.length + ' shown</span>' : '') +
+        '<label class="hs-search">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
+          '<input type="search" id="creditSearch" aria-label="Search credit notes" placeholder="Search ( / )" autocomplete="off" value="' + esc(__jbCreditSearch || "") + '">' +
+        '</label>' +
+      '</div>' +
+    '</div>';
+  const filtersRowHtml = '';
   let body;
   if (!filtered.length) {
-    body = '<div class="ios-card">' + iosEmpty(query ? "No credit notes match your search" : "No credit notes yet", query ? "Try another number, contact or status." : (kind === "sales" ? "Create a credit note when you need to refund or adjust a sale." : "Create a credit note when you need to adjust a supplier bill."), kind === "sales" ? '<button type="button" class="btn primary" data-jump="new_credit_note">+ New</button>' : actions) + "</div>";
+    body = '<div class="hs-table-wrap">' + iosEmpty(
+      hasActiveFilter ? "No credit notes match your filters" : "No credit notes yet",
+      hasActiveFilter ? "Try adjusting your status, contact, or search query." : "Create a credit note when you need to refund or adjust a sale.",
+      hasActiveFilter ? '<button type="button" class="btn" id="creditClearEmpty">Clear filters</button>' : '<button type="button" class="btn primary" data-jump="new_credit_note">+ New</button>'
+    ) + '</div>';
   } else {
-    body = '<div class="ios-table-wrap ios-inv-table"><table><thead><tr><th>Number</th><th>Contact</th><th>Date</th><th>Status</th><th>Total</th><th>Available</th><th></th></tr></thead><tbody>' +
-      filtered.map((q) => "<tr><td><strong>" + esc(q.number) + "</strong></td><td>" + esc(q.contact || "—") + "</td><td>" + esc(q.date || "—") + '</td><td><span class="ios-badge' + (q.status === "draft" ? " draft" : "") + '">' + esc(q.status) + '</span></td><td class="num">' + moneyText(q.currency || currency, q.total) + '</td><td class="num">' + (q.status === 'issued' ? moneyText(q.currency || currency,q.available) : '—') + '</td><td>' +
-        (q.status === "draft" ? '<button type="button" class="btn small primary" data-issue-cn="' + esc(q.number) + '" data-kind="' + kind + '">Issue</button>' : "") +
-        (q.status === 'issued' ? '<button type="button" class="btn small" data-allocate-cn="' + esc(q.number) + '" data-kind="' + kind + '">Allocations</button>' : '') +
-        (q.status !== "void" ? '<button type="button" class="btn small" data-void-cn="' + esc(q.number) + '" data-kind="' + kind + '" data-status="' + esc(q.status) + '">Void</button>' : '<span>Voided ' + esc(q.void_date || '') + (q.void_journal_entry ? ' · reversal #' + esc(q.void_journal_entry) : '') + (q.void_reason ? ' · ' + esc(q.void_reason) : '') + '</span>') +
-        "</td></tr>").join("") + "</tbody></table></div>";
+    body = '<div class="hs-table-wrap"><table><thead><tr>' +
+      '<th class="hs-chk-col"><input type="checkbox" class="hs-chk" id="creditSelectAll" aria-label="Select all credit notes"' + (allChecked ? ' checked' : '') + '></th>' +
+      '<th>Number</th><th>Contact</th><th>Date</th><th>Status</th><th class="num">Total</th><th class="num">Available</th><th></th></tr></thead><tbody>' +
+      filtered.map((q) => {
+        const checked = __jbCreditSelected.has(q.number);
+        return '<tr>' +
+          '<td class="hs-chk-col"><input type="checkbox" class="hs-chk" data-cn-chk="' + esc(q.number) + '" aria-label="Select ' + esc(q.number) + '"' + (checked ? ' checked' : '') + '></td>' +
+          '<td><strong style="color:#0b72b9;">' + esc(q.number) + '</strong></td>' +
+          '<td>' + esc(q.contact || "--") + '</td>' +
+          '<td>' + esc(q.date || "--") + '</td>' +
+          '<td><span class="ios-badge' + (q.status === "draft" ? " draft" : "") + '">' + esc(q.status) + '</span></td>' +
+          '<td class="num">' + moneyText(q.currency || currency, q.total) + '</td>' +
+          '<td class="num">' + (q.status === 'issued' ? moneyText(q.currency || currency, q.available) : '--') + '</td>' +
+          '<td class="hs-acts-col">' +
+            (q.status === "draft" ? '<button type="button" class="btn small primary" data-issue-cn="' + esc(q.number) + '" data-kind="sales">Issue</button> ' : "") +
+            (q.status === 'issued' ? '<button type="button" class="btn small" data-allocate-cn="' + esc(q.number) + '" data-kind="sales">Allocations</button> ' : '') +
+            (q.status !== "void" ? '<button type="button" class="btn small" data-void-cn="' + esc(q.number) + '" data-kind="sales" data-status="' + esc(q.status) + '">Void</button>' : '<span class="muted" style="font-size:12px;">Voided ' + esc(q.void_date || '') + (q.void_journal_entry ? ' · #' + esc(q.void_journal_entry) : '') + '</span>') +
+          '</td></tr>';
+      }).join("") + '</tbody></table></div>';
   }
-  document.getElementById("main").innerHTML = '<div class="ios-sales">' +
-    iosCrumb([{ label: kind === "sales" ? "Sales overview" : "Purchases overview", jump: kind === "sales" ? "sales_overview" : "purchases_overview" }, { label: kind === "sales" ? "Invoices" : title }]) +
-    iosTitle(title, null, "") + (kind === "sales" ? invoiceListingToolbar("credit_notes_sales", '<button type="button" data-ios-noop="import-credit-notes">Import</button>', '<button type="button" data-ios-export="credit_notes">Export</button>', 'data-jump="new_credit_note"') + invoiceFilterMarkup("creditStatusFilter", "creditSearch", status, [{id:"all",label:"All",count:rows.length},{id:"draft",label:"Draft",count:rows.filter(r=>r.status==="draft").length},{id:"issued",label:"Issued",count:rows.filter(r=>r.status==="issued").length},{id:"void",label:"Void",count:rows.filter(r=>r.status==="void").length}], query, "Search number, contact or status") : '<div class="invoice-tabs-actions-row">' + purchaseDocumentTabs("credit_notes_purchase") + '<div class="ios-actions ios-inv-title-actions"><button type="button" class="btn primary" data-crud="new-credit-note" data-kind="purchase">+ New</button></div></div>') + body + "</div>";
-  if (kind === "sales") {
-    wireInvoiceListingToolbar();
-    document.getElementById("creditStatusFilter")?.addEventListener("change", ev => { __jbCreditStatus = ev.target.value || "all"; render(); });
-    const search = document.getElementById("creditSearch");
-    search?.addEventListener("input", () => { __jbCreditSearch = search.value; clearTimeout(search._timer); search._timer = setTimeout(() => render(), 180); });
-  }
+  document.getElementById("main").innerHTML = '<div class="ios-sales"><div class="hs-page">' +
+    headHtml + invoiceSectionTabs("credit_notes_sales") + toolbarHtml + filtersRowHtml + body + '</div></div>';
+  wireInvoiceListingToolbar();
+  document.getElementById("creditStatusFilter")?.addEventListener("change", (ev) => { __jbCreditStatus = ev.target.value || "all"; render(); });
+  const clearCn = () => { __jbCreditStatus = "all"; __jbCreditSearch = ""; render(); };
+  document.getElementById("creditClearFilters")?.addEventListener("click", clearCn);
+  document.getElementById("creditClearEmpty")?.addEventListener("click", clearCn);
+  document.getElementById("creditSelectAll")?.addEventListener("change", (ev) => {
+    const on = ev.target.checked;
+    filtered.forEach((q) => { if (on) __jbCreditSelected.add(q.number); else __jbCreditSelected.delete(q.number); });
+    document.querySelectorAll("#main [data-cn-chk]").forEach((cb) => { cb.checked = on; });
+  });
+  document.querySelectorAll("#main [data-cn-chk]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      const num = cb.getAttribute("data-cn-chk");
+      if (cb.checked) __jbCreditSelected.add(num); else __jbCreditSelected.delete(num);
+      const selAll = document.getElementById("creditSelectAll");
+      if (selAll) selAll.checked = filtered.length > 0 && filtered.every((q) => __jbCreditSelected.has(q.number));
+    });
+  });
+  const search = document.getElementById("creditSearch");
+  search?.addEventListener("input", () => {
+    __jbCreditSearch = search.value;
+    clearTimeout(search._timer);
+    search._timer = setTimeout(async () => {
+      const pos = search.selectionStart;
+      await render();
+      const again = document.getElementById("creditSearch");
+      if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch {} }
+    }, 180);
+  });
 }
 
 async function renderContactsPage(client, type) {
@@ -476,27 +687,37 @@ async function renderContactsPage(client, type) {
     rows = rows.filter((r) => !archived.has(r.id));
   }
   const title = type === "customer" ? "Customers" : type === "supplier" ? "Suppliers" : type === "archived" ? "Archived contacts" : "All contacts";
-  const actions = type === "archived" ? "" : '<button type="button" class="btn primary" data-crud="add-contact" data-type="' + (type === "supplier" ? "supplier" : "customer") + '">New contact</button>';
-  const crumb = type === "customer"
-    ? iosCrumb([{ label: "Sales overview", jump: "sales_overview" }, { label: "Customers" }])
-    : "";
+  const newBtn = type === "archived" ? "" : '<button type="button" class="btn primary" data-crud="add-contact" data-type="' + (type === "supplier" ? "supplier" : "customer") + '">+ New</button>';
   let body;
   if (!rows.length) {
-    body = '<div class="ios-card">' + iosEmpty(type === "customer" ? "No customers yet" : "No contacts yet", "Add a contact to use on invoices, bills and quotes.", actions) + "</div>";
+    body = '<div class="hs-table-wrap">' + iosEmpty(type === "customer" ? "No customers yet" : type === "supplier" ? "No suppliers yet" : "No contacts yet", "Add a contact to use on invoices, bills and quotes.", newBtn) + "</div>";
   } else {
-    body = '<div class="ios-table-wrap ios-inv-table"><table><thead><tr><th>Name</th><th></th></tr></thead><tbody>' +
-      rows.map((r) => '<tr data-c-search="' + esc(String(r.name || "").toLowerCase()) + '"><td><strong>' + esc(r.name) + '</strong></td><td>' +
+    body = '<div class="hs-table-wrap"><table><thead><tr><th class="hs-chk-col"><input type="checkbox" class="hs-chk" id="contactSelectAll" aria-label="Select all contacts"></th><th>Name</th><th>Type</th><th></th></tr></thead><tbody>' +
+      rows.map((r) => '<tr data-c-search="' + esc([r.name, r.type].join(" ").toLowerCase()) + '"><td class="hs-chk-col"><input type="checkbox" class="hs-chk" data-c-chk="' + esc(r.id) + '"></td><td><strong style="color:#0b72b9;">' + esc(r.name) + '</strong></td><td>' + esc(r.type || type || '--') + '</td><td class="hs-acts-col">' +
         (type === "archived"
           ? '<button type="button" class="btn small" data-archive-contact="' + r.id + '" data-archived="0">Restore</button>'
           : '<button type="button" class="btn small" data-archive-contact="' + r.id + '" data-archived="1">Archive</button>') +
         "</td></tr>").join("") + "</tbody></table></div>";
   }
-  const customerToolbar = type === "customer"
-    ? '<div class="invoice-tabs-actions-row"><span></span><div class="ios-actions ios-inv-title-actions"><div class="ios-popover ios-inv-new"><button type="button" class="btn" data-invoice-more aria-haspopup="menu" aria-expanded="false" aria-label="More customer actions">⋮</button><div class="ios-popover-menu" data-invoice-more-menu hidden><button type="button" data-ios-noop="import-customers">Import</button><button type="button" data-ios-noop="export-customers">Export</button></div></div><button type="button" class="btn primary" data-crud="add-contact" data-type="customer">+ New</button></div></div>' +
-      '<div class="sales-search-row"><label class="ios-inv-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="contactSearch" type="search" aria-label="Search customers" placeholder="Search customers" autocomplete="off"></label></div>'
-    : (rows.length ? '<div class="ios-search"><input id="contactSearch" type="search" placeholder="Search for a contact"></div>' : "");
-  document.getElementById("main").innerHTML = '<div class="ios-sales">' + crumb + iosTitle(title, null, type === "customer" ? "" : actions) + customerToolbar + body + "</div>";
+  const moreMenu = type === "customer"
+    ? '<div class="ios-popover ios-inv-new"><button type="button" class="hs-circle-btn" data-invoice-more aria-haspopup="menu" aria-expanded="false" aria-label="More customer actions">⋮</button><div class="ios-popover-menu" data-invoice-more-menu hidden><button type="button" data-ios-noop="import-customers">Import</button><button type="button" data-ios-noop="export-customers">Export</button></div></div>'
+    : "";
+  const headHtml = '<div class="hs-head"><h1>' + esc(title) + '</h1><div class="hs-head-actions">' + moreMenu + newBtn + '</div></div>';
+  const toolbarHtml =
+    '<div class="hs-toolbar">' +
+      '<span class="muted" style="font-size:13px;">' + rows.length + ' ' + esc(title.toLowerCase()) + '</span>' +
+      '<div class="hs-toolbar-right">' +
+        '<label class="hs-search">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
+          '<input id="contactSearch" type="search" aria-label="Search ' + esc(title.toLowerCase()) + '" placeholder="Search ( / )" autocomplete="off">' +
+        '</label>' +
+      '</div>' +
+    '</div>';
+  document.getElementById("main").innerHTML = '<div class="ios-sales"><div class="hs-page">' + headHtml + toolbarHtml + body + "</div></div>";
   if (type === "customer") wireInvoiceListingToolbar();
+  document.getElementById("contactSelectAll")?.addEventListener("change", (ev) => {
+    document.querySelectorAll("#main [data-c-chk]").forEach((cb) => { cb.checked = ev.target.checked; });
+  });
   document.getElementById("contactSearch")?.addEventListener("input", (ev) => {
     const q = ev.target.value.trim().toLowerCase();
     document.querySelectorAll("[data-c-search]").forEach((row) => { row.hidden = q && !row.getAttribute("data-c-search").includes(q); });
@@ -525,17 +746,6 @@ async function renderSalesStatements(client) {
     iosCrumb([{ label: "Sales overview", jump: "sales_overview" }, { label: "Statements" }]) +
     iosTitle("Statements", null, "") + filter + body + "</div>";
   document.getElementById("stmtUpdate")?.addEventListener("click", () => render());
-}
-
-async function renderOnlinePaymentsSales(client) {
-  const currency = iosSalesCurrency(client);
-  document.getElementById("main").innerHTML = '<div class="ios-sales">' +
-    iosCrumb([{ label: "Sales overview", jump: "sales_overview" }, { label: "Online payments" }]) +
-    iosTitle("Online payments", null, "") +
-    '<div class="ios-grid-2">' +
-    iosCard("Status", '<div class="widget-metrics"><div><strong>' + moneyText(currency, 0) + '</strong><span>Total balance</span></div><div><strong>' + moneyText(currency, 0) + '</strong><span>Available to pay out</span></div></div><p class="ios-note">No Stripe (or other) provider is connected. Customers cannot pay invoices online yet. Record payments manually from an issued invoice.</p><p class="page-actions"><button type="button" class="btn" data-ios-noop="stripe">Start with Stripe</button></p>') +
-    iosCard("Supported methods", '<p class="ios-note">When a provider is connected, card brands and wallets will show here. JournalBot will not pretend a payout succeeded.</p>') +
-    "</div></div>";
 }
 
 async function renderImportInvoices(client) {
@@ -649,7 +859,6 @@ async function renderSalesPreferences(client) {
     iosTitle("Sales settings", null, "") +
     '<div class="ios-card" style="padding:20px;margin-bottom:14px"><h2>Invoice settings</h2><p class="ios-note">Set the prefix and manage invoice templates.</p><p><button type="button" class="btn" id="openInvoiceSettings">Manage templates</button></p>' +
     '<form id="salesSettingsForm" class="form-grid"><label class="ios-field"><span>Invoice prefix</span><input name="invoice_prefix" maxlength="30" required value="' + esc(settings.invoice_prefix || 'INV-') + '"></label><div><button class="btn primary" type="submit">Save settings</button></div></form></div>' +
-    '<div class="ios-card" style="padding:20px;margin-bottom:14px"><h2>Online payments</h2><p><span class="ios-badge draft">Not connected</span></p><p class="ios-note">Online payment providers are not connected yet. Record payments manually on issued invoices.</p></div>' +
     '<div class="ios-card" style="padding:20px"><h2>Invoice reminders</h2><p><span class="ios-badge draft">Unavailable</span></p><p class="ios-note">Automatic email reminders are not available yet.</p></div></div>';
   document.getElementById('openInvoiceSettings').addEventListener('click', () => openInvoiceSettings(client).catch(error => showNotice(error.message, false)));
   document.getElementById('salesSettingsForm').addEventListener('submit', async (event) => {
@@ -661,25 +870,112 @@ async function renderSalesPreferences(client) {
   });
 }
 
+const __jbRepeatingSelected = new Set();
+
 async function renderRepeatingInvoicesSales(client) {
   const rows = await api("list_repeating", { client, kind: "invoice" }).catch(() => []);
-  const query = __jbRepeatingSearch.trim(), status = __jbRepeatingStatus, today = todayHK();
-  let filtered = rows.filter(r => (status === "all" || (status === "active" ? Number(r.active) !== 0 && (!r.end_date || r.end_date >= today) : Number(r.active) === 0 || (r.end_date && r.end_date < today))) && (!query || iosInvMatchesSearch([r.name, r.payload?.contact, r.every_n, r.unit, r.next_date, r.end_date], query)));
+  const query = String(__jbRepeatingSearch || "").trim();
+  const status = __jbRepeatingStatus || "all";
+  const today = todayHK();
+  const isEnded = (r) => Number(r.active) === 0 || (r.end_date && r.end_date < today);
+  const filtered = rows.filter((r) =>
+    (status === "all" || (status === "active" ? !isEnded(r) : isEnded(r))) &&
+    (!query || iosInvMatchesSearch([r.name, r.payload?.contact, r.every_n, r.unit, r.next_date, r.end_date], query))
+  );
+  const hasActiveFilter = status !== "all" || Boolean(query);
+  const allChecked = filtered.length > 0 && filtered.every((r) => __jbRepeatingSelected.has(String(r.id)));
+  const statusOpts = [
+    { id: "all", label: "All (" + rows.length + ")" },
+    { id: "active", label: "Active (" + rows.filter((r) => !isEnded(r)).length + ")" },
+    { id: "ended", label: "Ended (" + rows.filter((r) => isEnded(r)).length + ")" },
+  ];
+  const headHtml =
+    '<div class="hs-head">' +
+      '<h1>Invoices</h1>' +
+      '<div class="hs-head-actions">' +
+        '<div class="ios-popover ios-inv-new">' +
+          '<button type="button" class="hs-circle-btn" data-invoice-more aria-haspopup="menu" aria-expanded="false" aria-label="More actions">⋮</button>' +
+          '<div class="ios-popover-menu" data-invoice-more-menu hidden>' +
+            '<button type="button" data-ios-noop="import-repeating-invoices">Import</button>' +
+            '<button type="button" data-ios-export="repeating_invoices">Export</button>' +
+          '</div>' +
+        '</div>' +
+        '<button type="button" class="btn primary" data-jump="new_repeating_invoice">+ New</button>' +
+      '</div>' +
+    '</div>';
+  const toolbarHtml =
+    '<div class="hs-toolbar">' +
+      '<label class="hs-status-wrap">' +
+        '<select id="repeatingStatusFilter" aria-label="Filter repeating invoices by status">' +
+          statusOpts.map((o) => '<option value="' + esc(o.id) + '"' + (o.id === status ? ' selected' : '') + '>' + esc(o.label) + '</option>').join('') +
+        '</select>' +
+      '</label>' +
+      (hasActiveFilter ? '<button type="button" class="hs-filter-clear" id="repClearFilters">Clear</button>' : '') +
+      '<div class="hs-toolbar-right">' +
+        (hasActiveFilter ? '<span class="muted" style="font-size:12.5px;">' + filtered.length + ' of ' + rows.length + ' shown</span>' : '') +
+        '<label class="hs-search">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
+          '<input type="search" id="repeatingSearch" aria-label="Search repeating invoices" placeholder="Search ( / )" autocomplete="off" value="' + esc(__jbRepeatingSearch || "") + '">' +
+        '</label>' +
+      '</div>' +
+    '</div>';
+  const filtersRowHtml = '';
   const body = filtered.length
-    ? '<div class="ios-table-wrap ios-inv-table"><table><thead><tr><th>Name</th><th>Contact</th><th>Every</th><th>Next invoice</th><th>End date</th><th>Status</th><th></th></tr></thead><tbody>' +
-      filtered.map((r) => '<tr><td><strong>' + esc(r.name) + '</strong></td><td>' + esc(r.payload?.contact || '—') + '</td><td>' + esc(r.every_n + ' ' + r.unit) + '</td><td>' + esc(r.next_date || '—') + '</td><td>' + esc(r.end_date || 'No end date') + '</td><td><span class="ios-badge">' + (Number(r.active) === 0 || (r.end_date && r.end_date < today) ? 'Ended' : 'Active') + '</span></td><td><button type="button" class="invoice-action-icon" data-delete-repeating="' + esc(r.id) + '" aria-label="Delete repeating invoice"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button></td></tr>').join('') +
+    ? '<div class="hs-table-wrap"><table><thead><tr>' +
+        '<th class="hs-chk-col"><input type="checkbox" class="hs-chk" id="repSelectAll" aria-label="Select all repeating invoices"' + (allChecked ? ' checked' : '') + '></th>' +
+        '<th>Name</th><th>Contact</th><th>Every</th><th>Next invoice</th><th>End date</th><th>Status</th><th></th></tr></thead><tbody>' +
+        filtered.map((r) => {
+          const checked = __jbRepeatingSelected.has(String(r.id));
+          return '<tr>' +
+            '<td class="hs-chk-col"><input type="checkbox" class="hs-chk" data-rep-chk="' + esc(r.id) + '" aria-label="Select ' + esc(r.name) + '"' + (checked ? ' checked' : '') + '></td>' +
+            '<td><strong style="color:#0b72b9;">' + esc(r.name) + '</strong></td>' +
+            '<td>' + esc(r.payload?.contact || "--") + '</td>' +
+            '<td>' + esc(r.every_n + ' ' + r.unit) + '</td>' +
+            '<td>' + esc(r.next_date || "--") + '</td>' +
+            '<td>' + esc(r.end_date || "No end date") + '</td>' +
+            '<td><span class="ios-badge' + (isEnded(r) ? ' draft' : '') + '">' + (isEnded(r) ? 'Ended' : 'Active') + '</span></td>' +
+            '<td class="hs-acts-col"><button type="button" class="invoice-action-icon" data-delete-repeating="' + esc(r.id) + '" aria-label="Delete repeating invoice"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button></td></tr>';
+        }).join('') +
       '</tbody></table></div>'
-    : '<div class="ios-card">' + iosEmpty(query ? "No repeating invoices match" : "No repeating invoices", "Create a repeating schedule to prepare invoices on a regular cycle.", '<button type="button" class="btn primary" data-jump="new_repeating_invoice">+ New</button>') + "</div>";
-  document.getElementById("main").innerHTML = '<div class="ios-sales">' +
-    iosCrumb([{ label: "Sales overview", jump: "sales_overview" }, { label: "Repeating invoices" }]) +
-    iosTitle("Invoices", null, "") + invoiceListingToolbar("repeating_invoices", '<button type="button" data-ios-noop="import-repeating-invoices">Import</button>', '<button type="button" data-ios-export="repeating_invoices">Export</button>', 'data-jump="new_repeating_invoice"') + invoiceFilterMarkup("repeatingStatusFilter", "repeatingSearch", status, [{id:"all",label:"All",count:rows.length},{id:"active",label:"Active",count:rows.filter(r=>Number(r.active)!==0&&(!r.end_date||r.end_date>=today)).length},{id:"ended",label:"Ended",count:rows.filter(r=>Number(r.active)===0||(r.end_date&&r.end_date<today)).length}], query, "Search name, contact or schedule") + body + "</div>";
+    : '<div class="hs-table-wrap">' + iosEmpty(
+        hasActiveFilter ? "No repeating invoices match" : "No repeating invoices",
+        hasActiveFilter ? "Try adjusting your status, contact, or search query." : "Create a repeating schedule to prepare invoices on a regular cycle.",
+        hasActiveFilter ? '<button type="button" class="btn" id="repClearEmpty">Clear filters</button>' : '<button type="button" class="btn primary" data-jump="new_repeating_invoice">+ New</button>'
+      ) + '</div>';
+  document.getElementById("main").innerHTML = '<div class="ios-sales"><div class="hs-page">' +
+    headHtml + invoiceSectionTabs("repeating_invoices") + toolbarHtml + filtersRowHtml + body + '</div></div>';
   wireInvoiceListingToolbar();
-  document.getElementById("repeatingStatusFilter")?.addEventListener("change", ev => { __jbRepeatingStatus = ev.target.value || "all"; render(); });
+  document.getElementById("repeatingStatusFilter")?.addEventListener("change", (ev) => { __jbRepeatingStatus = ev.target.value || "all"; render(); });
+  const clearRep = () => { __jbRepeatingStatus = "all"; __jbRepeatingSearch = ""; render(); };
+  document.getElementById("repClearFilters")?.addEventListener("click", clearRep);
+  document.getElementById("repClearEmpty")?.addEventListener("click", clearRep);
+  document.getElementById("repSelectAll")?.addEventListener("change", (ev) => {
+    const on = ev.target.checked;
+    filtered.forEach((r) => { if (on) __jbRepeatingSelected.add(String(r.id)); else __jbRepeatingSelected.delete(String(r.id)); });
+    document.querySelectorAll("#main [data-rep-chk]").forEach((cb) => { cb.checked = on; });
+  });
+  document.querySelectorAll("#main [data-rep-chk]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      const id = cb.getAttribute("data-rep-chk");
+      if (cb.checked) __jbRepeatingSelected.add(id); else __jbRepeatingSelected.delete(id);
+      const selAll = document.getElementById("repSelectAll");
+      if (selAll) selAll.checked = filtered.length > 0 && filtered.every((r) => __jbRepeatingSelected.has(String(r.id)));
+    });
+  });
   const search = document.getElementById("repeatingSearch");
-  search?.addEventListener("input", () => { __jbRepeatingSearch = search.value; clearTimeout(search._timer); search._timer = setTimeout(() => render(), 180); });
-  document.querySelectorAll("[data-delete-repeating]").forEach(button => button.addEventListener("click", async () => {
+  search?.addEventListener("input", () => {
+    __jbRepeatingSearch = search.value;
+    clearTimeout(search._timer);
+    search._timer = setTimeout(async () => {
+      const pos = search.selectionStart;
+      await render();
+      const again = document.getElementById("repeatingSearch");
+      if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch {} }
+    }, 180);
+  });
+  document.querySelectorAll("[data-delete-repeating]").forEach((button) => button.addEventListener("click", async () => {
     if (!confirm("Delete this repeating invoice schedule?")) return;
-    try { await apiWrite("delete_repeating", {client, id:Number(button.dataset.deleteRepeating)}); showNotice("Repeating invoice deleted.", true); await render(); }
+    try { await apiWrite("delete_repeating", { client, id: Number(button.dataset.deleteRepeating) }); showNotice("Repeating invoice deleted.", true); await render(); }
     catch (error) { showNotice(error.message || String(error), false); }
   }));
 }
@@ -688,7 +984,7 @@ const _booksHandleTabSales = typeof booksHandleTab === "function" ? booksHandleT
 booksHandleTab = async function booksHandleTab(client) {
   const pageTitleEl = document.getElementById("pageTitle");
   if (pageTitleEl) { pageTitleEl.hidden = true; pageTitleEl.textContent = ""; }
-  const salesTabs = new Set(["sales_overview","invoices","new_invoice","new_credit_note","new_quote","new_repeating_invoice","quotes","products","credit_notes_sales","customers","statements","online_payments","import_invoices","invoice_reminders","sales_preferences","repeating_invoices"]);
+  const salesTabs = new Set(["sales_overview","invoices","new_invoice","new_credit_note","new_quote","new_repeating_invoice","quotes","products","credit_notes_sales","customers","statements","import_invoices","invoice_reminders","sales_preferences","repeating_invoices"]);
   const filters = document.querySelector(".page-filters");
   if (filters) filters.style.display = salesTabs.has(tab) ? "none" : "";
   if (tab === "sales_overview") return renderSalesOverview(client);
@@ -706,7 +1002,6 @@ booksHandleTab = async function booksHandleTab(client) {
   if (tab === "contacts_all") return renderContactsPage(client, "all");
   if (tab === "contacts_archived") return renderContactsPage(client, "archived");
   if (tab === "statements") return renderSalesStatements(client);
-  if (tab === "online_payments") return renderOnlinePaymentsSales(client);
   if (tab === "import_invoices") return renderImportInvoices(client);
   if (tab === "invoice_reminders") return renderInvoiceReminders(client);
   if (tab === "sales_preferences") return renderSalesPreferences(client);
@@ -730,7 +1025,6 @@ document.addEventListener("click", (ev) => {
     ev.preventDefault();
     const kind = noop.getAttribute("data-ios-noop");
     const messages = {
-      "stripe": "Stripe is not connected. Online payments stay off until a provider is added.",
       "choose-csv": "CSV import is not available yet. No file was uploaded.",
       "enable-reminders": "Automatic email reminders are not sent from JournalBot yet.",
       "print-statements": "Print is not hooked up yet. You can screenshot or export later.",

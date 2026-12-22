@@ -178,8 +178,10 @@ async function renderPurchasesOverview(client) {
 }
 function simpleTablePage(title, columns, rows, actionsHtml='') {
   const head = columns.map((c) => '<th>' + esc(c) + '</th>').join('');
-  const body = rows.length ? rows.map((r) => '<tr>' + r.map((c) => '<td>' + c + '</td>').join('') + '</tr>').join('') : '<tr><td colspan="' + columns.length + '"><p class="empty">There are no items to display.</p></td></tr>';
-  return '<div class="books-home"><div class="bo-head"><h1>' + esc(title) + '</h1>' + actionsHtml + '</div><div class="card"><table><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div></div>';
+  const body = rows.length
+    ? rows.map((r) => '<tr>' + r.map((c) => '<td>' + (c === '' || c == null ? '--' : c) + '</td>').join('') + '</tr>').join('')
+    : '<tr><td colspan="' + columns.length + '"><p class="empty" style="text-align:center;padding:32px 16px;">There are no items to display.</p></td></tr>';
+  return '<div class="books-home"><div class="hs-page"><div class="hs-head"><h1>' + esc(title) + '</h1><div class="hs-head-actions">' + actionsHtml + '</div></div><div class="hs-table-wrap"><table><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div></div></div>';
 }
 async function renderQuotes(client) {
   const rows = await api('list_quotes', { client });
@@ -241,8 +243,7 @@ async function renderSettingsHub() {
     '<a class="setting-row-link" href="/users"><strong>Users</strong><span>Invite and manage people</span></a>' +
     '<button type="button" data-books-panel="settings"><strong>Preferences</strong><span>Language and password</span></button></section>' +
     '<section class="settings-group"><h2>Sales</h2>' +
-    '<button type="button" data-jump="invoice_settings"><strong>Invoice settings</strong><span>Number prefixes and defaults</span></button>' +
-    '<button type="button" data-jump="online_payments"><strong>Online payments</strong><span>Payment options status</span></button></section>' +
+    '<button type="button" data-jump="invoice_settings"><strong>Invoice settings</strong><span>Number prefixes and defaults</span></button></section>' +
     '<section class="settings-group"><h2>Accounting</h2>' +
     '<button type="button" data-jump="financial_settings"><strong>Financial settings</strong><span>Year end, lock date and base currency</span></button>' +
     '<button type="button" data-jump="currencies"><strong>Currencies</strong><span>Rates used in the books</span></button>' +
@@ -300,10 +301,6 @@ async function renderGenericList(client, tab) {
     main.innerHTML = "<div class=\"books-home\"><h1>Sales tax report</h1><p class=\"hint\">" + esc(data.note) + "</p></div>";
     return;
   }
-  if (tab === "online_payments") {
-    main.innerHTML = "<div class=\"books-home\"><h1>Online payments</h1><div class=\"widget\"><p>No payment provider is connected. Invoice payments are recorded manually against bank accounts.</p></div></div>";
-    return;
-  }
   if (tab === "statements") {
     const ar = await api("receivables_ageing", { client, as_of: document.getElementById("to").value });
     return table("Statements", ["Customer","Outstanding"], (ar.customers || []).map(cust => [esc(cust.name || cust.customer), moneyText(ar.currency, cust.total)]));
@@ -359,7 +356,10 @@ async function renderGenericList(client, tab) {
   if (tab === "pbc_checklist") return renderPbcChecklistPage(client);
   if (tab === "payroll_ir56b") return typeof window.renderPayrollIr56bPage === "function" ? window.renderPayrollIr56bPage(client) : null;
   if (tab === "statutory_docs") return typeof window.renderStatutoryDocsPage === "function" ? window.renderStatutoryDocsPage(client) : null;
-  if (tab === "hk_statpack") return renderHkStatPackPage(client);
+  if (tab === "audit_overview") return typeof window.renderAuditOverviewPage === "function" ? window.renderAuditOverviewPage(client) : null;
+  if (tab === "audit_banking" || tab === "audit_prior_tax" || tab === "audit_personal" || tab === "audit_loans" || tab === "audit_statutory" || tab === "audit_report") {
+    return typeof window.renderAuditStagePage === "function" ? window.renderAuditStagePage(client, tab) : null;
+  }
   main.innerHTML = "<div class=\"books-home\"><p class=\"empty\">This page is not available yet.</p></div>";
 }
 async function renderOrgForm(client, kind) {
@@ -397,7 +397,7 @@ async function booksHandleTab(client) {
   if (tab === "contacts_archived") return renderContactsPage(client, "archived");
   if (tab === "reports_home") return renderReportsHome();
   if (tab === "settings_hub") return renderSettingsHub();
-  const extras = new Set(["bank_accounts","bank_rules","fixed_assets","projects","time_entries","staff_time","project_settings","expenses","tax_rates","tax_settings","sales_tax","sales_tax_audit","tax_returns","profits_tax","repeating_invoices","repeating_bills","repeating_journals","online_payments","statements","contact_groups","business_snapshot","cash_summary","short_cash","journal_report","org_details","financial_settings","invoice_settings","currencies","tracking","conversion_balances","year_end_close","audit_log","document_register","pbc_checklist","payroll_ir56b","statutory_docs","hk_statpack"]);
+  const extras = new Set(["bank_accounts","bank_rules","fixed_assets","projects","time_entries","staff_time","project_settings","expenses","tax_rates","tax_settings","sales_tax","sales_tax_audit","tax_returns","profits_tax","repeating_invoices","repeating_bills","repeating_journals","statements","contact_groups","business_snapshot","cash_summary","short_cash","journal_report","org_details","financial_settings","invoice_settings","currencies","tracking","conversion_balances","year_end_close","audit_log","document_register","pbc_checklist","payroll_ir56b","statutory_docs","audit_overview","audit_banking","audit_prior_tax","audit_personal","audit_loans","audit_statutory","audit_report"]);
   if (extras.has(tab)) return renderGenericList(client, tab);
   return false;
 }

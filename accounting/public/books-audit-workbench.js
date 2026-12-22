@@ -116,6 +116,7 @@
             <option value="05_PAYROLL">05_PAYROLL</option>
             <option value="06_FIXED_ASSET">06_FIXED_ASSET</option>
             <option value="07_PRIOR_YEAR">07_PRIOR_YEAR</option>
+            <option value="08_PERSONAL">08_PERSONAL</option>
           </select>
           ${CHEVRON_ICON}
         </label>

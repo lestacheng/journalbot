@@ -10,7 +10,7 @@ const sections = [
   { id:"sales", label:"Sales", tabs:[
     ["sales_overview","Sales overview"],["invoices","Invoices"],["repeating_invoices","Repeating invoices"],
     ["credit_notes_sales","Credit notes"],["statements","Statements"],["quotes","Quotes"],
-    ["products","Products and services"],["customers","Customers"],["online_payments","Online payments"]
+    ["products","Products and services"],["customers","Customers"]
   ]},
   { id:"purchases", label:"Purchases", tabs:[
     ["purchases_overview","Purchases overview"],["bills","Bills"],["repeating_bills","Repeating bills"],
@@ -20,8 +20,7 @@ const sections = [
     ["reports_home","All reports"],["pl","Profit and Loss"],["bs","Balance Sheet"],["tb","Trial Balance"],
     ["ledger","General Ledger"],["journal_report","Journal Report"],["ar","Aged Receivables"],["ap","Aged Payables"],
     ["cash_summary","Cash Summary"],["business_snapshot","Business snapshot"],["short_cash","Short-term cash flow"],
-    ["executive_summary","Executive Summary"],["sales_tax","Sales Tax Report"],
-    ["hk_statpack","HKSAR Statutory & BIR51 Pack"]
+    ["executive_summary","Executive Summary"],["sales_tax","Sales Tax Report"]
   ]},
   { id:"accounting", label:"Accounting", tabs:[
     ["bank_accounts","Bank accounts"],["bank_rules","Bank rules"],["bank","Bank reconciliation"],
@@ -33,6 +32,15 @@ const sections = [
     ["audit_log","Audit log"]
   ]},
   { id:"tax", label:"Tax", tabs:[["tax_rates","Tax rates"],["tax_settings","Tax settings"],["sales_tax","Sales tax summary"],["sales_tax_audit","Sales tax audit"],["tax_returns","Tax returns"],["profits_tax","Profits tax provision"]] },
+  { id:"audit", label:"Audit", tabs:[
+    ["audit_overview","Audit overview"],
+    ["audit_banking","Bank Statements"],
+    ["audit_prior_tax","Prior Audit & Tax"],
+    ["audit_personal","Personal Docs"],
+    ["audit_loans","Loans"],
+    ["audit_statutory","Statutory Docs"],
+    ["audit_report","Generate report"]
+  ]},
   { id:"files", label:"Files", tabs:[["files","All files"],["document_register","Doc register"],["pbc_checklist","PBC checklist"]] },
   { id:"contacts", label:"Contacts", tabs:[
     ["contacts_all","All contacts"],["customers","Customers"],["suppliers","Suppliers"],
