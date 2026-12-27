@@ -275,36 +275,45 @@
         : `<button type="button" data-file-folder="${esc(ct.key)}" title="${esc(ct.label)}">${esc(trunc20(ct.label))}</button><span>›</span>`
     ).join("");
 
-    main.innerHTML = `
-      <div class="ios-sales files-page">
-        <div class="ios-title-row" style="margin-bottom:8px;">
-          <div><h1>${esc(L("檔案", "Files"))}</h1></div>
+    const navBarHtml = `
+      <div class="jbf-nav-row" style="margin:0;width:100%;">
+        <div class="jbf-nav-left">
+          <div class="jbf-hist-group" role="group" aria-label="Folder navigation">
+            <button type="button" class="jbf-hist-btn" id="jbfBackBtn" ${canBack ? "" : "disabled"} title="${esc(L("上一頁", "Back"))}" aria-label="Back">${BACK_SVG}</button>
+            <button type="button" class="jbf-hist-btn" id="jbfFwdBtn" ${canFwd ? "" : "disabled"} title="${esc(L("下一頁", "Forward"))}" aria-label="Forward">${FWD_SVG}</button>
+          </div>
+          <div class="jbf-path-bar">${breadcrumbsHtml}</div>
         </div>
+      </div>`;
 
-        <div class="jbf-nav-row">
-          <div class="jbf-nav-left">
-            <div class="jbf-hist-group" role="group" aria-label="Folder navigation">
-              <button type="button" class="jbf-hist-btn" id="jbfBackBtn" ${canBack ? "" : "disabled"} title="${esc(L("上一頁", "Back"))}" aria-label="Back">${BACK_SVG}</button>
-              <button type="button" class="jbf-hist-btn" id="jbfFwdBtn" ${canFwd ? "" : "disabled"} title="${esc(L("下一頁", "Forward"))}" aria-label="Forward">${FWD_SVG}</button>
-            </div>
-            <div class="jbf-path-bar">${breadcrumbsHtml}</div>
-          </div>
-          <input id="jbfSearchInput" type="search" value="${esc(searchQuery)}" placeholder="${esc(L("搜尋檔案…", "Search files…"))}" style="height:34px;border-radius:10px;border:1px solid var(--line,#e2e8f0);padding:0 12px;font-size:13px;background:var(--card,#fff);min-width:200px;">
+    const finderBodyHtml = `
+      <div class="jbf-shell" data-drop-target style="border-radius:6px;border:1px solid #e2e8f0;box-shadow:none;">
+        <div class="jbf-columns" id="jbfColumns">
+          ${col0Html}
+          ${otherColsHtml}
+          ${previewHtml}
         </div>
+        <div class="file-drop-overlay">${esc(L("拖放檔案至此處上載", "Drop files to upload here"))}</div>
+        <div class="jbf-footer">
+          <span>${lastColFiles.length} ${esc(L("個檔案", lastColFiles.length === 1 ? "item" : "items"))}${lastColFolders.length ? ` · ${lastColFolders.length} ${esc(L("個資料夾", lastColFolders.length === 1 ? "folder" : "folders"))}` : ""}</span>
+        </div>
+      </div>`;
 
-        <div class="jbf-shell" data-drop-target>
-          <div class="jbf-columns" id="jbfColumns">
-            ${col0Html}
-            ${otherColsHtml}
-            ${previewHtml}
-          </div>
-          <div class="file-drop-overlay">${esc(L("拖放檔案至此處上載", "Drop files to upload here"))}</div>
-          <div class="jbf-footer">
-            <span>${lastColFiles.length} ${esc(L("個檔案", lastColFiles.length === 1 ? "item" : "items"))}${lastColFolders.length ? ` · ${lastColFolders.length} ${esc(L("個資料夾", lastColFolders.length === 1 ? "folder" : "folders"))}` : ""}</span>
-          </div>
-        </div>
-      </div>
-    `;
+    main.innerHTML = `<div class="ios-sales files-page">${
+      window.jbPdShell
+        ? window.jbPdShell.render({
+            parent: L("檔案", "Files"),
+            parentJump: "files",
+            title: L("所有檔案", "All files"),
+            searchId: "jbfSearchInput",
+            searchPlaceholder: L("搜尋檔案…", "Search files…"),
+            searchValue: searchQuery || "",
+            condBarHtml: navBarHtml,
+            bodyHtml: finderBodyHtml,
+          })
+        : navBarHtml + finderBodyHtml
+    }</div>`;
+    if (window.jbPdShell) window.jbPdShell.wire(() => renderFilesFinder({ main, clientList, customFolders, currentFolder }));
 
     // Scroll columns container smoothly to the rightmost column
     const colsEl = main.querySelector("#jbfColumns");

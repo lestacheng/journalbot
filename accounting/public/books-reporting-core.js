@@ -51,10 +51,11 @@
     ".ios-reporting .rpt-promo{background:color-mix(in srgb,var(--accent) 10%,var(--card));border:1px solid color-mix(in srgb,var(--accent) 22%,var(--line));border-radius:18px;padding:16px 18px;margin:0 0 14px}",
     ".ios-reporting .rpt-promo strong{display:block;font-size:15px;margin:0 0 4px}",
     ".ios-reporting .rpt-promo p{margin:0 0 10px;color:var(--muted);font-size:13px}",
-    ".ios-reporting .rpt-shell{display:grid;grid-template-columns:minmax(200px,240px) minmax(0,1fr);gap:14px;align-items:start}",
-    ".ios-reporting .rpt-side{background:var(--card);border-radius:18px;box-shadow:0 1px 0 rgba(0,0,0,.04),0 8px 24px rgba(29,36,51,.04);padding:12px 10px 14px;position:sticky;top:12px}",
-    ".ios-reporting .rpt-side h3{margin:0 8px 8px;font-size:13px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.04em}",
-    ".ios-reporting .rpt-side button{display:block;width:100%;text-align:left;border:0;background:transparent;border-radius:10px;padding:9px 10px;font:inherit;font-size:13px;cursor:pointer;color:inherit}",
+    ".ios-reporting .rpt-shell{display:grid;grid-template-columns:180px minmax(0,1fr);gap:14px;align-items:start}",
+    ".ios-reporting .rpt-side{background:transparent;border:0;border-radius:0;box-shadow:none;padding:2px 0;position:sticky;top:12px}",
+    ".ios-reporting .rpt-side .rpt-back-btn{display:inline-flex;align-items:center;gap:6px;width:100%;font-weight:600;color:var(--muted);margin-bottom:6px;padding:7px 8px}",
+    ".ios-reporting .rpt-side .rpt-back-btn:hover{color:var(--ink)}",
+    ".ios-reporting .rpt-side button{display:block;width:100%;text-align:left;border:0;background:transparent;border-radius:8px;padding:7px 9px;font:inherit;font-size:12.5px;cursor:pointer;color:inherit;line-height:1.3}",
     ".ios-reporting .rpt-side button:hover{background:color-mix(in srgb,var(--ink) 4%,transparent)}",
     ".ios-reporting .rpt-side button.on{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent);font-weight:600}",
     ".ios-reporting .rpt-main{background:var(--card);border-radius:18px;box-shadow:0 1px 0 rgba(0,0,0,.04),0 8px 24px rgba(29,36,51,.04);overflow:hidden}",
@@ -124,7 +125,7 @@ const JB_RPT_DESC_KEY = "journalbot-report-show-desc";
 const JB_RPT_COLLAPSE_KEY = "journalbot-report-collapsed";
 let __jbRptHomeTab = "home";
 let __jbRptSearch = "";
-let __jbRptShowDesc = (() => { try { return localStorage.getItem(JB_RPT_DESC_KEY) !== "0"; } catch { return true; } })();
+let __jbRptShowDesc = true;
 let __jbRptCompact = true;
 let __jbRptState = { from: "", to: "", compare: "none", account: "", mode: "accrual", filter: "", cols: null };
 let __jbRptLastExport = null;
@@ -215,12 +216,10 @@ const JB_REPORT_GROUPS = [
     ["sales_by_item", "Sales By Item", "Sales totals by product or service.", "computed"],
   ]],
 ];
-const JB_ANALYTICS_MENU = [
-  ["analytics_dashboards", "Dashboards"],
-  ["cash_flow_manager", "Cash flow manager"],
-  ["analytics_profit", "Visualizations"],
-  ["business_health", "Business health scorecard"],
-];
+function jbRptGroupTabId(group) {
+  return "reports_grp_" + String(group || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+}
+const JB_REPORT_GROUP_TABS = Object.fromEntries(JB_REPORT_GROUPS.map(([g]) => [jbRptGroupTabId(g), g]));
 
 function jbRptAllReports() {
   const out = [];
@@ -683,6 +682,7 @@ function jbRptBarChart(series, opts) {
   if (!reporting) return;
   const extras = [
     ["reports_home", "All reports"],
+    ...JB_REPORT_GROUPS.map(([g]) => [jbRptGroupTabId(g), g]),
     ["reports_custom", "Custom"],
     ["reports_drafts", "Drafts"],
     ["reports_published", "Published"],
@@ -697,21 +697,13 @@ function jbRptBarChart(series, opts) {
 })();
 
 function jbRptReportingMenuHtml() {
-  const parts = [];
-  parts.push('<button type="button" data-tab="reports_home"' + (tab === "reports_home" ? ' class="on"' : "") + ">All reports</button>");
-  parts.push('<span class="dd-group">Analytics</span>');
-  for (const [id, label] of JB_ANALYTICS_MENU) {
-    parts.push('<button type="button" data-tab="' + id + '"' + (tab === id ? ' class="on"' : "") + ">" + esc(label) + "</button>");
-  }
-  parts.push('<button type="button" data-tab="short_cash"' + (tab === "short_cash" ? ' class="on"' : "") + ">Short-term cash flow</button>");
-  parts.push('<button type="button" data-tab="business_snapshot"' + (tab === "business_snapshot" ? ' class="on"' : "") + ">Business snapshot</button>");
-  return parts.join("");
+  return '<button type="button" data-tab="reports_home"' + (tab === "reports_home" ? ' class="on"' : "") + ">All reports</button>";
 }
 
 renderTopnav = function renderTopnav() {
   const nav = document.getElementById("topnav");
   if (!nav || typeof sections === "undefined") return;
-  const mainIds = ["home", "sales", "purchases", "reporting", "accounting", "tax", "audit", "files", "contacts", "projects", "clients", "chat"];
+  const mainIds = ["home", "sales", "purchases", "reporting", "accounting", "tax", "audit", "files", "crm_overview", "crm_leads", "crm_deals", "crm_companies", "contacts", "crm_activities", "crm_settings", "projects", "clients", "chat"];
   nav.innerHTML = sections.filter((s) => mainIds.includes(s.id)).map((section) => {
     const on = activeSection === section.id ? " on" : "";
     let ddInner;
@@ -746,6 +738,12 @@ renderTopnav = function renderTopnav() {
     tax:'<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>',
     audit:'<path d="M12 3 4 6v5c0 5 3 8 8 10 5-2 8-5 8-10V6z"/><path d="m9 12 2 2 4-4"/>',
     files:'<path d="M3 6h7l2 2h9v11H3z"/>',
+    crm_overview:'<rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/>',
+    crm_leads:'<circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.8 3.1-6 7-6s7 2.2 7 6"/><path d="M18 4l1.2 2.4L22 7.5l-2 1.8.5 2.7L18 10.7 15.5 12l.5-2.7-2-1.8 2.8-1.1z"/>',
+    crm_deals:'<rect x="3" y="4" width="5" height="16" rx="1.2"/><rect x="9.5" y="4" width="5" height="11" rx="1.2"/><rect x="16" y="4" width="5" height="14" rx="1.2"/>',
+    crm_companies:'<path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M2 21h20M16 10h4a1 1 0 0 1 1 1v10M8 7h2M8 11h2M8 15h2M12 7h2M12 11h2M12 15h2"/>',
+    crm_activities:'<path d="M9 11l3 3L21 5"/><path d="M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/>',
+    crm_settings:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
     contacts:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5"/>',
     projects:'<rect x="3" y="6" width="18" height="14" rx="2"/><path d="M8 6V4h8v2M3 11h18M10 11v2h4v-2"/>',
     clients:'<circle cx="12" cy="8" r="3"/><path d="M5 20v-2a7 7 0 0 1 14 0v2"/>',
@@ -815,40 +813,30 @@ function jbRptCardHtml(id, name, desc) {
     (__jbRptShowDesc ? '<span class="desc">' + esc(desc || "") + "</span>" : "") + "</div>";
 }
 
-async function renderReportsHomeJb() {
+async function renderReportsHomeJb(filterGroup) {
+  const activeGroup = filterGroup || (typeof JB_REPORT_GROUP_TABS !== "undefined" && JB_REPORT_GROUP_TABS[tab]) || "";
   __jbRptHomeTab = __jbRptHomeTab || "home";
   const client = (typeof clientId === "function") ? clientId() : (($("client") && $("client").value) || "");
   if (__jbRptHomeTab !== "home") await jbRptLoadCustomsFromServer(client);
-  const tabs = [["home", "Home"], ["custom", "Custom"], ["drafts", "Drafts"], ["published", "Published"], ["archived", "Archived"]];
-  const tabBar = '<div class="rpt-tabs" role="tablist">' + tabs.map(([id, label]) =>
-    '<button type="button" data-rpt-home-tab="' + id + '" class="' + (__jbRptHomeTab === id ? "on" : "") + '">' + esc(label) + "</button>"
-  ).join("") + "</div>";
-  const searchRow = '<div class="hs-toolbar">' +
-    (__jbRptHomeTab === "home" ? '<label class="rpt-toggle"><input type="checkbox" id="rptShowDesc"' + (__jbRptShowDesc ? " checked" : "") + " /> Show descriptions</label>" : '<span></span>') +
+  __jbRptShowDesc = true;
+  const chevSvg = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
+  const searchRow = '<div class="hs-toolbar"><span></span>' +
     '<div class="hs-toolbar-right"><label class="hs-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="rptFind" type="search" placeholder="Find a report" autocomplete="off" value="' + esc(__jbRptSearch) + '" /></label></div></div>';
 
   let body = "";
   if (__jbRptHomeTab === "home") {
     const q = (__jbRptSearch || "").trim().toLowerCase();
     const collapsed = jbRptCollapsed();
-    const jumpTargets = JB_REPORT_GROUPS.map(([g]) => [g, g]);
-    const jump = '<div class="rpt-jump" role="navigation" aria-label="Report sections">' + jumpTargets.map(([id, label]) =>
-      '<button type="button" data-rpt-jump-sec="' + esc(id) + '">' + esc(label) + "</button>"
-    ).join("") + "</div>";
+    const groupsToShow = activeGroup ? JB_REPORT_GROUPS.filter(([g]) => g === activeGroup) : JB_REPORT_GROUPS;
 
-    body += jump;
-
-    for (const [group, items] of JB_REPORT_GROUPS) {
+    for (const [group, items] of groupsToShow) {
       const cols = jbRptListColsHtml(items, q);
       if (!cols && q) continue;
-      const isCol = !!collapsed[group];
+      const isCol = !activeGroup && !!collapsed[group];
       const sid = "rpt-sec-" + group.replace(/[^a-zA-Z0-9]+/g, "-");
       body += '<div class="rpt-sec' + (isCol ? " collapsed" : "") + '" id="' + sid + '" data-rpt-sec="' + esc(group) + '">' +
-        '<button type="button" class="rpt-sec-h" data-rpt-collapse="' + esc(group) + '"><span class="chev">▾</span><strong>' + esc(group) + "</strong></button>";
-      if (group === "Analytics") {
-        body += '<div class="rpt-promo"><button type="button" class="btn primary" data-jump="analytics_dashboards">Access dashboards</button></div>';
-      }
-      body += cols + "</div>";
+        (activeGroup ? "" : '<button type="button" class="rpt-sec-h" data-rpt-collapse="' + esc(group) + '"><span class="chev">' + chevSvg + '</span><strong>' + esc(group) + "</strong></button>") +
+        cols + "</div>";
     }
   } else {
     const status = __jbRptHomeTab;
@@ -874,7 +862,17 @@ async function renderReportsHomeJb() {
   }
 
   document.getElementById("main").innerHTML = jbRptShell(
-    jbRptTitle("Reports") + tabBar + searchRow + body
+    window.jbPdShell
+      ? window.jbPdShell.render({
+          parent: "Reporting",
+          parentJump: "reports_home",
+          title: activeGroup || "All reports",
+          searchId: "rptFind",
+          searchPlaceholder: "Find a report",
+          searchValue: __jbRptSearch || "",
+          bodyHtml: body,
+        })
+      : jbRptTitle(activeGroup || "All reports") + searchRow + body
   );
   document.querySelectorAll("#main [data-rpt-open-saved]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1001,9 +999,21 @@ function jbRptLayout(id, title, subtitle, controls, bodyHtml) {
   const related = jbRptRelated(id).map(([rid, name]) =>
     '<button type="button" data-jump="' + rid + '" class="' + (rid === id ? "on" : "") + '">' + esc(name) + "</button>"
   ).join("");
-  return jbRptShell(
-    '<div class="rpt-shell"><aside class="rpt-side"><h3>Reports</h3><button type="button" data-jump="reports_home">All reports</button>' + related +
+  const backBtn = '<button type="button" class="rpt-back-btn" data-jump="reports_home">' +
+    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>' +
+    '<span>Back to all reports</span></button>';
+  const inner =
+    '<div class="rpt-shell"><aside class="rpt-side">' + backBtn + related +
     '</aside><section class="rpt-main"><div class="rpt-head"><h1>' + esc(title) + '</h1><p class="rpt-sub">' + esc(subtitle || "") + "</p></div>" +
-    controls + '<div class="rpt-body" id="rptBody">' + bodyHtml + "</div>" + jbRptFootHtml(id) + "</section></div>"
+    controls + '<div class="rpt-body" id="rptBody">' + bodyHtml + "</div>" + jbRptFootHtml(id) + "</section></div>";
+  return jbRptShell(
+    window.jbPdShell
+      ? window.jbPdShell.render({
+          parent: "Reporting",
+          parentJump: "reports_home",
+          title,
+          bodyHtml: inner,
+        })
+      : inner
   );
 }

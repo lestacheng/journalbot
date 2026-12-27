@@ -2,7 +2,8 @@ function syncChatPanel() {
   const full = tab === 'chat', side = !full && invoiceChatOpen;
   const view = $('chatView'), button = $('invoiceChatToggle');
   view.hidden = false;
-  view.classList.toggle('side-panel', !full);
+  view.classList.toggle('side-panel', side);
+  view.classList.toggle('chat-parked', !full && !side);
   document.querySelector('.content').classList.toggle('chat-panel-open', side);
   document.querySelector('.content').classList.toggle('has-chat-control', !full);
   document.querySelector('.content').classList.toggle('invoice-page', tab === 'invoices');
@@ -226,21 +227,255 @@ async function render() {
     let whatsappContacts = [], whatsappRequests = [];
     try { const [contactsResponse, requestsResponse] = await Promise.all([fetch('/books/whatsapp-contacts'), fetch('/books/whatsapp-requests')]); if (!contactsResponse.ok || !requestsResponse.ok) throw new Error('Could not load WhatsApp contacts'); whatsappContacts = await contactsResponse.json(); whatsappRequests = await requestsResponse.json(); }
     catch (error) { showNotice(error.message, false); }
+    const clState = window.__jbClientsState || (window.__jbClientsState = { tab: "clients", search: "", currency: "", reqStatus: "" });
     const clientRows = clientList.map((item) => ({
-      name: item.name, currency: item.currency, id: item.id,
+      name: item.name, currency: item.currency || "HKD", id: item.id,
       selected: String(item.id) === client,
     }));
-    const emptyClients = clientList.length ? "" : `<p class="empty">${esc(t("clients.none"))}</p>`;
-    $("main").innerHTML = `<div class="dashboard"><div class="dashboard-intro"><div><p class="dashboard-kicker">${esc(t("clients.kicker"))}</p><h1 class="dashboard-title">${esc(t("clients.title"))}</h1><p class="dashboard-subtitle">${esc(t("clients.subtitle"))}</p></div></div>` +
-      actionsBar([{act:"new-client", label:t("act.newClient"), cls:"primary"}]) +
-      `<p class="hint">${esc(t("crud.deleteClientHelp"))}</p>${clientRows.length ? `<section class="clients-list">${table([
-        { label:t("col.client"), html:(row) => String(row.id) === clientEditing ? `<input id="inlineClientName" aria-label="${esc(t('crud.clientName'))}" value="${esc(row.name)}" required>` : `<button type="button" class="client-table-link" data-client-select="${esc(row.id)}">${esc(row.name)}</button>` },
-        { label:t("col.currency"), html:(row) => `<span class="client-currency">${esc(row.currency)}</span>` },
-        { label:t("col.status"), html:(row) => `<button type="button" class="btn small ${row.selected ? "primary" : "ghost"}" data-client-select="${esc(row.id)}">${esc(row.selected ? t("clients.selected") : t("clients.open"))}</button>` },
-        { label:'', html:(row) => String(row.id) === clientEditing ? `<button type="button" class="contact-icon" data-main-client-action="save" data-id="${esc(row.id)}" aria-label="${esc(t('act.save'))}" style="color:#1f6f5c">✓</button><button type="button" class="contact-icon" data-main-client-action="cancel" aria-label="${esc(t('act.cancel'))}" style="color:#b91c1c">✕</button>` : `<button type="button" class="contact-icon" data-main-client-action="edit" data-id="${esc(row.id)}" aria-label="${esc(t('act.edit'))}">✎</button><button type="button" class="contact-icon" data-main-client-action="delete" data-id="${esc(row.id)}" aria-label="${esc(t('act.delete'))}" style="color:#b91c1c">🗑</button>` },
-      ], clientRows)}</section>` : emptyClients}` +
-      `<h2 style="margin:28px 0 12px">WhatsApp 客戶</h2>${whatsappContacts.length ? `<section class="clients-list">${table([{label:'姓名',get:r=>r.name},{label:'文件數目',get:r=>r.file_count},{label:'最後更新',get:r=>r.updated_at}],whatsappContacts)}</section>` : '<p class="empty">暫時沒有 WhatsApp 客戶。</p>'}` +
-      `<h2 style="margin:28px 0 12px">申請及查詢</h2>${whatsappRequests.length ? `<section class="clients-list">${table([{label:'編號',get:r=>'#'+r.id},{label:'姓名',get:r=>r.contact_name},{label:'類別',get:r=>r.kind === 'application' ? '新申請' : '其他查詢'},{label:'內容',get:r=>r.description},{label:'狀態',html:r=>`<select data-request-status="${esc(r.id)}" aria-label="更新狀態">${['收到','處理中','已完成'].map(v=>`<option value="${esc(v)}" ${v===r.status?'selected':''}>${esc(v)}</option>`).join('')}</select>`},{label:'日期',get:r=>r.created_at}],whatsappRequests)}</section>` : '<p class="empty">暫時沒有申請或查詢。</p>'}</div>`;
+    const currencies = [...new Set(clientRows.map((r) => r.currency).filter(Boolean))].sort();
+    const initialsOf = (s) => {
+      const parts = String(s || "?").trim().split(/\s+/).filter(Boolean);
+      return ((parts[0]?.[0] || "") + (parts[1]?.[0] || parts[0]?.[1] || "")).toUpperCase() || "?";
+    };
+    const q = String(clState.search || "").trim().toLowerCase();
+
+    const filteredClients = clientRows.filter((r) =>
+      (!clState.currency || r.currency === clState.currency) &&
+      (!q || String(r.name || "").toLowerCase().includes(q) || String(r.currency || "").toLowerCase().includes(q))
+    );
+    const filteredWa = whatsappContacts.filter((r) =>
+      !q || String(r.name || "").toLowerCase().includes(q)
+    );
+    const filteredReq = whatsappRequests.filter((r) =>
+      (!clState.reqStatus || r.status === clState.reqStatus) &&
+      (!q || [r.id, r.contact_name, r.description, r.status].some((v) => String(v || "").toLowerCase().includes(q)))
+    );
+
+    const activeCount = clState.tab === "wa" ? filteredWa.length : clState.tab === "requests" ? filteredReq.length : filteredClients.length;
+    const countLabel = clState.tab === "wa" ? "WhatsApp contacts" : clState.tab === "requests" ? "inquiries" : "clients";
+    const hasFilters = Boolean(clState.search || (clState.tab === "clients" && clState.currency) || (clState.tab === "requests" && clState.reqStatus));
+
+    const clSel = clState.selected || (clState.selected = new Set());
+    let tableHtml = "";
+    if (clState.tab === "clients") {
+      const visibleClIds = new Set(filteredClients.map((r) => String(r.id)));
+      [...clSel].forEach((id) => { if (!visibleClIds.has(String(id))) clSel.delete(id); });
+      const selN = clSel.size;
+      const selBar =
+        '<div class="crm-selection-bar' + (selN ? " is-open" : "") + '" id="clSelBar" aria-hidden="' + (selN ? "false" : "true") + '">' +
+        '<span class="crm-sel-count" id="clSelCount">' + selN + (selN === 1 ? " client selected" : " clients selected") + '</span>' +
+        '<button type="button" class="crm-sel-btn" id="clSelDelete"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg><span>Delete</span></button>' +
+        '<button type="button" class="crm-sel-close" id="clSelClose" title="Clear selection" aria-label="Clear selection"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>' +
+        '</div>';
+      tableHtml = selBar + '<div class="crm-grid-wrap"><table class="crm-grid-table"><thead><tr>' +
+        '<th class="crm-chk-col"><input type="checkbox" id="clCheckAll" aria-label="Select all"></th>' +
+        '<th>' + esc(t("col.client")) + '</th><th>' + esc(t("col.currency")) + '</th><th>' + esc(t("col.status")) + '</th>' +
+        '</tr></thead><tbody>' +
+        (filteredClients.length
+          ? filteredClients.map((row) =>
+              '<tr>' +
+                '<td class="crm-chk-col"><input type="checkbox" data-cl-chk="' + esc(row.id) + '"' + (clSel.has(String(row.id)) ? " checked" : "") + '></td>' +
+                '<td class="crm-inline-cell"><div class="crm-inline-cell-inner"><span class="crm-inline-val"><button type="button" class="crm-cell-name" data-client-select="' + esc(row.id) + '">' + esc(row.name) + '</button></span>' +
+                '<button type="button" class="crm-inline-edit-btn" data-cl-inline-id="' + esc(row.id) + '" title="Edit client name" aria-label="Edit client name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></button></div></td>' +
+                '<td><span class="crm-pill crm-pill-gray">' + esc(row.currency) + '</span></td>' +
+                '<td><button type="button" class="btn small ' + (row.selected ? 'primary' : 'ghost') + '" data-client-select="' + esc(row.id) + '">' + esc(row.selected ? t("clients.selected") : t("clients.open")) + '</button></td>' +
+              '</tr>'
+            ).join("")
+          : '<tr><td colspan="4" style="text-align:center;padding:34px 16px;color:#6b7280;">' + esc(t("clients.none")) + '</td></tr>') +
+        '</tbody></table></div>';
+    } else if (clState.tab === "wa") {
+      tableHtml = '<div class="crm-grid-wrap"><table class="crm-grid-table"><thead><tr>' +
+        '<th>姓名</th><th class="num">文件數目</th><th>最後更新</th><th style="text-align:right;">CRM</th>' +
+        '</tr></thead><tbody>' +
+        (filteredWa.length
+          ? filteredWa.map((r) =>
+              '<tr>' +
+                '<td><strong>' + esc(r.name) + '</strong></td>' +
+                '<td class="num">' + esc(r.file_count ?? 0) + '</td>' +
+                '<td>' + esc(r.updated_at || "--") + '</td>' +
+                '<td style="text-align:right;">' + (r.lead_id
+                  ? '<button type="button" class="btn small ghost" data-wa-open-lead="' + esc(r.lead_id) + '">Linked Lead</button>'
+                  : '<button type="button" class="btn small primary" data-wa-capture-lead="' + esc(r.id) + '" data-wa-name="' + esc(r.name) + '">Create Lead</button>') + '</td>' +
+              '</tr>'
+            ).join("")
+          : '<tr><td colspan="4" style="text-align:center;padding:34px 16px;color:#6b7280;">暫時沒有 WhatsApp 客戶。</td></tr>') +
+        '</tbody></table></div>';
+    } else {
+      tableHtml = '<div class="crm-grid-wrap"><table class="crm-grid-table"><thead><tr>' +
+        '<th style="width:76px;">編號</th><th>姓名</th><th>類別</th><th>內容</th><th>狀態</th><th>日期</th>' +
+        '</tr></thead><tbody>' +
+        (filteredReq.length
+          ? filteredReq.map((r) =>
+              '<tr>' +
+                '<td><strong>#' + esc(r.id) + '</strong></td>' +
+                '<td>' + esc(r.contact_name || "--") + '</td>' +
+                '<td><span class="crm-pill ' + (r.kind === "application" ? "crm-pill-blue" : "crm-pill-gray") + '">' + (r.kind === "application" ? "新申請" : "其他查詢") + '</span></td>' +
+                '<td>' + esc(r.description || "--") + '</td>' +
+                '<td><select class="crm-filter-pill" data-request-status="' + esc(r.id) + '" aria-label="更新狀態">' + ['收到', '處理中', '已完成'].map((v) => '<option value="' + esc(v) + '" ' + (v === r.status ? 'selected' : '') + '>' + esc(v) + '</option>').join('') + '</select></td>' +
+                '<td style="white-space:nowrap;">' + esc(r.created_at || "--") + '</td>' +
+              '</tr>'
+            ).join("")
+          : '<tr><td colspan="6" style="text-align:center;padding:34px 16px;color:#6b7280;">暫時沒有申請或查詢。</td></tr>') +
+        '</tbody></table></div>';
+    }
+
+    const clTabsHtml =
+      '<nav class="hs-seg-tabs" aria-label="Clients views" style="margin-bottom:0;">' +
+        '<button type="button" class="hs-seg-tab' + (clState.tab === "clients" ? " active" : "") + '" data-cl-tab="clients">All clients (' + clientRows.length + ')</button>' +
+        '<button type="button" class="hs-seg-tab' + (clState.tab === "wa" ? " active" : "") + '" data-cl-tab="wa">WhatsApp 客戶 (' + whatsappContacts.length + ')</button>' +
+        '<button type="button" class="hs-seg-tab' + (clState.tab === "requests" ? " active" : "") + '" data-cl-tab="requests">申請及查詢 (' + whatsappRequests.length + ')</button>' +
+      '</nav>';
+    const clFiltersHtml =
+      (clState.tab === "clients"
+        ? '<select class="crm-filter-pill' + (clState.currency ? ' active' : '') + '" id="crmClientsFCur"><option value="">Currency</option>' +
+          currencies.map((cur) => '<option value="' + esc(cur) + '"' + (clState.currency === cur ? ' selected' : '') + '>' + esc(cur) + '</option>').join('') + '</select>'
+        : '') +
+      (clState.tab === "requests"
+        ? '<select class="crm-filter-pill' + (clState.reqStatus ? ' active' : '') + '" id="crmClientsFReqSt"><option value="">狀態</option>' +
+          ['收到', '處理中', '已完成'].map((st) => '<option value="' + esc(st) + '"' + (clState.reqStatus === st ? ' selected' : '') + '>' + esc(st) + '</option>').join('') + '</select>'
+        : '') +
+      (hasFilters ? '<button type="button" class="pd-outline-btn" id="crmClientsClear">Clear</button>' : '');
+    $("main").innerHTML = '<div class="ios-sales">' +
+      window.jbPdShell.render({
+        parent: "CRM",
+        title: t("clients.title"),
+        searchId: "crmClientsSearch",
+        searchPlaceholder: "Search " + t("clients.title"),
+        searchValue: clState.search || "",
+        splitBtn: { label: "+ " + t("act.newClient"), attrs: 'data-crud="new-client"' },
+        countText: activeCount + " " + countLabel,
+        refreshId: "crmClientsRefresh",
+        filterHtml: clFiltersHtml,
+        condBarHtml: clTabsHtml,
+        bodyHtml: tableHtml,
+      }) + '</div>';
+    window.jbPdShell.wire(() => render());
+
+    document.querySelectorAll("#main [data-cl-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => { clState.tab = btn.dataset.clTab; render(); });
+    });
+    const clSelBar = document.getElementById("clSelBar");
+    const clSelCountEl = document.getElementById("clSelCount");
+    const clCheckAll = document.getElementById("clCheckAll");
+    function syncClSelUi() {
+      const n = clSel.size;
+      if (clSelBar) {
+        clSelBar.classList.toggle("is-open", n > 0);
+        clSelBar.setAttribute("aria-hidden", String(n === 0));
+      }
+      if (clSelCountEl && n > 0) clSelCountEl.textContent = n + (n === 1 ? " client selected" : " clients selected");
+      if (clCheckAll) {
+        clCheckAll.checked = filteredClients.length > 0 && n === filteredClients.length;
+        clCheckAll.indeterminate = n > 0 && n < filteredClients.length;
+      }
+    }
+    syncClSelUi();
+    clCheckAll?.addEventListener("change", (ev) => {
+      const on = ev.target.checked;
+      clSel.clear();
+      if (on) filteredClients.forEach((r) => clSel.add(String(r.id)));
+      document.querySelectorAll("[data-cl-chk]").forEach((c) => { c.checked = on; });
+      syncClSelUi();
+    });
+    document.querySelectorAll("[data-cl-chk]").forEach((c) => {
+      c.addEventListener("change", () => {
+        const id = String(c.getAttribute("data-cl-chk"));
+        if (c.checked) clSel.add(id); else clSel.delete(id);
+        syncClSelUi();
+      });
+    });
+    document.getElementById("clSelClose")?.addEventListener("click", () => {
+      clSel.clear();
+      document.querySelectorAll("[data-cl-chk]").forEach((c) => { c.checked = false; });
+      syncClSelUi();
+    });
+    document.getElementById("clSelDelete")?.addEventListener("click", async () => {
+      const ids = [...clSel];
+      if (!ids.length || !confirm("Delete " + ids.length + (ids.length === 1 ? " selected client?" : " selected clients?"))) return;
+      try {
+        for (const id of ids) await apiWrite("delete_client", { client: id });
+        clSel.clear();
+        await loadClients();
+        await render();
+      } catch (e) { showNotice(e.message || String(e), false); }
+    });
+    let clActivePop = null;
+    let clActiveCell = null;
+    function closeClInline() {
+      if (clActivePop) { clActivePop.remove(); clActivePop = null; }
+      if (clActiveCell) { clActiveCell.classList.remove("is-editing"); clActiveCell = null; }
+    }
+    document.querySelectorAll("[data-cl-inline-id]").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        closeClInline();
+        const id = String(btn.getAttribute("data-cl-inline-id"));
+        const row = filteredClients.find((r) => String(r.id) === id);
+        const td = btn.closest("td.crm-inline-cell");
+        if (!row || !td) return;
+        clActiveCell = td;
+        td.classList.add("is-editing");
+        const pop = document.createElement("div");
+        pop.className = "crm-inline-popover";
+        pop.innerHTML =
+          '<div class="crm-inline-pop-body">' +
+          '<label class="crm-inline-pop-label" for="clInlineInput">Edit client name</label>' +
+          '<input class="crm-inline-pop-input" id="clInlineInput" type="text" value="' + esc(row.name) + '">' +
+          '</div>' +
+          '<div class="crm-inline-pop-foot">' +
+          '<button type="button" class="crm-inline-pop-cancel" id="clInlineCancel">Cancel</button>' +
+          '<button type="button" class="crm-inline-pop-save" id="clInlineSave">Save</button>' +
+          '</div>';
+        document.body.appendChild(pop);
+        clActivePop = pop;
+        const rect = td.getBoundingClientRect();
+        pop.style.left = Math.min(Math.max(8, rect.left), window.innerWidth - 310) + "px";
+        pop.style.top = ((window.innerHeight - rect.bottom) < 150 ? Math.max(8, rect.top - pop.offsetHeight - 4) : rect.bottom + 2) + "px";
+        const inp = pop.querySelector("#clInlineInput");
+        if (inp) { inp.focus(); inp.select(); }
+        const saveBtn = pop.querySelector("#clInlineSave");
+        async function commitCl() {
+          const val = String(inp?.value || "").trim();
+          if (!val) { showNotice("Client name is required.", false); inp?.focus(); return; }
+          saveBtn.disabled = true;
+          try {
+            await apiWrite("rename_client", { client: id, name: val });
+            closeClInline();
+            await loadClients();
+            await render();
+          } catch (e) { saveBtn.disabled = false; showNotice(e.message || String(e), false); }
+        }
+        pop.querySelector("#clInlineCancel")?.addEventListener("click", closeClInline);
+        saveBtn?.addEventListener("click", commitCl);
+        inp?.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") { e.preventDefault(); commitCl(); }
+          else if (e.key === "Escape") { e.preventDefault(); closeClInline(); }
+        });
+        setTimeout(() => {
+          function onOut(e) {
+            if (!clActivePop) { document.removeEventListener("mousedown", onOut); return; }
+            if (e.target.closest(".crm-inline-popover") || e.target.closest("[data-cl-inline-id]")) return;
+            closeClInline();
+            document.removeEventListener("mousedown", onOut);
+          }
+          document.addEventListener("mousedown", onOut);
+        }, 0);
+      });
+    });
+    const searchEl = document.getElementById("crmClientsSearch");
+    searchEl?.addEventListener("input", () => {
+      clState.search = searchEl.value;
+      clearTimeout(searchEl._t);
+      searchEl._t = setTimeout(async () => {
+        const pos = searchEl.selectionStart;
+        await render();
+        const again = document.getElementById("crmClientsSearch");
+        if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch {} }
+      }, 150);
+    });
+    document.getElementById("crmClientsFCur")?.addEventListener("change", (ev) => { clState.currency = ev.target.value; render(); });
+    document.getElementById("crmClientsFReqSt")?.addEventListener("change", (ev) => { clState.reqStatus = ev.target.value; render(); });
+    document.getElementById("crmClientsClear")?.addEventListener("click", () => { clState.search = ""; clState.currency = ""; clState.reqStatus = ""; render(); });
     return;
   }
   if (tab === 'files') {
@@ -1081,6 +1316,22 @@ document.getElementById('main').addEventListener('change', async ev => {
     catch (error) { showNotice(error.message,false); await render(); }
   }
 });
+document.addEventListener('click', async (event) => {
+  const waCapBtn = event.target.closest('[data-wa-capture-lead]');
+  if (waCapBtn) {
+    waCapBtn.disabled = true;
+    try {
+      const r = await fetch('/books/api/crm_capture_whatsapp_lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client, whatsapp_contact_id: waCapBtn.dataset.waCaptureLead, name: waCapBtn.dataset.waName, source: 'WhatsApp' }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || 'Capture failed');
+      showNotice(d.already_exists ? 'Already linked to CRM Lead.' : 'WhatsApp contact captured as CRM Lead.', true);
+      await render();
+    } catch (e) { showNotice(e.message || 'Capture failed', false); waCapBtn.disabled = false; }
+    return;
+  }
+  const waOpenBtn = event.target.closest('[data-wa-open-lead]');
+  if (waOpenBtn && typeof window.jbCrmOpenLead === 'function') { window.jbCrmOpenLead(Number(waOpenBtn.dataset.waOpenLead)); }
+});
 const fileDropRoot = document.getElementById('main');
 fileDropRoot.addEventListener('dragenter', ev => { if (!ev.target.closest?.('.files-browser') || !ev.dataTransfer?.types?.includes('Files')) return; ev.preventDefault(); document.querySelector('.files-browser')?.classList.add('is-file-dragging'); });
 fileDropRoot.addEventListener('dragover', ev => { if (!ev.target.closest?.('.files-browser') || !ev.dataTransfer?.types?.includes('Files')) return; ev.preventDefault(); if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy'; });
@@ -1165,7 +1416,7 @@ loadClients().then((ok) => ok && render());
     const category = button.dataset.appCategory;
     if (category === 'admin') { $('adminToggle').click(); return; }
     if (category === 'chat') selectTab('chat', 'chat');
-    else if (category === 'crm') selectTab('contacts_all', 'contacts');
+    else if (category === 'crm') selectTab('crm_overview', 'crm_overview');
     else selectTab('dashboard', 'home');
   });
 
@@ -1246,7 +1497,7 @@ function renderPanel(kind) {
   const title = $("booksDialogTitle"), body = $("booksDialogBody");
   $("booksDialogClose").setAttribute("aria-label", t("common.close"));
   if (kind === 'admin') {
-    const labels = language === 'tc' ? {General:'一般',Theme:'主題',Users:'使用者',Data:'資料',AI:'AI',Gateway:'網關',Ops:'備份與排程',Security:'安全',Log:'日誌'} : {General:'General',Theme:'Appearance',Users:'Users',Data:'Data',AI:'AI',Gateway:'Gateway',Ops:'Backup & Jobs',Security:'Security',Log:'Log'};
+    const labels = language === 'tc' ? {General:'一般',Theme:'主題',ChatUI:'聊天介面',Users:'使用者',Data:'資料',AI:'AI',Gateway:'網關',Ops:'備份與排程',Security:'安全',Log:'日誌'} : {General:'General',Theme:'Appearance',ChatUI:'Chat UI',Users:'Users',Data:'Data',AI:'AI',Gateway:'Gateway',Ops:'Backup & Jobs',Security:'Security',Log:'Log'};
     const unavailable = language === 'tc' ? '此部分尚未提供設定。' : 'Settings for this section are not available yet.';
     const content = {
       General: `<div class="admin-section-title">${language === 'tc' ? '工作區' : 'Workspace'}</div><form id="siteSettingsForm"><div class="admin-settings-group"><label class="admin-settings-row"><span class="admin-settings-label">${language === 'tc' ? '網站名稱' : 'Site name'}<span class="admin-settings-help">${language === 'tc' ? '顯示於側欄及登入頁面' : 'Shown in the sidebar and on the sign-in page'}</span></span><input name="siteName" maxlength="80" required value="${esc(siteSettings.name)}"></label><label class="admin-settings-row"><span class="admin-settings-label">${language === 'tc' ? '標誌' : 'Logo'}<span class="admin-settings-help">PNG, JPEG, WebP · 500 KB max</span></span><input name="logo" type="file" accept="image/png,image/jpeg,image/webp"></label><label class="admin-settings-row"><span class="admin-settings-label">${language === 'tc' ? '移除目前標誌' : 'Remove current logo'}</span><input type="checkbox" name="removeLogo"></label><label class="admin-settings-row"><span class="admin-settings-label">${language === 'tc' ? '外觀' : 'Appearance'}<span class="admin-settings-help">${language === 'tc' ? '選擇淺色或深色模式' : 'Choose light or dark mode'}</span></span><select name="siteTheme"><option value="light" ${siteSettings.theme === 'light' ? 'selected' : ''}>${language === 'tc' ? '淺色' : 'Light'}</option><option value="dark" ${siteSettings.theme === 'dark' ? 'selected' : ''}>${language === 'tc' ? '深色' : 'Dark'}</option></select></label></div><div class="admin-settings-actions"><button class="btn primary" type="submit">${esc(t('act.save'))}</button></div></form><div class="admin-section-title">${language === 'tc' ? '偏好設定' : 'Preferences'}</div><div class="admin-settings-group"><div class="admin-settings-row"><span class="admin-settings-label">${esc(t('settings.language'))}<span class="admin-settings-help">${esc(t('settings.languageHelp'))}</span></span><span class="language-options"><button type="button" data-language="en" class="${language === 'en' ? 'active' : ''}">EN</button><button type="button" data-language="tc" class="${language === 'tc' ? 'active' : ''}">繁中</button></span></div></div><div class="admin-section-title">${language === 'tc' ? '主頁設定' : 'Homepage'}</div><div class="admin-settings-group"><label class="admin-settings-row"><span class="admin-settings-label">${language === 'tc' ? '切換為對話主頁 (Convert to Chat)' : 'Convert to Chat'}<span class="admin-settings-help">${language === 'tc' ? '隱藏概覽圖表，改為顯示 JournalBot 對話輸入主頁' : 'Hide overview widgets and show JournalBot chat home screen'}</span></span><input type="checkbox" id="adminConvertToChatToggle" ${localStorage.getItem('jb_overview_chat_mode') === '1' ? 'checked' : ''}></label><div class="admin-settings-row"><span class="admin-settings-label">${language === 'tc' ? '自訂首頁小工具' : 'Edit homepage widgets'}<span class="admin-settings-help">${language === 'tc' ? '選擇要在總覽主頁顯示或隱藏的圖表與摘要卡片' : 'Show or hide overview charts and summary cards'}</span></span><button type="button" class="btn small" id="adminEditHomepageBtn">${language === 'tc' ? '編輯主頁' : 'Edit homepage'}</button></div></div>`,
@@ -1258,7 +1509,7 @@ function renderPanel(kind) {
       Security: `<div class="setting-row"><span class="setting-label">${esc(t('settings.password'))}<span class="setting-help">${esc(t('settings.passwordHelp'))}</span></span><a class="setting-link" href="/change-password">${esc(t('settings.changePassword'))} →</a></div>`
     };
     title.textContent = language === 'tc' ? '管理' : 'Admin';
-    const icons = { General:'<circle cx="12" cy="12" r="3"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/>', Theme:'<circle cx="12" cy="12" r="8"/><path d="M12 4v16M12 12h8"/>', Users:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M17 5a3 3 0 0 1 0 6m1 3a5 5 0 0 1 3 5"/>', Data:'<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 4 16 4 16 0V5M4 12v6c0 4 16 4 16 0v-6"/>', AI:'<path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/>', Gateway:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h10M7 13h6M7 17h3"/>', Ops:'<path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83"/><circle cx="12" cy="12" r="4"/>', Clients:'<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M8 5V3h8v2M3 11h18"/>', Security:'<path d="M12 3 4 6v5c0 5 3 8 8 10 5-2 8-5 8-10V6z"/><path d="m9 12 2 2 4-4"/>', Log:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>' };
+    const icons = { General:'<circle cx="12" cy="12" r="3"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/>', Theme:'<circle cx="12" cy="12" r="8"/><path d="M12 4v16M12 12h8"/>', ChatUI:'<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>', Users:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M17 5a3 3 0 0 1 0 6m1 3a5 5 0 0 1 3 5"/>', Data:'<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 4 16 4 16 0V5M4 12v6c0 4 16 4 16 0v-6"/>', AI:'<path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/>', Gateway:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h10M7 13h6M7 17h3"/>', Ops:'<path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83"/><circle cx="12" cy="12" r="4"/>', Clients:'<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M8 5V3h8v2M3 11h18"/>', Security:'<path d="M12 3 4 6v5c0 5 3 8 8 10 5-2 8-5 8-10V6z"/><path d="m9 12 2 2 4-4"/>', Log:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>' };
     body.innerHTML = `<div class="admin-layout"><div class="admin-tabs" role="tablist" aria-label="${esc(title.textContent)}">${Object.entries(labels).map(([key, label]) => `<button type="button" role="tab" aria-selected="${key === adminTab}" data-admin-tab="${key}"><svg viewBox="0 0 24 24" aria-hidden="true">${icons[key]}</svg><span>${esc(label)}</span></button>`).join('')}</div><section class="admin-content" role="tabpanel"><h3>${esc(labels[adminTab])}</h3>${content[adminTab] || `<p class="dialog-sub">${esc(unavailable)}</p>`}</section></div>`;
     if (adminTab === 'General') {
       const chatChk = body.querySelector('#adminConvertToChatToggle');

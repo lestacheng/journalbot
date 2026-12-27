@@ -3,7 +3,7 @@ async function renderNewRepeatingBillPage(client) {
   const actions = '<button type="button" class="btn" data-jump="repeating_bills">Cancel</button><button type="button" class="btn primary" data-ios-save="1">Save</button>';
   const main = document.getElementById("main");
   main.innerHTML = iosPurchasesShell(
-    iosCrumb([{ label: "Purchases overview", jump: "purchases_overview" }, { label: "Bills", jump: "bills" }, { label: "New repeating bill" }]) +
+    iosCrumb([{ label: "Purchases", jump: "bills" }, { label: "Bills", jump: "bills" }, { label: "New repeating bill" }]) +
     iosTitle("New repeating bill", null, actions) +
     '<div class="ios-form-card" style="margin-bottom:14px"><div class="ios-form-grid">' +
     '<label class="ios-field"><span>Repeat every</span><input id="repEvery" type="number" min="1" value="1"></label>' +
@@ -58,7 +58,7 @@ async function renderNewPurchaseCreditNotePage(client) {
   const actions = '<button type="button" class="btn" data-jump="credit_notes_purchase">View credit notes</button>' + saveMenu + approveMenu;
   const main = document.getElementById("main");
   main.innerHTML = iosPurchasesShell(
-    iosCrumb([{ label: "Purchases overview", jump: "purchases_overview" }, { label: "Bills", jump: "bills" }, { label: "New credit note" }]) +
+    iosCrumb([{ label: "Purchases", jump: "bills" }, { label: "Bills", jump: "bills" }, { label: "New credit note" }]) +
     iosTitle("New credit note", { text: "Draft", cls: "draft" }, actions) +
     iosBillDocFormShell({ currency, numberLabel: "Credit note number", showDue: false, note: "Purchase credit notes have no due date. Save creates a draft; Approve issues it when ready. Credit note save has no Save & add another." }) +
     '<div class="ios-attach-box"><strong>Attachments</strong><p class="ios-note" style="margin:0 0 10px">File uploads are not stored yet.</p><button type="button" class="btn" id="cnAttachBtn">Add attachment</button></div>' +
@@ -205,9 +205,9 @@ async function renderPurchaseOrdersIos(client) {
     : "Date";
   const poDatePopover =
     '<div class="ios-popover">' +
-    '<button type="button" class="btn' + (hasPoDateFilter ? ' primary' : '') + '" id="poDateBtn" aria-haspopup="true" aria-expanded="false" style="display:inline-flex;align-items:center;gap:6px">' +
-    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>' +
-    '<span>' + esc(poDateBtnLabel) + '</span></button>' +
+    '<button type="button" class="pd-cond-btn" id="poDateBtn" aria-haspopup="true" aria-expanded="false">' +
+    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>' +
+    '<span>' + esc(hasPoDateFilter ? poDateBtnLabel : "Add condition") + '</span></button>' +
     '<div class="ios-filter-panel" id="poDatePanel" hidden style="min-width:250px;padding:12px">' +
     '<div style="display:flex;flex-direction:column;gap:10px">' +
     '<label class="ios-field" style="width:100%"><span>Start date</span><input type="date" lang="en-CA" id="poDateFrom" value="' + esc(__jbPoDateFrom || "") + '" style="width:100%"></label>' +
@@ -220,31 +220,23 @@ async function renderPurchaseOrdersIos(client) {
     '<button type="button" class="btn small primary" id="poDateApply">Apply</button>' +
     '</div></div></div></div>';
   const poFilterPopover =
-    '<div class="ios-popover"><button type="button" class="btn" id="poFilterBtn" aria-haspopup="true" aria-expanded="false">Filter</button>' +
-    '<div class="ios-filter-panel" id="poFilterPanel" hidden>' +
+    '<div class="ios-popover"><button type="button" class="pd-outline-btn" id="poFilterBtn" aria-haspopup="true" aria-expanded="false">' +
+    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>' +
+    '<span>Filter</span><span style="font-size:10px;opacity:.7;">▾</span></button>' +
+    '<div class="ios-filter-panel" id="poFilterPanel" hidden style="right:0;left:auto;">' +
+    '<label style="display:block;margin-bottom:8px;"><span style="display:block;font-size:12px;color:#64748b;margin-bottom:4px;">Status</span>' +
+    '<select id="poStatusFilter" aria-label="Filter purchase orders by status" style="width:100%;height:32px;border:1px solid #cbd5e1;border-radius:6px;padding:0 8px;">' +
+    statusOptions.map((o) => '<option value="' + esc(o.id) + '"' + (o.id === status ? " selected" : "") + ">" + esc(o.label) + " (" + o.count + ")</option>").join("") +
+    '</select></label>' +
     '<label><input type="checkbox" id="poFiltVoided"' + (showVoided ? " checked" : "") + '><span>Deleted &amp; voided</span></label>' +
     '<div class="ios-actions" style="margin-top:10px"><button type="button" class="btn primary" id="poFilterApply">Apply</button></div>' +
     "</div></div>";
-  const poColsPopover =
-    '<div class="ios-popover"><button type="button" class="btn" id="poColsBtn" aria-haspopup="true" aria-expanded="false">Columns</button>' +
-    '<div class="ios-cols-panel" id="poColsPanel" hidden>' +
+  const poColsGearPopover =
+    '<div class="ios-popover" style="display:inline-flex;"><button type="button" class="pd-gear-btn" id="poColsBtn" aria-haspopup="true" aria-expanded="false" title="Columns" aria-label="Columns">' +
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>' +
+    '<div class="ios-cols-panel" id="poColsPanel" hidden style="right:0;left:auto;">' +
     IOS_PO_COL_DEFS.map((c) => '<label><input type="checkbox" data-po-col="' + c.id + '"' + (__jbPoCols[c.id] !== false ? " checked" : "") + (c.always ? " disabled" : "") + "><span>" + esc(c.label) + "</span></label>").join("") +
     "</div></div>";
-  const adv = "";
-  const filters =
-    '<div class="hs-toolbar">' +
-      '<label class="hs-status-wrap">' +
-        '<select id="poStatusFilter" aria-label="Filter purchase orders by status">' +
-          statusOptions.map((o) => '<option value="' + esc(o.id) + '"' + (o.id === status ? " selected" : "") + ">" + esc(o.label) + " (" + o.count + ")</option>").join("") +
-        '</select>' +
-      '</label>' +
-      poDatePopover + poFilterPopover + poColsPopover +
-      '<div class="hs-toolbar-right">' +
-        (query || __jbPoDateFrom || __jbPoDateTo ? '<span class="muted" style="font-size:12.5px;">' + rows.length + " of " + statusTotal + " shown</span>" : "") +
-        '<label class="hs-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
-        '<input type="search" id="poSearch" aria-label="Search purchase orders" placeholder="Search ( / )" autocomplete="off" value="' + esc(__jbPoSearch || "") + '"></label>' +
-      '</div>' +
-    '</div>';
   const vis = iosPoVisibleCols();
   function poCell(q, id) {
     if (id === "number") return '<td><strong style="color:#0b72b9;">' + esc(q.number) + "</strong></td>";
@@ -263,40 +255,105 @@ async function renderPurchaseOrdersIos(client) {
   if (query && !rows.length && statusTotal) {
     body = '<div class="hs-table-wrap">' + iosEmpty("No purchase orders match your search", "Try a different contact, number or reference.") + "</div>";
   } else if (!rows.length) {
-    body = '<div class="hs-table-wrap">' + iosEmpty("There are no items to display", "Create a purchase order before the bill arrives.", '<button type="button" class="btn primary" data-jump="new_purchase_order">+ New</button>') + "</div>";
+    body = '<div class="hs-table-wrap">' + iosEmpty("There are no items to display", "Create a purchase order before the bill arrives.", '<button type="button" class="btn primary" data-jump="new_purchase_order">+ Purchase order</button>') + "</div>";
   } else {
-    body = '<div class="hs-table-wrap"><table><thead><tr><th class="hs-chk-col"><input type="checkbox" class="hs-chk" id="poSelectAll" aria-label="Select all purchase orders"></th>' + iosPoSortHead() + '<th></th></tr></thead><tbody>' +
+    body = '<div class="hs-table-wrap"><table><thead><tr><th class="hs-chk-col"><input type="checkbox" class="hs-chk" id="poSelectAll" aria-label="Select all purchase orders"></th>' + iosPoSortHead() + '<th class="crm-act-col">' + poColsGearPopover + '</th></tr></thead><tbody>' +
       rows.map((q) => {
-        let acts = '<div class="row-actions">';
-        if (q.status === "draft" || q.status === "awaiting_approval") {
-          acts += '<button type="button" class="btn small primary" data-po-status="' + esc(q.number) + '" data-status="approved">Approve</button>';
-        }
-        if (q.status === "draft") {
-          acts += '<button type="button" class="btn small" data-po-status="' + esc(q.number) + '" data-status="awaiting_approval">Submit</button>';
-        }
-        if (q.status === "approved") {
-          acts += '<button type="button" class="btn small" data-po-status="' + esc(q.number) + '" data-status="billed">Mark billed</button>';
-        }
-        acts += "</div>";
-        return '<tr><td class="hs-chk-col"><input type="checkbox" class="hs-chk" data-po-chk="' + esc(q.number) + '"></td>' + vis.map((c) => poCell(q, c.id)).join("") + '<td class="hs-acts-col">' + acts + "</td></tr>";
+        return '<tr><td class="hs-chk-col"><input type="checkbox" class="hs-chk" data-po-chk="' + esc(q.number) + '"></td>' +
+          vis.map((c) => poCell(q, c.id)).join("") +
+          '<td class="crm-act-col"><button type="button" class="crm-row-dots-btn" data-po-row-menu="' + esc(q.number) + '" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ' + esc(q.number) + '">⋯</button></td></tr>';
       }).join("") + "</tbody></table></div>";
   }
-  const poHead =
-    '<div class="hs-head">' +
-      '<h1>Purchase orders</h1>' +
-      '<div class="hs-head-actions">' +
-        '<div class="ios-popover ios-inv-new">' +
-          '<button type="button" class="hs-circle-btn" id="poMoreBtn" aria-label="More purchase order actions" aria-haspopup="menu" aria-expanded="false" aria-controls="poMoreMenu">⋮</button>' +
-          '<div class="ios-popover-menu" id="poMoreMenu" role="menu" aria-labelledby="poMoreBtn" hidden>' +
-            '<button type="button" role="menuitem" data-ios-export="purchase_orders">Export</button>' +
-          '</div>' +
-        '</div>' +
-        '<button type="button" class="btn primary" data-jump="new_purchase_order">+ New</button>' +
+  const poMoreHtml =
+    '<div class="ios-popover ios-inv-new">' +
+      '<button type="button" class="pd-outline-icon-btn" id="poMoreBtn" aria-label="More purchase order actions" aria-haspopup="menu" aria-expanded="false" aria-controls="poMoreMenu">⋯</button>' +
+      '<div class="ios-popover-menu" id="poMoreMenu" role="menu" aria-labelledby="poMoreBtn" hidden>' +
+        '<button type="button" role="menuitem" data-ios-export="purchase_orders">Export</button>' +
       '</div>' +
     '</div>';
+  const poCondBar =
+    poDatePopover +
+    (status !== "all" ? '<span class="crm-pill blue">Status: ' + esc(statusOptions.find((o) => o.id === status)?.label || status) + '</span>' : "") +
+    (showVoided ? '<span class="crm-pill gray">Voided</span>' : "");
   document.getElementById("main").innerHTML = iosPurchasesShell(
-    '<div class="hs-page">' + poHead + adv + filters + body + '</div>'
+    window.jbPdShell.render({
+      parent: "Purchases",
+      parentJump: "bills",
+      title: "Purchase orders",
+      searchId: "poSearch",
+      searchPlaceholder: "Search Purchase orders",
+      searchValue: __jbPoSearch || "",
+      splitBtn: {
+        label: "+ Purchase order",
+        attrs: 'data-jump="new_purchase_order"',
+        menuItems: [
+          { label: "New purchase order", attrs: 'data-jump="new_purchase_order"' },
+          { label: "New bill", attrs: 'data-jump="new_bill"' },
+          { label: "New repeating bill", attrs: 'data-jump="new_repeating_bill"' },
+          { label: "New credit note", attrs: 'data-jump="new_purchase_credit_note"' },
+        ],
+      },
+      countText: rows.length + (rows.length === 1 ? " purchase order" : " purchase orders"),
+      refreshId: "poRefreshBtn",
+      filterHtml: poFilterPopover,
+      moreHtml: poMoreHtml,
+      condBarHtml: poCondBar,
+      bodyHtml: body,
+    })
   );
+  window.jbPdShell.wire(() => render());
+  const poRowMap = new Map(rows.map((q) => [String(q.number), q]));
+  let activePoRowMenu = null;
+  let activePoRowBtn = null;
+  const closePoRowMenu = () => {
+    if (activePoRowMenu) { activePoRowMenu.remove(); activePoRowMenu = null; }
+    if (activePoRowBtn) { activePoRowBtn.setAttribute("aria-expanded", "false"); activePoRowBtn = null; }
+  };
+  document.querySelectorAll("#main [data-po-row-menu]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const no = btn.getAttribute("data-po-row-menu");
+      const q = poRowMap.get(String(no));
+      if (!q) return;
+      const wasSame = activePoRowBtn === btn;
+      closePoRowMenu();
+      if (wasSame) return;
+      activePoRowBtn = btn;
+      btn.setAttribute("aria-expanded", "true");
+      let items = "";
+      if (q.status === "draft" || q.status === "awaiting_approval") {
+        items += '<button type="button" role="menuitem" data-po-status="' + esc(q.number) + '" data-status="approved">Approve</button>';
+      }
+      if (q.status === "draft") {
+        items += '<button type="button" role="menuitem" data-po-status="' + esc(q.number) + '" data-status="awaiting_approval">Submit</button>';
+      }
+      if (q.status === "approved") {
+        items += '<button type="button" role="menuitem" data-po-status="' + esc(q.number) + '" data-status="billed">Mark billed</button>';
+      }
+      if (!items) items = '<button type="button" role="menuitem" disabled style="opacity:.5;">No actions available</button>';
+      const menu = document.createElement("div");
+      menu.className = "crm-row-action-menu";
+      menu.setAttribute("role", "menu");
+      menu.innerHTML = items;
+      (document.querySelector(".content") || document.body).appendChild(menu);
+      activePoRowMenu = menu;
+      const rect = btn.getBoundingClientRect();
+      const mw = menu.offsetWidth || 150;
+      const mh = menu.offsetHeight || 90;
+      menu.style.left = Math.min(Math.max(8, rect.right - mw), window.innerWidth - mw - 8) + "px";
+      menu.style.top = ((window.innerHeight - rect.bottom) < mh + 12 ? Math.max(8, rect.top - mh - 4) : rect.bottom + 4) + "px";
+      menu.addEventListener("click", () => setTimeout(closePoRowMenu, 0));
+      setTimeout(() => {
+        const onOut = (e) => {
+          if (!activePoRowMenu) { document.removeEventListener("mousedown", onOut); return; }
+          if (e.target.closest(".crm-row-action-menu") || e.target.closest("[data-po-row-menu]")) return;
+          closePoRowMenu();
+          document.removeEventListener("mousedown", onOut);
+        };
+        document.addEventListener("mousedown", onOut);
+      }, 0);
+    });
+  });
   document.getElementById("poSelectAll")?.addEventListener("change", (ev) => {
     document.querySelectorAll("#main [data-po-chk]").forEach((cb) => { cb.checked = ev.target.checked; });
   });
@@ -429,7 +486,7 @@ async function renderNewPurchaseOrderPage(client) {
     '<button type="button" class="btn primary" data-ios-approve="1">Approve</button>';
   const main = document.getElementById("main");
   main.innerHTML = iosPurchasesShell(
-    iosCrumb([{ label: "Purchases overview", jump: "purchases_overview" }, { label: "Purchase orders", jump: "purchase_orders" }, { label: "New purchase order" }]) +
+    iosCrumb([{ label: "Purchases", jump: "bills" }, { label: "Purchase orders", jump: "purchase_orders" }, { label: "New purchase order" }]) +
     iosTitle("New purchase order", { text: "Draft", cls: "draft" }, actions) +
     '<form id="iosDocForm" class="ios-form-card" autocomplete="off">' +
     '<div class="ios-form-grid">' +
@@ -485,11 +542,8 @@ async function renderNewPurchaseOrderPage(client) {
 }
 
 async function renderExpensesSetup(client) {
-  const actions = '<button type="button" class="btn" data-jump="expense_settings">Expense settings</button><button type="button" class="btn primary" data-ios-noop="setup-expenses">Get started</button>';
-  document.getElementById("main").innerHTML = iosPurchasesShell(
-    iosCrumb([{ label: "Purchases overview", jump: "purchases_overview" }, { label: "Expenses" }]) +
-    iosTitle("Expenses", null, actions) +
-    '<div class="ios-setup">' +
+  const bodyHtml =
+    '<div class="ios-setup" style="margin-top:8px;">' +
     "<h2>Stop chasing receipts and start reclaiming your time</h2>" +
     "<p>Expenses in JournalBot is a setup guide for now. Receipt capture and claim approval are not live yet.</p>" +
     "<ul>" +
@@ -499,20 +553,35 @@ async function renderExpensesSetup(client) {
     "</ul>" +
     '<p class="ios-note">When expense claims are available, they will appear here instead of this setup page. Use Expense settings for accounts and labels in the meantime.</p>' +
     '<div class="ios-actions"><button type="button" class="btn primary" data-ios-noop="setup-expenses">Set up Expenses</button><button type="button" class="btn" data-jump="expense_settings">Expense settings</button></div>' +
-    "</div>"
+    "</div>";
+  document.getElementById("main").innerHTML = iosPurchasesShell(
+    window.jbPdShell.render({
+      parent: "Purchases",
+      parentJump: "bills",
+      title: "Expenses",
+      splitBtn: { label: "+ Expense", attrs: 'data-ios-noop="setup-expenses"' },
+      navButtons: [{ label: "Expense settings", jump: "expense_settings" }],
+      bodyHtml,
+    })
   );
+  window.jbPdShell.wire(() => render());
 }
 
 async function renderPurchasesSettings(client) {
-  document.getElementById("main").innerHTML = iosPurchasesShell(
-    iosCrumb([{ label: "Purchases overview", jump: "purchases_overview" }, { label: "Purchases settings" }]) +
-    iosTitle("Purchases settings", null, "") +
+  const bodyHtml =
     '<div class="ios-settings-list">' +
     '<button type="button" data-jump="network_connections"><strong>Network connections</strong><span>Connect with customers and suppliers who exchange invoices and bills directly</span></button>' +
     '<button type="button" data-jump="expense_settings"><strong>Expense settings</strong><span>Manage users, accounts for expense and mileage claims, and labels</span></button>' +
     '<button type="button" data-jump="import_bills"><strong>Import bills</strong><span>Bring bills in from a CSV file</span></button>' +
     '<button type="button" data-jump="financial_settings"><strong>Financial settings</strong><span>Year end, lock date and base currency</span></button>' +
-    "</div>"
+    "</div>";
+  document.getElementById("main").innerHTML = iosPurchasesShell(
+    window.jbPdShell.render({
+      parent: "Purchases",
+      parentJump: "bills",
+      title: "Purchases settings",
+      bodyHtml,
+    })
   );
 }
 
@@ -520,7 +589,7 @@ async function renderImportBills(client) {
   const actions = '<button type="button" class="btn" data-jump="bills">Back to bills</button>';
   const main = document.getElementById("main");
   main.innerHTML = iosPurchasesShell(
-    iosCrumb([{ label: "Purchases overview", jump: "purchases_overview" }, { label: "Bills", jump: "bills" }, { label: "Import" }]) +
+    iosCrumb([{ label: "Purchases", jump: "bills" }, { label: "Bills", jump: "bills" }, { label: "Import" }]) +
     iosTitle("Import bills", null, actions) +
     '<div class="ios-card" style="padding:20px 18px">' +
     "<p>Upload a CSV to create <strong>draft</strong> bills. Required columns: <code>supplier</code>, <code>date</code>, <code>description</code>, <code>account</code>, <code>amount</code>. Optional: <code>due_date</code>, <code>reference</code>, <code>memo</code>, <code>number</code>.</p>" +
@@ -608,21 +677,40 @@ async function renderNetworkConnections(client) {
 
 async function renderRepeatingBillsPurchases(client) {
   const rows = await api("list_repeating", { client, kind: "bill" }).catch(() => []);
-  const actions = '<button type="button" class="btn primary" data-jump="new_repeating_bill">+ New</button>';
+  const actions = '<button type="button" class="btn primary" data-jump="new_repeating_bill">+ Repeating bill</button>';
   const body = rows.length
     ? '<div class="hs-table-wrap"><table><thead><tr><th class="hs-chk-col"><input type="checkbox" class="hs-chk" id="repBillSelAll" aria-label="Select all"></th><th>Name</th><th>Every</th><th>Next</th></tr></thead><tbody>' +
       rows.map((r) => '<tr data-rb-search="' + esc([r.name, r.every_n, r.unit, r.next_date].join(" ").toLowerCase()) + '"><td class="hs-chk-col"><input type="checkbox" class="hs-chk" data-rb-chk="' + esc(r.id) + '"></td><td><strong style="color:#0b72b9;">' + esc(r.name) + "</strong></td><td>" + esc(r.every_n + " " + r.unit) + "</td><td>" + esc(r.next_date || "--") + "</td></tr>").join("") +
       "</tbody></table></div>"
     : '<div class="hs-table-wrap">' + iosEmpty("No repeating bills", "Schedule bills that arrive on a cycle.", actions) + "</div>";
-  const head = '<div class="hs-head"><h1>Bills</h1><div class="hs-head-actions">' + actions + '</div></div>';
-  const toolbar =
-    '<div class="hs-toolbar">' +
-      '<span class="muted" style="font-size:13px;">' + rows.length + ' repeating bills</span>' +
-      '<div class="hs-toolbar-right"><label class="hs-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="repBillSearch" type="search" placeholder="Search ( / )" autocomplete="off"></label></div>' +
-    '</div>';
   document.getElementById("main").innerHTML = iosPurchasesShell(
-    '<div class="hs-page">' + head + purchaseDocumentTabs("repeating_bills") + toolbar + body + '</div>'
+    window.jbPdShell.render({
+      parent: "Purchases",
+      parentJump: "bills",
+      title: "Repeating bills",
+      searchId: "repBillSearch",
+      searchPlaceholder: "Search Repeating bills",
+      splitBtn: {
+        label: "+ Repeating bill",
+        attrs: 'data-jump="new_repeating_bill"',
+        menuItems: [
+          { label: "New repeating bill", attrs: 'data-jump="new_repeating_bill"' },
+          { label: "New bill", attrs: 'data-jump="new_bill"' },
+          { label: "New credit note", attrs: 'data-jump="new_purchase_credit_note"' },
+          { label: "New purchase order", attrs: 'data-jump="new_purchase_order"' },
+        ],
+      },
+      navButtons: [
+        { label: "Bills", jump: "bills" },
+        { label: "Repeating bills", jump: "repeating_bills", active: true },
+        { label: "Credit notes", jump: "credit_notes_purchase" },
+      ],
+      countText: rows.length + (rows.length === 1 ? " repeating bill" : " repeating bills"),
+      refreshId: "repBillRefreshBtn",
+      bodyHtml: body,
+    })
   );
+  window.jbPdShell.wire(() => render());
   document.getElementById("repBillSelAll")?.addEventListener("change", (ev) => {
     document.querySelectorAll("#main [data-rb-chk]").forEach((cb) => { cb.checked = ev.target.checked; });
   });
@@ -707,15 +795,24 @@ async function renderSuppliersPurchases(client) {
         }).join("") + "</tbody></table></div>"
       : '<div class="hs-table-wrap">' + iosEmpty(emptyMsg[0], emptyMsg[1], tab === "archived" || tab === "groups" || tab === "smart" ? "" : '<button type="button" class="btn primary" data-crud="add-contact" data-type="supplier">+ New</button>') + "</div>";
   }
-  const supHead = '<div class="hs-head"><h1>Suppliers</h1><div class="hs-head-actions">' + (tab === "archived" || tab === "groups" || tab === "smart" ? "" : '<button type="button" class="btn primary" data-crud="add-contact" data-type="supplier">+ New</button>') + '</div></div>';
-  const supToolbar =
-    '<div class="hs-toolbar">' +
-      '<span class="muted" style="font-size:13px;">' + rows.length + ' items</span>' +
-      '<div class="hs-toolbar-right"><label class="hs-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="supSearch" type="search" placeholder="Search ( / )" autocomplete="off"></label></div>' +
-    '</div>';
+  const supTabBtns = tabs.map(([id, label]) =>
+    '<button type="button" data-supplier-tab="' + id + '" class="pd-outline-btn' + (tab === id ? " active" : "") + '">' + label + "</button>"
+  ).join("");
   document.getElementById("main").innerHTML = iosPurchasesShell(
-    '<div class="hs-page">' + supHead + seg + supToolbar + body + '</div>'
+    window.jbPdShell.render({
+      parent: "Purchases",
+      parentJump: "bills",
+      title: "Suppliers",
+      searchId: "supSearch",
+      searchPlaceholder: "Search Suppliers",
+      splitBtn: (tab === "archived" || tab === "groups" || tab === "smart") ? null : { label: "+ Supplier", attrs: 'data-crud="add-contact" data-type="supplier"' },
+      countText: rows.length + (rows.length === 1 ? " item" : " items"),
+      refreshId: "supRefreshBtn",
+      condBarHtml: supTabBtns,
+      bodyHtml: body,
+    })
   );
+  window.jbPdShell.wire(() => render());
   document.getElementById("supSelectAll")?.addEventListener("change", (ev) => {
     document.querySelectorAll("#main [data-sup-chk]").forEach((cb) => { cb.checked = ev.target.checked; });
   });
@@ -736,13 +833,13 @@ booksHandleTab = async function booksHandleTab(client) {
   const pageTitleEl = document.getElementById("pageTitle");
   if (pageTitleEl) { pageTitleEl.hidden = true; pageTitleEl.textContent = ""; }
   const purchaseTabs = new Set([
-    "purchases_overview","bills","new_bill","new_repeating_bill","new_purchase_credit_note","new_purchase_order",
+    "bills","new_bill","new_repeating_bill","new_purchase_credit_note","new_purchase_order",
     "purchase_orders","expenses","suppliers","purchases_settings","import_bills","expense_settings","network_connections",
     "repeating_bills","credit_notes_purchase"
   ]);
   const filters = document.querySelector(".page-filters");
   if (filters && purchaseTabs.has(tab)) filters.style.display = "none";
-  if (tab === "purchases_overview") return renderPurchasesOverviewIos(client);
+  if (tab === "purchases_overview") { tab = "bills"; return renderBillsPurchases(client); }
   if (tab === "bills") return renderBillsPurchases(client);
   if (tab === "new_bill") return renderNewBillPage(client);
   if (tab === "new_repeating_bill") return renderNewRepeatingBillPage(client);
@@ -799,7 +896,7 @@ document.addEventListener("click", (ev) => {
   }
   // Overview tiles use data-inv-filter from shared iosTiles helper.
   const invFilt = ev.target.closest("[data-inv-filter]");
-  if (invFilt && (tab === "purchases_overview" || activeSection === "purchases")) {
+  if (invFilt && activeSection === "purchases") {
     const f = invFilt.getAttribute("data-inv-filter") || "all";
     const jump = invFilt.getAttribute("data-jump") || "";
     if (jump === "bills" || jump === "") __jbBillStatus = f;
@@ -850,7 +947,7 @@ document.addEventListener("click", (ev) => {
           ).join("") + "</div>"
         : '<div class="ios-card">' + iosEmpty("No duplicates found", "No bills share the same supplier, date and total.") + "</div>";
       main.innerHTML = iosPurchasesShell(
-        iosCrumb([{ label: "Purchases overview", jump: "purchases_overview" }, { label: "Bills", jump: "bills" }, { label: "Review duplicates" }]) +
+        iosCrumb([{ label: "Purchases", jump: "bills" }, { label: "Bills", jump: "bills" }, { label: "Review duplicates" }]) +
         iosTitle("Review duplicates", null, '<button type="button" class="btn" data-jump="bills">Back to bills</button>') +
         '<p class="ios-note" style="margin:0 0 12px">Groups bills with the same supplier, date and total. This does not void or merge anything.</p>' + body
       );

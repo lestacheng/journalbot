@@ -87,8 +87,30 @@
     return { text: "Locked through " + acctDate(lock.lock_date), cls: "draft" };
   }
   // Same header as the Invoices / Bills list pages: breadcrumb, large title with a badge, actions on the right.
+  let __acctPendingSearch = null;
   function acctShell(title, sub, body, actionsHtml, lock) {
     const badge = lock !== undefined ? acctLockBadge(lock) : null;
+    const pendingSearch = __acctPendingSearch;
+    __acctPendingSearch = null;
+    if (window.jbPdShell) {
+      const badgeHtml = badge ? '<span class="ios-badge ' + badge.cls + '">' + acctEsc(badge.text) + "</span>" : "";
+      const leftHtml = actionsHtml || "";
+      let rendered = window.jbPdShell.render({
+        parent: "Accounting",
+        parentJump: "bank_accounts",
+        title,
+        searchId: pendingSearch ? ("acctTopSearch_" + pendingSearch.page) : "",
+        searchPlaceholder: pendingSearch ? pendingSearch.placeholder : ("Search " + title),
+        searchValue: pendingSearch ? pendingSearch.value : "",
+        bodyHtml: body,
+        moreHtml: badgeHtml,
+        condBarHtml: "",
+      }).replace('<div class="pd-actionbar-left"></div>', '<div class="pd-actionbar-left">' + leftHtml + "</div>");
+      if (pendingSearch) {
+        rendered = rendered.replace('id="acctTopSearch_' + pendingSearch.page + '"', 'id="acctTopSearch_' + pendingSearch.page + '" data-acct-search="' + acctEsc(pendingSearch.page) + '"');
+      }
+      return '<div class="ios-sales ios-accounting">' + rendered + "</div>";
+    }
     return '<div class="ios-sales ios-accounting">' +
       acctCrumb(title) +
       '<div class="ios-title-row"><div><h1>' + acctEsc(title) +
@@ -108,6 +130,11 @@
   }
   function acctFilters(page, selectsHtml, placeholder, shown, total) {
     const q = __acctSearch[page] || "";
+    if (placeholder && window.jbPdShell) {
+      __acctPendingSearch = { page, placeholder, value: q };
+      if (!selectsHtml) return "";
+      return '<div class="ios-inv-filters">' + selectsHtml + "</div>";
+    }
     return '<div class="ios-inv-filters">' + (selectsHtml || "") +
       (placeholder ? '<label class="ios-inv-search">' + ACCT_SEARCH_ICON +
         '<input type="search" data-acct-search="' + page + '" aria-label="' + acctEsc(placeholder) + '" placeholder="' + acctEsc(placeholder) + '" autocomplete="off" value="' + acctEsc(q) + '"></label>' : "") +
@@ -681,17 +708,16 @@
     if (!statusTotal) body = acctEmpty("There are no items to display", filter === "all" ? "Add an asset to start the register." : "Nothing in this status right now.");
     else if (!list.length) body = acctEmpty("No assets match your search", "Try a different number or name, or clear the search.");
     else body = acctTable(acctSortHead("fixed_assets", [["number", "Number"], ["name", "Name"], ["status", "Status"], ["date", "Purchase date"], ["cost", "Cost", true], ["dep", "Accum. depreciation", true], ["book", "Book value", true], ["", ""]]), rows);
-    const assetTabs = '<nav class="ios-invoice-tabs" aria-label="Fixed asset status">' + ["draft", "registered", "disposed", "all"].map((f) => {
+    const assetTabs = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">' + ["draft", "registered", "disposed", "all"].map((f) => {
       const label = f[0].toUpperCase() + f.slice(1);
       const count = f === "all" ? all.length : all.filter((a) => a.status === f).length;
-      return '<button type="button" class="ios-invoice-tab' + (filter === f ? ' active' : '') + '" data-acct-asset-tab="' + f + '"' + (filter === f ? ' aria-current="true"' : '') + '>' + label + ' (' + count + ')</button>';
-    }).join('') + '</nav>';
+      return '<button type="button" class="pd-outline-btn' + (filter === f ? ' active' : '') + '" data-acct-asset-tab="' + f + '"' + (filter === f ? ' aria-current="true"' : '') + '>' + label + ' (' + count + ')</button>';
+    }).join('') + '</div>';
     document.getElementById("main").innerHTML = acctShell(
       "Fixed assets",
       "Add assets as drafts, register them, run depreciation after a preview, or dispose of them.",
-      '<div class="invoice-tabs-actions-row">' + assetTabs + '<div class="ios-actions ios-inv-title-actions"><button type="button" class="btn" data-acct-act="dep">Depreciation…</button><button type="button" class="btn primary" data-crud="new-asset">+ New</button></div></div>' +
-      acctFilters("fixed_assets", "", "Search number or name", list.length, statusTotal) + body,
-      "",
+      assetTabs + acctFilters("fixed_assets", "", "Search Fixed assets", list.length, statusTotal) + body,
+      '<button type="button" class="btn primary" data-crud="new-asset">+ Asset</button><button type="button" class="btn" data-acct-act="dep">Depreciation…</button>',
       lock
     );
     wireAcctCommon();
@@ -854,9 +880,8 @@
     document.getElementById("main").innerHTML = acctShell(
       "Manual journals",
       "Save drafts, then post them. Posted journals are never deleted; correct them with Reverse. Auto-reversals are created on their reversal date, not before.",
-      '<div class="invoice-tabs-actions-row">' + acctJournalSectionTabs("journal") + '<div class="ios-actions ios-inv-title-actions"><button type="button" class="btn primary" data-crud="new-journal">+ New</button></div></div>' +
-      acctFilters("journal", sel, "Search number, narration or status", list.length, statusTotal) + body,
-      "",
+      acctFilters("journal", sel, "Search Manual journals", list.length, statusTotal) + body,
+      '<button type="button" class="btn primary" data-crud="new-journal">+ Journal</button><button type="button" class="btn" data-jump="repeating_journals">Repeating journals</button>',
       lock
     );
     wireAcctCommon();

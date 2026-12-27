@@ -19,6 +19,8 @@
       .jb-bell-badge { position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; color: #fff; background: var(--accent, #2563eb); box-shadow: 0 0 0 2px var(--card, #fff); pointer-events: none; }
       .jb-bell-badge.running { background: #168351; animation: jbBellPulse 1.6s infinite; }
       .jb-bell-badge.done { background: #168351; min-width: 9px; height: 9px; padding: 0; top: 3px; right: 3px; }
+      .jb-bell-badge.crm-urgent { background: #dc2626; }
+      .jb-bell-sec-title { padding: 8px 14px 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted,#64748b); background: var(--bg,#f8fafc); border-bottom: 1px solid var(--line,#e2e8f0); }
       .jb-bell-badge[hidden] { display: none !important; }
       .jb-bell-panel { position: absolute; top: calc(100% + 8px); right: 0; width: min(370px, 92vw); max-height: 460px; background: var(--card, #fff); border: 1px solid var(--border, #e5e7eb); border-radius: 14px; box-shadow: 0 18px 48px rgba(15,23,42,.18); z-index: 1200; display: flex; flex-direction: column; overflow: hidden; }
       .jb-bell-panel[hidden] { display: none !important; }
@@ -44,6 +46,7 @@
   let unreadDone = false;
   let pollTimer = null;
   let latestJobs = [];
+  let latestCrmRem = { overdue: [], due_today: [], upcoming: [], counts: { overdue: 0, due_today: 0, upcoming: 0, urgent: 0 } };
   let panelOpen = false;
 
   const getActiveClient = () => document.getElementById("client")?.value || "";
@@ -69,7 +72,12 @@
     if (!badge || !panel) return;
 
     const activeCount = latestJobs.filter((j) => j.status === "queued" || j.status === "running").length;
-    if (activeCount > 0) {
+    const crmUrgent = Number(latestCrmRem?.counts?.urgent || 0);
+    if (crmUrgent > 0) {
+      badge.hidden = false;
+      badge.className = "jb-bell-badge crm-urgent";
+      badge.textContent = String(crmUrgent + activeCount);
+    } else if (activeCount > 0) {
       badge.hidden = false;
       badge.className = "jb-bell-badge running";
       badge.textContent = String(activeCount);
@@ -86,12 +94,31 @@
       return;
     }
     panel.hidden = false;
+    const crmUrgentItems = [
+      ...(latestCrmRem.overdue || []).map((t) => ({ ...t, _tag: L("已逾期", "Overdue"), _color: "#dc2626" })),
+      ...(latestCrmRem.due_today || []).map((t) => ({ ...t, _tag: L("今日到期", "Due Today"), _color: "#d97706" })),
+    ];
+    const crmRemHtml = crmUrgentItems.length ? (
+      '<div class="jb-bell-sec-title">⏰ ' + esc(L("CRM 待辦任務提醒", "CRM Task Reminders")) + ' (' + crmUrgentItems.length + ')</div>' +
+      crmUrgentItems.slice(0, 8).map((t) => {
+        const linkAttr = t.deal_id ? 'data-bell-crm-open="deal:' + t.deal_id + '"' : t.lead_id ? 'data-bell-crm-open="lead:' + t.lead_id + '"' : t.contact_id ? 'data-bell-crm-open="contact:' + t.contact_id + '"' : '';
+        const recLabel = t.deal_name || t.lead_name || t.contact_name || '';
+        return '<div class="jb-bell-item"><div class="jb-bell-item-top"><span>' + esc(t.subject) + '</span><span style="font-size:11px;font-weight:700;color:' + t._color + '">' + esc(t._tag) + '</span></div>' +
+          '<div class="jb-bell-item-sub">' + esc(t.due_at) + (recLabel ? ' · ' + esc(recLabel) : '') + '</div>' +
+          '<div class="jb-bell-acts"><span style="font-size:11px;color:var(--muted,#64748b)">' + esc(t.owner_name || '') + '</span><div style="display:flex;gap:5px">' +
+          '<button type="button" class="btn small" data-bell-crm-done="' + t.id + '">' + esc(L("標記完成", "Mark done")) + '</button>' +
+          (linkAttr ? '<button type="button" class="btn small" ' + linkAttr + '>' + esc(L("查看記錄", "View")) + '</button>' : '') +
+          '</div></div></div>';
+      }).join('')
+    ) : '';
     panel.innerHTML = `
       <div class="jb-bell-head">
         <span>🔔 ${esc(L("AI 後台處理任務", "AI Background Tasks"))}</span>
         <span style="font-size:11.5px;color:var(--muted,#64748b);font-weight:500;">${activeCount > 0 ? esc(L(`${activeCount} 項進行中`, `${activeCount} running`)) : esc(L("全部就緒", "All idle"))}</span>
       </div>
       <div class="jb-bell-list">
+        ${crmRemHtml}
+        ${crmRemHtml ? `<div class="jb-bell-sec-title">✨ ${esc(L("AI 後台任務", "AI Background Tasks"))}</div>` : ""}
         ${latestJobs.length
           ? latestJobs.map((j) => {
               const p = j.progress || {};
@@ -130,6 +157,25 @@
         pollNow();
       };
     });
+    panel.querySelectorAll("[data-bell-crm-done]").forEach((btn) => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        const cid = getActiveClient();
+        await fetch("/books/api/crm_toggle_activity_done", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client: cid, id: Number(btn.dataset.bellCrmDone), done: true }) }).catch(() => {});
+        pollNow();
+        if (typeof render === "function") render();
+      };
+    });
+    panel.querySelectorAll("[data-bell-crm-open]").forEach((btn) => {
+      btn.onclick = () => {
+        panelOpen = false;
+        renderBellUi();
+        const [kind, id] = String(btn.dataset.bellCrmOpen || "").split(":");
+        if (kind === "deal" && typeof window.jbCrmOpenDeal === "function") window.jbCrmOpenDeal(Number(id));
+        else if (kind === "lead" && typeof window.jbCrmOpenLead === "function") window.jbCrmOpenLead(Number(id));
+        else if (kind === "contact" && typeof window.jbCrmOpenContact === "function") window.jbCrmOpenContact(Number(id));
+      };
+    });
     panel.querySelectorAll("[data-bell-jump]").forEach((btn) => {
       btn.onclick = () => {
         panelOpen = false;
@@ -164,6 +210,10 @@
         knownStatuses.set(j.id, j.status);
       }
       latestJobs = jobs;
+      try {
+        const cr = await fetch("/books/api/crm_get_reminders?client=" + encodeURIComponent(client));
+        if (cr.ok) latestCrmRem = await cr.json();
+      } catch {}
       renderBellUi();
 
       const hasActive = jobs.some((j) => j.status === "queued" || j.status === "running");
@@ -217,6 +267,7 @@
     });
 
     // Initial check once clients load
+    window.jbNotificationsRefresh = pollNow;
     setTimeout(pollNow, 1200);
   }
 

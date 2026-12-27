@@ -25,7 +25,7 @@ export class Trade {
     return {
       id: row.id, name: row.name, type: row.type,
       account_number: row.account_number || "", email: row.email || "", phone: row.phone || "",
-      mobile: row.mobile || "", fax: row.fax || "", website: row.website || "",
+      mobile: row.mobile || "", fax: row.fax || "", website: row.website || "", lifecycle_stage: row.lifecycle_stage || "lead", lead_status: row.lead_status || "", owner_user_id: row.owner_user_id || "", industry: row.industry || "", source: row.source || "",
       business_reg_number: row.business_reg_number || row.company_reg || "", notes: row.notes || "",
       primary_person: primary || undefined,
       primary_first: first, primary_last: last, primary_email: row.primary_email || "",
@@ -269,13 +269,14 @@ export class Trade {
     const into = await this.db.get("SELECT * FROM contacts WHERE client_id=? AND id=?", c.id, intoId);
     if (!from || !into) fail("Contact not found");
     return await this.ledger.transaction(async () => {
-      for (const [table, col] of [["documents", "contact_id"], ["contact_advances", "contact_id"], ["quotes", "contact_id"], ["purchase_orders", "contact_id"], ["credit_notes", "contact_id"], ["projects", "contact_id"], ["contact_people", "contact_id"]]) {
+      for (const [table, col] of [["documents", "contact_id"], ["contact_advances", "contact_id"], ["quotes", "contact_id"], ["purchase_orders", "contact_id"], ["credit_notes", "contact_id"], ["projects", "contact_id"], ["contact_people", "contact_id"], ["crm_deals", "contact_id"], ["crm_activities", "contact_id"], ["crm_leads", "converted_contact_id"]]) {
         await this.db.run("UPDATE " + table + " SET " + col + "=? WHERE " + col + "=?", intoId, fromId);
       }
       const memberships = await this.db.all("SELECT group_id FROM contact_group_members WHERE contact_id=?", fromId);
       for (const m of memberships) await this.db.run("INSERT INTO contact_group_members (group_id, contact_id) VALUES (?,?) ON CONFLICT DO NOTHING", m.group_id, intoId);
       await this.db.run("DELETE FROM contact_group_members WHERE contact_id=?", fromId);
       await this.db.run("UPDATE bank_rules SET contact_name=? WHERE client_id=? AND lower(contact_name)=lower(?)", into.name, c.id, from.name);
+      await this.db.run("UPDATE crm_deals SET contact_name=? WHERE client_id=? AND contact_id=?", into.name, c.id, intoId);
       let type = into.type;
       if (from.type !== into.type) type = "both";
       if (from.type === "both" || into.type === "both") type = "both";

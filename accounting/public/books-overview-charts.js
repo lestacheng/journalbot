@@ -824,7 +824,7 @@
         const val = maxV * t;
         const y = yOf(val);
         return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e2e8f0" stroke-dasharray="${t === 0 ? "" : "3 3"}"/>
-          <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="10.5" fill="#64748b">${esc(fmtCompact(val))}</text>`;
+          <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="10.5" fill="#64748b">${esc(fmtShort(val))}</text>`;
       }).join("");
 
       const bars = months.map((m, i) => {

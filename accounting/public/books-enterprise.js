@@ -18,6 +18,15 @@
 
   function entShell(title, sub, actionsHtml, bodyHtml) {
     if (typeof window.jbAcctEnsureStyles === "function") window.jbAcctEnsureStyles();
+    if (window.jbPdShell) {
+      const rendered = window.jbPdShell.render({
+        parent: "Accounting",
+        parentJump: "bank_accounts",
+        title,
+        bodyHtml,
+      }).replace('<div class="pd-actionbar-left"></div>', '<div class="pd-actionbar-left">' + (actionsHtml || "") + "</div>");
+      return `<div class="ios-sales ios-accounting">${rendered}</div>`;
+    }
     return `<div class="ios-sales ios-accounting">
       <nav class="ios-crumb" aria-label="Breadcrumb"><button type="button" data-jump="bank_accounts">Accounting</button><span class="sep">›</span><span>${h(title)}</span></nav>
       <div class="ios-title-row">

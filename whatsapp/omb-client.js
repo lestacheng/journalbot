@@ -100,11 +100,35 @@ export function createOmbClient({
     return Array.isArray(fleet?.bots) ? fleet.bots : [];
   }
 
-  async function pickBot() {
+  async function listInstances() {
+    const res = await request("/api/instances");
+    const list = Array.isArray(res?.instances) ? res.instances : [];
+    return list.map((inst) => ({
+      instanceId: inst.instanceId || "",
+      displayName: inst.displayName || inst.instanceId || "",
+      state: inst.snapshot?.state || "",
+      authenticated: Boolean(inst.snapshot?.authenticated),
+      defaultModel: inst.models?.default || "",
+      models: Array.isArray(inst.models?.options)
+        ? inst.models.options.map((m) => ({ id: m.id, label: m.label || m.id }))
+        : [],
+    })).filter((x) => x.instanceId);
+  }
+
+  async function updateBotModel(botId, { instanceId, model }) {
+    if (!botId || !instanceId || !model) throw new Error("Missing botId, provider, or model");
+    return request("/api/bots/" + encodeURIComponent(botId), {
+      method: "PATCH",
+      body: { modelSelection: { instanceId: String(instanceId).trim(), model: String(model).trim() } },
+    });
+  }
+
+  async function pickBot(store) {
     const bots = await listBots();
     if (!bots.length) throw new Error("JournalBot has no bots yet. Open the chat once and create a bot first.");
-    if (preferredBotId) {
-      const found = bots.find((b) => b.id === preferredBotId);
+    const configuredId = store?.getAiConfig?.()?.botId || preferredBotId;
+    if (configuredId) {
+      const found = bots.find((b) => b.id === configuredId);
       if (found) return found;
     }
     return bots[0];
@@ -112,7 +136,7 @@ export function createOmbClient({
 
   async function ensureThread(store, phone) {
     const snap = phone ? (store.phoneThread(phone) || {}) : store.get();
-    const bot = await pickBot();
+    const bot = await pickBot(store);
     if (snap.threadId && snap.botId === bot.id) {
       // Confirm the thread still exists by reading messages (404 → make a new one).
       try {
@@ -251,5 +275,5 @@ export function createOmbClient({
     };
   }
 
-  return { request, listBots, pickBot, ensureThread, sendAndWait, newSendId, messageNeedsInput, latestBotText };
+  return { request, listBots, listInstances, updateBotModel, pickBot, ensureThread, sendAndWait, newSendId, messageNeedsInput, latestBotText };
 }

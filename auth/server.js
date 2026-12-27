@@ -357,10 +357,85 @@ async function handleWhatsapp(req, res) {
     if (!st.ok) return go(st.json?.error || 'Could not save greeting settings.', true);
     return go('Greeting settings saved.', false);
   }
+  if (path === "/whatsapp/unlink") {
+    const st = await fetchWhatsappJson("/unlink", { method: "POST", body: {} });
+    if (!st.ok) return go("Could not unlink WhatsApp right now.", true);
+    return go("WhatsApp unlinked. A new QR code will appear shortly.", false);
+  }
+
   if (path === "/whatsapp/pairing/new") {
     const st = await fetchWhatsappJson("/pairing/new", { method: "POST", body: {} });
     if (!st.ok) return go("Could not create a new link code. Is the WhatsApp bridge running?", true);
     return go("New link code ready. Send it from your phone to the spare number.", false);
+  }
+
+  if (path === "/whatsapp/ai-config") {
+    let form;
+    try { form = parseForm(await readBody(req)); }
+    catch { return go("Could not read the form.", true); }
+    const st = await fetchWhatsappJson("/ai-config", {
+      method: "POST",
+      body: {
+        botId: form.botId || "",
+        instanceId: form.instanceId || "",
+        model: form.model || "",
+        enableClientAi: form.enableClientAi === "1" || form.enableClientAi === "on",
+      },
+    });
+    if (!st.ok) return go(st.json?.error || "Could not save AI settings.", true);
+    return go("AI provider & model settings saved.", false);
+  }
+
+  if (path === "/whatsapp/password-policy") {
+    let form;
+    try { form = parseForm(await readBody(req)); }
+    catch { return go("Could not read the form.", true); }
+    const body = {
+      requirePassword: form.requirePassword === "1" || form.requirePassword === "on",
+      requireClientPassword: form.requireClientPassword === "1" || form.requireClientPassword === "on",
+      allowAdminInMenu: form.allowAdminInMenu === "1" || form.allowAdminInMenu === "on",
+    };
+    const st = await fetchWhatsappJson("/password-policy", { method: "POST", body });
+    if (!st.ok) return go(st.json?.error || "Could not save password settings.", true);
+    return go("Password settings saved.", false);
+  }
+
+  if (path === "/whatsapp/allow-admin-menu") {
+    let form;
+    try { form = parseForm(await readBody(req)); }
+    catch { return go("Could not read the form.", true); }
+    const allow = form.allowAdminInMenu === "1" || form.allowAdminInMenu === "on";
+    const st = await fetchWhatsappJson("/allow-admin-menu", { method: "POST", body: { allowAdminInMenu: allow } });
+    if (!st.ok) return go(st.json?.error || "Could not save setting.", true);
+    return go(allow ? "Admin selection in menu enabled." : "Admin selection in menu disabled.", false);
+  }
+
+  if (path === "/whatsapp/chatwoot") {
+    let form;
+    try { form = parseForm(await readBody(req)); }
+    catch { return go("Could not read the form.", true); }
+    const st = await fetchWhatsappJson("/chatwoot", {
+      method: "POST",
+      body: {
+        enabled: form.enabled === "1" || form.enabled === "on",
+        url: form.url || "http://chatwoot:3000",
+        accountId: form.accountId || "1",
+        inboxId: form.inboxId || "",
+        apiToken: form.apiToken || "",
+        pauseAiOnHumanReply: form.pauseAiOnHumanReply === "1" || form.pauseAiOnHumanReply === "on",
+      },
+    });
+    if (!st.ok) return go(st.json?.error || "Could not save Chatwoot settings.", true);
+    return go("Chatwoot settings saved.", false);
+  }
+
+  if (path === "/whatsapp/chatwoot/resume-ai") {
+    let form;
+    try { form = parseForm(await readBody(req)); }
+    catch { return go("Could not read the form.", true); }
+    const st = await fetchWhatsappJson("/chatwoot/resume-ai", { method: "POST", body: { phone: form.phone } });
+    if (!st.ok) return go("Could not resume AI for that phone.", true);
+    return go("Resumed AI auto-reply for " + (form.phone || "that phone") + ".", false);
   }
 
   if (path === "/whatsapp/allowlist/remove") {

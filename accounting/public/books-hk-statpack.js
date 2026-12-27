@@ -74,7 +74,6 @@
         '</div>' +
         '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
           '<button type="button" class="btn small" data-jump="bank">' + esc(L("銀行對賬", "Bank Rec")) + '</button>' +
-          '<button type="button" class="btn small" data-jump="pbc_checklist">' + esc(L("審計資料清單", "PBC Checklist")) + '</button>' +
         '</div>' +
       '</div>';
     })();

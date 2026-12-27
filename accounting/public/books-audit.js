@@ -233,8 +233,9 @@
       .aud-pill.bad { background: #fee2e2; color: #b91c1c; }
       .aud-pill.na { background: #f1f5f9; color: #64748b; }
 
-      .aud-type-select { height: 28px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border, #d1d5db); background: var(--card, #fff); color: var(--fg, #0f172a); font-size: 12px; font-weight: 600; max-width: 175px; cursor: pointer; }
-      .aud-type-select:focus { outline: none; border-color: var(--accent, #2563eb); }
+      .aud-type-select { height: 28px; padding: 0 26px 0 10px; border-radius: 6px; border: 1px solid #cbd5e1; background-color: var(--card, #ffffff); color: #334155; font-size: 12.5px; font-weight: 500; font-family: inherit; max-width: 175px; cursor: pointer; appearance: none; -webkit-appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-size: 13px 13px; background-position: right 8px center; box-shadow: none; transition: border-color .15s, box-shadow .15s; }
+      .aud-type-select:hover { border-color: #94a3b8; color: #0f172a; }
+      .aud-type-select:focus { outline: none; border-color: var(--accent, #2563eb); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12); }
       .aud-row-bf td, .aud-row-cf td { background: var(--bg-subtle, #f8fafc); font-weight: 600; }
       .aud-row-audit-sum td { background: #eff6ff; border-top: 2px solid #93c5fd; font-weight: 700; }
       .aud-amt-chk { display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 8px; cursor: pointer; user-select: none; font-variant-numeric: tabular-nums; }
@@ -276,12 +277,29 @@
       .aud-row-menu button.danger:hover { background: #fef2f2; }
 
       .aud-rep-split { display: flex; flex-direction: column; gap: 16px; }
-      .aud-rep-top.is-editing { max-height: 230px; overflow-y: auto; }
+      .aud-rep-top.is-editing { max-height: 28vh; min-height: 112px; overflow-y: auto; }
+      .pd-page:has(.aud-rep-split.is-split) { height: 100vh; max-height: 100vh; overflow: hidden; }
+      .pd-table-area:has(.aud-rep-split.is-split) { padding: 0 !important; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+      .aud-rep-split.is-split { flex: 1 1 auto; min-height: 0; gap: 0; overflow: hidden; }
+      .aud-rep-split.is-split .aud-rep-top { flex: 0 0 auto; border-radius: 0 !important; border-left: 0 !important; border-right: 0 !important; border-bottom: 0 !important; margin: 0 !important; }
+      .aud-rep-split.is-split .aud-book-card { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; border-radius: 0 !important; border: 0 !important; border-top: 3px solid #cbd5e1 !important; box-shadow: none !important; margin: 0 !important; overflow: hidden; }
+      .aud-rep-split.is-split .aud-book-head { flex: 0 0 auto; border-radius: 0; }
+      .aud-rep-split.is-split .aud-book-body { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+      .aud-rep-split.is-split .aud-book-index { overflow-y: auto; height: 100%; }
+      .aud-rep-split.is-split .aud-book-page { overflow-y: auto; height: 100%; }
       .aud-rep-row-active td { background: #eff6ff !important; }
       .aud-book-card { background: var(--card, #fff); border-radius: 18px; box-shadow: 0 1px 0 rgba(0, 0, 0, .04), 0 8px 24px rgba(29, 36, 51, .06); overflow: hidden; border: 1px solid var(--border, #e5e7eb); }
       .aud-book-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 18px; border-bottom: 1px solid var(--border, #e5e7eb); background: var(--bg-subtle, #f8fafc); }
       .aud-book-body { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 480px; }
-      @media (max-width: 820px) { .aud-book-body { grid-template-columns: 1fr; } }
+      .aud-book-body.has-compare { grid-template-columns: 205px minmax(0, 1.15fr) minmax(0, 1fr); }
+      @media (max-width: 1080px) { .aud-book-body.has-compare { grid-template-columns: 180px minmax(0, 1fr) minmax(0, 1fr); } }
+      @media (max-width: 820px) { .aud-book-body, .aud-book-body.has-compare { grid-template-columns: 1fr; } }
+      .aud-book-prior { display: flex; flex-direction: column; min-width: 0; height: 100%; border-left: 2px solid #cbd5e1; background: #f8fafc; overflow: hidden; }
+      .aud-book-prior-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid #e2e8f0; background: #ffffff; flex: 0 0 auto; }
+      .aud-book-prior-head strong { font-size: 12.5px; color: #0f172a; white-space: nowrap; }
+      .aud-book-prior-head select { max-width: 210px; height: 28px; font-size: 12px; border: 1px solid #cbd5e1; border-radius: 6px; padding: 0 8px; background: #fff; color: #1e293b; }
+      .aud-book-prior-frame { flex: 1 1 auto; width: 100%; height: 100%; min-height: 420px; border: 0; background: #525659; display: block; }
+      .aud-book-prior-empty { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 28px 20px; text-align: center; color: #64748b; }
       .aud-book-index { border-right: 1px solid var(--border, #e5e7eb); background: color-mix(in srgb, var(--ink) 2%, var(--card)); padding: 12px 10px; display: flex; flex-direction: column; gap: 4px; }
       @media (max-width: 820px) { .aud-book-index { border-right: 0; border-bottom: 1px solid var(--border, #e5e7eb); } }
       .aud-book-idx-title { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted, #64748b); padding: 4px 10px 8px; }
@@ -290,44 +308,67 @@
       .aud-book-idx-btn.on { background: #e7effa; color: #1d4ed8; font-weight: 700; }
       .aud-book-idx-pg { font-size: 11px; color: var(--muted, #64748b); white-space: nowrap; font-variant-numeric: tabular-nums; }
       .aud-book-idx-btn.on .aud-book-idx-pg { color: #1d4ed8; }
-      .aud-book-page { padding: 24px 28px; display: flex; flex-direction: column; gap: 16px; background: #eef2f6; min-width: 0; }
-      .aud-rpt-sheet { background: #ffffff; color: #111111; font-family: Georgia, "Times New Roman", Times, serif; border: 1px solid #d1d5db; border-radius: 4px; box-shadow: 0 6px 24px rgba(15, 23, 42, .08); padding: 36px 44px 28px; max-width: 780px; width: 100%; margin: 0 auto; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; font-size: 13.5px; line-height: 1.65; }
-      @media (max-width: 720px) { .aud-rpt-sheet { padding: 22px 18px; } }
-      .aud-rpt-co-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-      .aud-rpt-co { font-weight: 700; font-size: 13.5px; letter-spacing: .01em; text-transform: uppercase; color: #000; }
-      .aud-rpt-draft { font-size: 10.5px; font-weight: 700; letter-spacing: .08em; color: #64748b; }
-      .aud-rpt-title { font-weight: 700; font-size: 13.5px; text-transform: uppercase; color: #000; border-bottom: 1.2px solid #000; padding-bottom: 5px; margin-bottom: 6px; }
-      .aud-rpt-title-plain { font-weight: 700; font-size: 13.5px; text-transform: uppercase; text-decoration: underline; color: #000; margin-bottom: 6px; }
-      .aud-rpt-sub { font-weight: 700; font-size: 13px; color: #000; margin: 10px 0 3px; }
+      .aud-book-page { padding: 24px 20px; display: flex; flex-direction: column; align-items: center; gap: 22px; background: #dfe3e8; min-width: 0; }
+      .aud-rpt-page-wrap { width: 100%; max-width: 794px; display: flex; justify-content: center; scroll-margin-top: 16px; }
+      .aud-rpt-sheet { background: #ffffff; color: #000000; font-family: "Times New Roman", Times, serif; border: 1px solid #cbd5e1; border-radius: 1px; box-shadow: 0 3px 14px rgba(15, 23, 42, .14); padding: 60px 64px 48px; width: 100%; max-width: 794px; min-height: 1060px; margin: 0 auto; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; font-size: 12px; line-height: 1.38; }
+      @media (max-width: 720px) { .aud-rpt-sheet { padding: 24px 18px; min-height: auto; } }
+      .aud-rpt-co-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 10px; }
+      .aud-rpt-co { font-weight: 700; font-size: 12px; letter-spacing: .01em; text-transform: uppercase; color: #000; }
+      .aud-rpt-draft { font-size: 10px; font-weight: 700; letter-spacing: .08em; color: #94a3b8; }
+      .aud-rpt-title { font-weight: 700; font-size: 12px; text-transform: uppercase; color: #000; line-height: 1.3; border-bottom: 1px solid #000; padding-bottom: 2px; margin-bottom: 14px; }
+      .aud-rpt-title-plain { font-weight: 700; font-size: 12px; text-transform: uppercase; text-decoration: underline; color: #000; margin-bottom: 12px; }
+      .aud-rpt-bottom-note { margin-top: 44px; padding-top: 8px; border-top: 1px solid #9ca3af; font-size: 11.5px; line-height: 1.45; color: #000; font-style: normal; }
+      .aud-rpt-double-foot { margin-top: auto; padding-top: 16px; text-align: right; font-size: 11px; color: #334155; }
+      .aud-book-page.is-preview .aud-rpt-input,
+      .aud-book-page.is-preview .aud-rpt-textarea { background: transparent !important; border: 0 !important; padding: 0 !important; pointer-events: none; resize: none; color: #000000; box-shadow: none !important; }
+      .aud-book-page.is-preview [data-bk-del-row],
+      .aud-book-page.is-preview .aud-rpt-add-row,
+      .aud-book-page.is-preview #audBkAddAsset,
+      .aud-book-page.is-preview #audBkAddLiab,
+      .aud-book-page.is-preview #audBkAddDetInc,
+      .aud-book-page.is-preview #audBkAddDetOth,
+      .aud-book-page.is-preview #audBkAddDetFin,
+      .aud-book-page.is-preview #audBkAddDetAdm { display: none !important; }
+      .aud-rpt-toc-tbl { width: 100%; border-collapse: collapse; margin-top: 14px; font-family: "Times New Roman", Times, serif; font-size: 12.5px; color: #000; }
+      .aud-rpt-toc-tbl th { font-weight: 700; text-align: right; padding: 6px 0 10px; border-bottom: 1px solid #000; font-size: 12px; text-transform: none !important; }
+      .aud-rpt-toc-tbl td { padding: 9px 0; border-bottom: 1px dotted #cbd5e1; vertical-align: bottom; }
+      .aud-rpt-toc-tbl td.pg { text-align: right; white-space: nowrap; width: 72px; font-variant-numeric: tabular-nums; }
+      .aud-rpt-toc-link { border: 0; background: transparent; padding: 0; font: inherit; color: #000; cursor: pointer; text-align: left; }
+      .aud-rpt-toc-link:hover { color: #1d4ed8; text-decoration: underline; }
+      .aud-rpt-sub { font-weight: 700; font-size: 12px; color: #000; margin: 10px 0 3px; }
       .aud-rpt-cover { text-align: center; padding: 64px 20px 76px; display: flex; flex-direction: column; align-items: center; gap: 18px; }
-      .aud-rpt-input { font-family: Georgia, "Times New Roman", Times, serif; font-size: 13.5px; color: #000; background: rgba(248, 250, 252, .65); border: 0; border-bottom: 1px dashed #94a3b8; border-radius: 2px; padding: 3px 6px; width: 100%; box-sizing: border-box; transition: background .15s, border-color .15s; }
+      .aud-rpt-input { font-family: "Times New Roman", Times, serif; font-size: 12px; color: #000; background: rgba(248, 250, 252, .65); border: 0; border-bottom: 1px dashed #94a3b8; border-radius: 2px; padding: 2px 4px; width: 100%; box-sizing: border-box; transition: background .15s, border-color .15s; }
       .aud-rpt-input:hover { background: #f8fafc; border-bottom-color: #2563eb; }
       .aud-rpt-input:focus { outline: none; background: #eff6ff; border-bottom: 1.5px solid #2563eb; }
       .aud-rpt-input.bold { font-weight: 700; }
       .aud-rpt-input.center { text-align: center; }
       .aud-rpt-input.num { text-align: right; font-variant-numeric: tabular-nums; }
-      .aud-rpt-textarea { font-family: Georgia, "Times New Roman", Times, serif; font-size: 13px; line-height: 1.6; color: #111; background: rgba(248, 250, 252, .65); border: 1px dashed #cbd5e1; border-radius: 4px; padding: 7px 10px; width: 100%; min-height: 68px; box-sizing: border-box; resize: vertical; transition: background .15s, border-color .15s; }
+      .aud-rpt-textarea { font-family: "Times New Roman", Times, serif; font-size: 12px; line-height: 1.5; color: #111; background: rgba(248, 250, 252, .65); border: 1px dashed #cbd5e1; border-radius: 4px; padding: 7px 10px; width: 100%; min-height: 68px; box-sizing: border-box; resize: vertical; transition: background .15s, border-color .15s; }
       .aud-rpt-textarea:hover { background: #f8fafc; border-color: #2563eb; }
       .aud-rpt-textarea:focus { outline: none; background: #eff6ff; border: 1px solid #2563eb; }
-      .aud-rpt-tbl { width: 100%; border-collapse: collapse; font-family: Georgia, "Times New Roman", Times, serif; font-size: 13px; color: #000; }
-      .aud-rpt-tbl th { font-weight: 700; text-align: left; padding: 4px 6px; border: 0; background: transparent; color: #000; font-size: 13px; }
-      .aud-rpt-tbl th.num, .aud-rpt-tbl td.num { text-align: right; font-variant-numeric: tabular-nums; }
-      .aud-rpt-tbl td { padding: 4px 6px; border: 0; vertical-align: middle; }
-      .aud-rpt-tbl tr.subtotal td.num { border-top: 1px solid #000; font-weight: 700; padding-top: 6px; }
+      .aud-rpt-tbl { width: calc(100% + 32px); margin-left: -16px; margin-right: -16px; border-collapse: separate; border-spacing: 16px 0; font-family: "Times New Roman", Times, serif; font-size: 12px; line-height: 1.32; color: #000; }
+      .aud-rpt-tbl th { font-weight: 700; text-align: left; padding: 0 0 6px; border: 0; background: transparent; color: #000; font-size: 12px; line-height: 1.18; text-transform: none !important; letter-spacing: 0 !important; vertical-align: bottom; }
+      .aud-rpt-tbl th.num { text-align: center; font-variant-numeric: tabular-nums; }
+      .aud-rpt-tbl td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .aud-rpt-tbl td { padding: 1.5px 0; border: 0; vertical-align: bottom; }
+      .aud-rpt-tbl td.rule-b { border-bottom: 1px solid #000; padding-bottom: 2px; }
+      .aud-rpt-tbl td.rule-double { border-bottom: 3px double #000; padding-bottom: 2px; font-weight: 400; }
+      .aud-rpt-tbl td.rule-total { border-top: 1px solid #000; border-bottom: 3px double #000; padding-top: 3px; padding-bottom: 2px; font-weight: 400; }
+      .aud-rpt-tbl tr.subtotal td.num { border-top: 1px solid #000; padding-top: 3px; }
       .aud-rpt-tbl tr.total td { font-weight: 700; padding-top: 6px; }
-      .aud-rpt-tbl tr.total td.num { border-top: 1px solid #000; border-bottom: 3px double #000; padding-bottom: 5px; }
-      .aud-rpt-double-foot { margin-top: 24px; padding-top: 6px; border-bottom: 3px double #000; display: flex; justify-content: flex-end; font-size: 12px; color: #000; padding-bottom: 4px; }
+      .aud-rpt-tbl tr.total td.num { border-top: 1px solid #000; border-bottom: 3px double #000; padding-bottom: 2px; font-weight: 400; }
       .aud-rpt-note-row { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 8px; align-items: start; margin-top: 8px; }
       .aud-rpt-note-num { font-weight: 700; color: #000; padding-top: 2px; }
       .aud-rpt-meta-inline { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; font-size: 12.5px; color: #334155; }
       .aud-rpt-meta-inline label { display: inline-flex; align-items: center; gap: 6px; }
       .aud-book-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 6px; max-width: 780px; width: 100%; margin: 0 auto; }
-      .aud-modal-bg { position: fixed; inset: 0; background: rgba(15, 23, 42, .45); z-index: 1300; display: flex; align-items: center; justify-content: center; padding: 16px; }
-      .aud-modal { width: min(680px, 95vw); max-height: 86vh; background: var(--card, #fff); border-radius: 16px; box-shadow: 0 24px 64px rgba(15, 23, 42, .24); display: flex; flex-direction: column; overflow: hidden; }
-      .aud-modal-h { display: flex; align-items: center; justify-content: space-between; padding: 15px 20px; border-bottom: 1px solid var(--border, #e5e7eb); }
+      .aud-modal-bg { position: fixed; inset: 0; background: rgba(15, 23, 42, .42); z-index: 1300; display: flex; align-items: stretch; justify-content: flex-end; padding: 0; }
+      .aud-modal { width: min(560px, 95vw); height: 100vh; max-height: 100vh; background: var(--card, #fff); border-radius: 0; border-left: 1px solid var(--border, #e5e7eb); box-shadow: -12px 0 40px rgba(15, 23, 42, .18); display: flex; flex-direction: column; overflow: hidden; animation: audSlideInRight .18s ease-out; }
+      @keyframes audSlideInRight { from { transform: translateX(100%); } to { transform: translateX(0); } }
+      .aud-modal-h { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid var(--border, #e5e7eb); flex-shrink: 0; }
       .aud-modal-h h3 { margin: 0; font-size: 16px; font-weight: 700; }
-      .aud-modal-b { padding: 16px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
-      .aud-modal-f { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--border, #e5e7eb); background: var(--bg-subtle, #f8fafc); }
+      .aud-modal-b { flex: 1 1 auto; padding: 18px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+      .aud-modal-f { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 14px 20px; border-top: 1px solid var(--border, #e5e7eb); background: var(--bg-subtle, #f8fafc); flex-shrink: 0; }
       .aud-tt-row { display: grid; grid-template-columns: 180px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
       @media (max-width: 600px) { .aud-tt-row { grid-template-columns: 1fr; } }
       .aud-tt-row input { height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border, #d1d5db); background: var(--card, #fff); color: var(--fg, #0f172a); font-size: 13px; }
@@ -440,15 +481,6 @@
   }
 
   function renderStepperHtml(activeTab, stageFiles = {}) {
-    const overviewOn = activeTab === "audit_overview" ? " on" : "";
-    const overviewBtn = `
-      <button type="button" class="aud-step-btn${overviewOn}" data-aud-jump="audit_overview" style="flex:0 1 130px;">
-        <span class="aud-step-num">★</span>
-        <span class="aud-step-meta">
-          <span class="aud-step-title">${h(L("審計概覽", "Audit overview"))}</span>
-          <span class="aud-step-sub">${h(L("5 大階段總覽", "5-stage hub"))}</span>
-        </span>
-      </button>`;
     const stageBtns = AUDIT_STAGES.map((s) => {
       const count = (stageFiles[s.tab] || []).length;
       const on = activeTab === s.tab ? " on" : "";
@@ -462,7 +494,7 @@
           </span>
         </button>`;
     }).join("");
-    return `<div class="aud-stepper" role="navigation" aria-label="${h(L("審計階段", "Audit stages"))}">${overviewBtn}${stageBtns}</div>`;
+    return `<div class="aud-stepper" role="navigation" aria-label="${h(L("審計階段", "Audit stages"))}">${stageBtns}</div>`;
   }
 
   function wireStepper(root) {
@@ -3242,13 +3274,7 @@
       const draw = () => {
         const stFilterBarHtml = `
           <div class="aud-filter-bar">
-            <select id="audStFltSec" aria-label="${h(L("篩選文件部分", "Filter Section"))}">
-              <option value="ci"${statutoryActiveSection === "ci" ? " selected" : ""}>${h(L("部分：CI 公司註冊證書", "Section: CI"))}</option>
-              <option value="br"${statutoryActiveSection === "br" ? " selected" : ""}>${h(L("部分：BR 商業登記證", "Section: BR"))}</option>
-              <option value="nar1"${statutoryActiveSection === "nar1" ? " selected" : ""}>${h(L("部分：NAR1 周年申報表", "Section: NAR1"))}</option>
-            </select>
             <input type="search" id="audStFltSearch" value="${h(statutorySearch)}" placeholder="${h(L("搜尋公司名稱、商業登記號、地址、公司秘書、董事、股東…", "Search company name, BR no., address, secretary, directors, shareholders…"))}" aria-label="${h(L("搜尋", "Search"))}" />
-            <button type="button" class="btn small" id="audStFltClear" hidden>${h(L("清除", "Clear"))}</button>
           </div>`;
 
         main.innerHTML = `
@@ -3270,11 +3296,11 @@
 
             ${stFilterBarHtml}
 
-            <div class="ios-actions" role="tablist" style="margin:0 0 14px;gap:8px;flex-wrap:wrap;">
-              <button type="button" role="tab" aria-selected="${statutoryActiveSection === "ci"}" class="btn ${statutoryActiveSection === "ci" ? "primary" : ""}" data-aud-st-sec="ci">${h(L("1. 公司註冊證書 (CI)", "1. Certificate of Incorporation (CI)"))}</button>
-              <button type="button" role="tab" aria-selected="${statutoryActiveSection === "br"}" class="btn ${statutoryActiveSection === "br" ? "primary" : ""}" data-aud-st-sec="br">${h(L("2. 商業登記證 (BR)", "2. Business Registration (BR)"))}</button>
-              <button type="button" role="tab" aria-selected="${statutoryActiveSection === "nar1"}" class="btn ${statutoryActiveSection === "nar1" ? "primary" : ""}" data-aud-st-sec="nar1">${h(L("3. 周年申報表 (NAR1)", "3. Annual Return (NAR1)"))}</button>
-            </div>
+            <nav class="hs-seg-tabs" role="tablist" aria-label="${h(L("法定文件類別", "Statutory document categories"))}" style="margin:0 0 12px;">
+              <button type="button" role="tab" aria-selected="${statutoryActiveSection === "ci"}" class="hs-seg-tab${statutoryActiveSection === "ci" ? " active" : ""}" data-aud-st-sec="ci">${h(L("公司註冊證書 (CI)", "Certificate of Incorporation (CI)"))}</button>
+              <button type="button" role="tab" aria-selected="${statutoryActiveSection === "br"}" class="hs-seg-tab${statutoryActiveSection === "br" ? " active" : ""}" data-aud-st-sec="br">${h(L("商業登記證 (BR)", "Business Registration (BR)"))}</button>
+              <button type="button" role="tab" aria-selected="${statutoryActiveSection === "nar1"}" class="hs-seg-tab${statutoryActiveSection === "nar1" ? " active" : ""}" data-aud-st-sec="nar1">${h(L("周年申報表 (NAR1)", "Annual Return (NAR1)"))}</button>
+            </nav>
 
             ${statutoryActiveSection === "ci" ? `
             <div class="ios-table-wrap ios-inv-table" style="margin-bottom:14px;">
@@ -3544,9 +3570,11 @@
   let editingReportId = "";
   let editingReportData = null; // { report, model, currency }
   let editingBookSection = "cover";
+  let bookEditMode = false;
 
   const BOOK_SECTIONS = [
     { id: "cover", title_en: "Cover Page", title_tc: "封面", pages: "Cover" },
+    { id: "contents", title_en: "Contents", title_tc: "目錄", pages: "TOC" },
     { id: "director", title_en: "Director's Report", title_tc: "董事報告", pages: "pp. 1–2" },
     { id: "auditor", title_en: "Independent Auditor's Report", title_tc: "獨立核數師報告", pages: "pp. 3–5" },
     { id: "income", title_en: "Income Statement", title_tc: "損益表", pages: "p. 6" },
@@ -3570,11 +3598,15 @@
     main.innerHTML = `<div class="ios-sales ios-accounting"><p class="muted">${h(L("正在載入審計報告清單…", "Loading reports…"))}</p></div>`;
 
     try {
-      const [repRes, packMeta] = await Promise.all([
+      const [repRes, packMeta, auditCtx] = await Promise.all([
         fetchJson("/books/audit/reports?client=" + encodeURIComponent(client)).catch(() => ({ reports: [] })),
         fetchJson("/books/hk-statpack?client=" + encodeURIComponent(client)).catch(() => null),
+        loadAuditContext(client).catch(() => ({ stageFiles: {} })),
       ]);
       let reports = Array.isArray(repRes.reports) ? repRes.reports : [];
+      const priorAuditFiles = (auditCtx?.stageFiles?.audit_prior_tax || []).filter((f) => /\.pdf$/i.test(String(f.name || "")));
+      let selectedPriorFileId = priorAuditFiles[0]?.id || "";
+      let showPriorCompare = true;
       if (editingReportId && !reports.some((r) => r.id === editingReportId)) {
         editingReportId = "";
         editingReportData = null;
@@ -3710,13 +3742,25 @@
         syncArr("data-bk-det-adm", "det_admin_rows");
       };
 
-      const renderBookSectionFields = () => {
+      const renderBookSectionFields = (secId) => {
         if (!editingReportData?.model) return "";
+        const activeSec = secId || editingBookSection;
         const m = editingReportData.model;
         const curYr = String(m.fyeIso || m.period_to || "2026").slice(0, 4);
         const priYr = String(m.priorFyeIso || (Number(curYr) - 1)).slice(0, 4);
         const coName = m.company_name_en || "COMPANY LIMITED";
-        const fyeLong = m.fyeLong || m.fyeIso || m.period_to || "";
+        const fmtLongDate = (raw) => {
+          const s = String(raw || "").trim();
+          if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+            const d = new Date(s + "T00:00:00Z");
+            if (!Number.isNaN(d.valueOf())) {
+              const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+              return `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+            }
+          }
+          return s;
+        };
+        const fyeLong = fmtLongDate(m.fyeLong || m.fyeIso || m.period_to || "");
         const fmtAcct = (v) => {
           const n = Math.round(Number(v || 0));
           if (n === 0) return "-";
@@ -3726,29 +3770,72 @@
         const sheetHeader = (titleLines, underlined = false) => `
           <div class="aud-rpt-co-row">
             <div class="aud-rpt-co">${h(coName)}</div>
-            ${m.is_draft ? `<div class="aud-rpt-draft">DRAFT</div>` : ""}
+            ${m.is_draft && bookEditMode ? `<div class="aud-rpt-draft">DRAFT</div>` : ""}
           </div>
           ${underlined
             ? `<div class="aud-rpt-title-plain">${titleLines.map((l) => h(l)).join("<br/>")}</div>`
             : `<div class="aud-rpt-title">${titleLines.map((l) => h(l)).join("<br/>")}</div>`}`;
         const sheetFooter = (pgLabel) => pgLabel
           ? `<div class="aud-rpt-double-foot"><span>${h(pgLabel)}</span></div>`
-          : `<div class="aud-rpt-double-foot"><span>&nbsp;</span></div>`;
+          : "";
         const inlineIn = (key, val, cls = "", type = "text", ph = "", extraStyle = "") =>
           `<input type="${type}" class="aud-rpt-input ${cls}" data-bk-f="${h(key)}" value="${h(val ?? "")}" placeholder="${h(ph)}" ${type === "number" ? 'step="1"' : ""} ${extraStyle ? `style="${extraStyle}"` : ""} />`;
+        const inlineNum = (key, val, negateInPreview = false) => {
+          const n = Math.round(Number(val || 0));
+          if (!bookEditMode) {
+            const disp = negateInPreview && n > 0 ? -n : n;
+            return `<span>${h(fmtAcct(disp))}</span>`;
+          }
+          return inlineIn(key, n, "num", "number");
+        };
         const inlineArea = (key, val, ph = "", rows = 3) =>
           `<textarea class="aud-rpt-textarea" rows="${rows}" data-bk-f="${h(key)}" placeholder="${h(ph)}">${h(val ?? "")}</textarea>`;
-        const acctRowsHtml = (attr, rows) => (rows || []).length
-          ? rows.map((r, i) => `
-              <tr ${attr}="${i}">
-                <td><input type="text" class="aud-rpt-input" data-rf="name" value="${h(r.name || "")}" placeholder="Account / description" /></td>
-                <td class="num"><input type="number" step="1" class="aud-rpt-input num" data-rf="current" value="${h(Math.round(Number(r.current || 0)))}" /></td>
-                <td class="num"><input type="number" step="1" class="aud-rpt-input num" data-rf="prior" value="${h(Math.round(Number(r.prior || 0)))}" /></td>
-                <td style="width:28px;text-align:center;"><button type="button" data-bk-del-row="${attr}:${i}" title="Remove row" style="border:0;background:transparent;color:#94a3b8;cursor:pointer;font-size:13px;padding:2px 4px;">✕</button></td>
-              </tr>`).join("")
-          : `<tr><td colspan="4" style="color:#64748b;font-style:italic;padding:6px;">—</td></tr>`;
+        const acctRowsHtml = (attr, rows, opts = {}) => {
+          const { withNotes = false, ruleLast = false } = opts;
+          const colCount = (withNotes ? 4 : 3) + (bookEditMode ? 1 : 0);
+          return (rows || []).length
+            ? rows.map((r, i) => {
+                const isLast = ruleLast && i === rows.length - 1;
+                const numCls = isLast ? "num rule-b" : "num";
+                return `
+                  <tr ${attr}="${i}">
+                    <td>${bookEditMode ? `<input type="text" class="aud-rpt-input" data-rf="name" value="${h(r.name || "")}" placeholder="Account / description" />` : `<span>${h(r.name || "")}</span>`}</td>
+                    ${withNotes ? `<td style="text-align:center;">${h(r.note || "")}</td>` : ""}
+                    <td class="${numCls}">${bookEditMode ? `<input type="number" step="1" class="aud-rpt-input num" data-rf="current" value="${h(Math.round(Number(r.current || 0)))}" />` : `<span>${h(fmtAcct(r.current))}</span>`}</td>
+                    <td class="${numCls}">${bookEditMode ? `<input type="number" step="1" class="aud-rpt-input num" data-rf="prior" value="${h(Math.round(Number(r.prior || 0)))}" />` : `<span>${h(fmtAcct(r.prior))}</span>`}</td>
+                    ${bookEditMode ? `<td style="width:24px;text-align:center;"><button type="button" data-bk-del-row="${attr}:${i}" title="Remove row" style="border:0;background:transparent;color:#94a3b8;cursor:pointer;font-size:13px;padding:2px 4px;">✕</button></td>` : ""}
+                  </tr>`;
+              }).join("")
+            : `<tr><td colspan="${colCount}" style="color:#64748b;font-style:italic;padding:4px 0;">—</td></tr>`;
+        };
 
-        if (editingBookSection === "cover") {
+        if (activeSec === "contents") {
+          const tocItems = [
+            { sec: "director", label: "Director's Report", pg: "1 – 2" },
+            { sec: "auditor", label: "Independent Auditor's Report", pg: "3 – 5" },
+            { sec: "income", label: "Income Statement", pg: "6" },
+            { sec: "bs", label: "Statement of Financial Position", pg: "7" },
+            { sec: "notes12", label: "Notes to the Financial Statements", pg: "8 – 11" },
+            { sec: "detailed", label: "Detailed Income Statement (For Management Purpose Only)", pg: "12" },
+          ];
+          return `
+            <div class="aud-rpt-sheet">
+              ${sheetHeader(["CONTENTS"])}
+              <table class="aud-rpt-toc-tbl">
+                <thead><tr><th style="text-align:left;"></th><th>Pages</th></tr></thead>
+                <tbody>
+                  ${tocItems.map((it) => `
+                    <tr>
+                      <td><button type="button" class="aud-rpt-toc-link" data-bk-sec="${h(it.sec)}">${h(it.label)}</button></td>
+                      <td class="pg">${h(it.pg)}</td>
+                    </tr>`).join("")}
+                </tbody>
+              </table>
+              ${sheetFooter("")}
+            </div>`;
+        }
+
+        if (activeSec === "cover") {
           return `
             <div class="aud-rpt-sheet">
               <div class="aud-rpt-co-row" style="justify-content:flex-end;">
@@ -3777,7 +3864,7 @@
             </div>`;
         }
 
-        if (editingBookSection === "director") {
+        if (activeSec === "director") {
           return `
             <div class="aud-rpt-sheet">
               ${sheetHeader(["DIRECTOR'S REPORT"], true)}
@@ -3816,7 +3903,7 @@
             </div>`;
         }
 
-        if (editingBookSection === "auditor") {
+        if (activeSec === "auditor") {
           return `
             <div class="aud-rpt-sheet">
               <div class="aud-rpt-co-row">
@@ -3852,148 +3939,192 @@
             </div>`;
         }
 
-        if (editingBookSection === "income") {
+        if (activeSec === "income") {
           const revCur = Number(m.is_revenue_cur || 0), revPri = Number(m.is_revenue_pri || 0);
           const othCur = Number(m.is_other_cur || 0), othPri = Number(m.is_other_pri || 0);
           const finCur = Number(m.is_fin_cur || 0), finPri = Number(m.is_fin_pri || 0);
           const admCur = Number(m.is_admin_cur || 0), admPri = Number(m.is_admin_pri || 0);
+          const totOpCur = finCur + admCur, totOpPri = finPri + admPri;
           const taxCur = Number(m.is_tax_cur || 0), taxPri = Number(m.is_tax_pri || 0);
-          const pbtCur = (revCur + othCur) - (finCur + admCur);
-          const pbtPri = (revPri + othPri) - (finPri + admPri);
+          const pbtCur = (revCur + othCur) - totOpCur;
+          const pbtPri = (revPri + othPri) - totOpPri;
           const patCur = pbtCur - taxCur;
           const patPri = pbtPri - taxPri;
           return `
             <div class="aud-rpt-sheet">
               ${sheetHeader(["INCOME STATEMENT", `FOR THE YEAR ENDED ${fyeLong.toUpperCase()}`])}
-              <table class="aud-rpt-tbl" style="margin-top:6px;">
+              <table class="aud-rpt-tbl" style="margin-top:4px;">
                 <thead>
                   <tr>
                     <th></th>
-                    <th style="width:64px;text-align:center;">Notes</th>
-                    <th class="num" style="width:140px;">${h(curYr)}<br/><span style="font-weight:400;">HK$</span></th>
-                    <th class="num" style="width:140px;">${h(priYr)}<br/><span style="font-weight:400;">HK$</span></th>
+                    <th style="width:56px;text-align:center;">Notes</th>
+                    <th class="num" style="width:104px;">${h(curYr)}<br/>HK$</th>
+                    <th class="num" style="width:104px;">${h(priYr)}<br/>HK$</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
-                    <td>Revenue</td>
-                    <td style="text-align:center;">3</td>
-                    <td class="num">${inlineIn("is_revenue_cur", Math.round(revCur), "num", "number")}</td>
-                    <td class="num">${inlineIn("is_revenue_pri", Math.round(revPri), "num", "number")}</td>
+                    <td style="padding-top:12px;">Revenue</td>
+                    <td style="text-align:center;padding-top:12px;">3</td>
+                    <td class="num" style="padding-top:12px;">${inlineNum("is_revenue_cur", revCur, false)}</td>
+                    <td class="num" style="padding-top:12px;">${inlineNum("is_revenue_pri", revPri, false)}</td>
                   </tr>
                   <tr>
-                    <td>Other income</td>
-                    <td style="text-align:center;">3</td>
-                    <td class="num">${inlineIn("is_other_cur", Math.round(othCur), "num", "number")}</td>
-                    <td class="num">${inlineIn("is_other_pri", Math.round(othPri), "num", "number")}</td>
+                    <td style="padding-top:8px;">Other income</td>
+                    <td style="text-align:center;padding-top:8px;">3</td>
+                    <td class="num" style="padding-top:8px;">${inlineNum("is_other_cur", othCur, false)}</td>
+                    <td class="num" style="padding-top:8px;">${inlineNum("is_other_pri", othPri, false)}</td>
                   </tr>
+                  <tr><td colspan="4" style="height:14px;"></td></tr>
                   <tr>
                     <td>Finance cost</td>
-                    <td style="text-align:center;">4</td>
-                    <td class="num">${inlineIn("is_fin_cur", Math.round(finCur), "num", "number")}</td>
-                    <td class="num">${inlineIn("is_fin_pri", Math.round(finPri), "num", "number")}</td>
+                    <td style="text-align:center;"></td>
+                    <td class="num">${inlineNum("is_fin_cur", finCur, true)}</td>
+                    <td class="num">${inlineNum("is_fin_pri", finPri, true)}</td>
                   </tr>
                   <tr>
                     <td>Administrative expenses</td>
                     <td style="text-align:center;"></td>
-                    <td class="num">${inlineIn("is_admin_cur", Math.round(admCur), "num", "number")}</td>
-                    <td class="num">${inlineIn("is_admin_pri", Math.round(admPri), "num", "number")}</td>
+                    <td class="num rule-b">${inlineNum("is_admin_cur", admCur, true)}</td>
+                    <td class="num rule-b">${inlineNum("is_admin_pri", admPri, true)}</td>
                   </tr>
-                  <tr class="subtotal">
-                    <td>Profit/(loss) from operations before taxation</td>
+                  <tr>
+                    <td style="padding-top:2px;"><strong>Total other operating expenses</strong></td>
+                    <td></td>
+                    <td class="num" style="padding-top:2px;" data-rpt-calc="tot_op_cur">${h(fmtAcct(totOpCur > 0 ? -totOpCur : totOpCur))}</td>
+                    <td class="num" style="padding-top:2px;" data-rpt-calc="tot_op_pri">${h(fmtAcct(totOpPri > 0 ? -totOpPri : totOpPri))}</td>
+                  </tr>
+                  <tr><td colspan="4" style="height:10px;"></td></tr>
+                  <tr>
+                    <td><strong>Profit/(loss) from operations before taxation</strong></td>
                     <td style="text-align:center;">4</td>
                     <td class="num" data-rpt-calc="pbt_cur">${h(fmtAcct(pbtCur))}</td>
                     <td class="num" data-rpt-calc="pbt_pri">${h(fmtAcct(pbtPri))}</td>
                   </tr>
                   <tr>
-                    <td>Taxation</td>
-                    <td style="text-align:center;">5</td>
-                    <td class="num">${inlineIn("is_tax_cur", Math.round(taxCur), "num", "number")}</td>
-                    <td class="num">${inlineIn("is_tax_pri", Math.round(taxPri), "num", "number")}</td>
+                    <td style="padding-top:8px;">Taxation</td>
+                    <td style="text-align:center;padding-top:8px;">5</td>
+                    <td class="num rule-b" style="padding-top:8px;">${inlineNum("is_tax_cur", taxCur, true)}</td>
+                    <td class="num rule-b" style="padding-top:8px;">${inlineNum("is_tax_pri", taxPri, true)}</td>
                   </tr>
-                  <tr class="total">
-                    <td>Profit/(loss) for the year</td>
+                  <tr>
+                    <td style="padding-top:8px;"><strong>Profit/(loss) for the year</strong></td>
                     <td></td>
-                    <td class="num" data-rpt-calc="pat_cur">${h(fmtAcct(patCur))}</td>
-                    <td class="num" data-rpt-calc="pat_pri">${h(fmtAcct(patPri))}</td>
+                    <td class="num rule-double" style="padding-top:8px;" data-rpt-calc="pat_cur">${h(fmtAcct(patCur))}</td>
+                    <td class="num rule-double" style="padding-top:8px;" data-rpt-calc="pat_pri">${h(fmtAcct(patPri))}</td>
                   </tr>
                 </tbody>
               </table>
-              <div style="font-size:12px;font-style:italic;margin-top:14px;color:#334155;">The accompanying Accounting Policies and Explanatory Notes form an integral part of, and should be read in conjunction with, these financial statements.</div>
-              ${sheetFooter("- 6 -")}
+              <div class="aud-rpt-bottom-note">The accompanying accounting policies and explanatory notes form an integral part of, and should be read in conjunction with, these financial statements.</div>
             </div>`;
         }
 
-        if (editingBookSection === "bs") {
+        if (activeSec === "bs") {
           const sumArr = (arr, k) => (arr || []).reduce((s, r) => s + (Number(r?.[k] || 0) || 0), 0);
           const totACur = sumArr(m.bs_assets, "current"), totAPri = sumArr(m.bs_assets, "prior");
           const totLCur = sumArr(m.bs_liabilities, "current"), totLPri = sumArr(m.bs_liabilities, "prior");
           const netCur = totACur - totLCur, netPri = totAPri - totLPri;
           const scCur = Number(m.bs_share_cap_cur || 0), scPri = Number(m.bs_share_cap_pri || 0);
           const reCur = netCur - scCur, rePri = netPri - scPri;
+          const bsCols = bookEditMode ? 5 : 4;
+          const netCurLbl = netCur < 0 ? "NET CURRENT LIABILITIES" : "NET CURRENT ASSETS/(LIABILITIES)";
+          const netLbl = netCur < 0 ? "NET LIABILITIES" : "NET ASSETS/(LIABILITIES)";
           return `
             <div class="aud-rpt-sheet">
               ${sheetHeader(["STATEMENT OF FINANCIAL POSITION", `AT ${fyeLong.toUpperCase()}`])}
-              <table class="aud-rpt-tbl" style="margin-top:6px;">
+              <table class="aud-rpt-tbl" style="margin-top:4px;">
                 <thead>
                   <tr>
                     <th></th>
-                    <th class="num" style="width:136px;">${h(curYr)}<br/><span style="font-weight:400;">HK$</span></th>
-                    <th class="num" style="width:136px;">${h(priYr)}<br/><span style="font-weight:400;">HK$</span></th>
-                    <th style="width:28px;"></th>
+                    <th style="width:56px;text-align:center;">Notes</th>
+                    <th class="num" style="width:104px;">${h(curYr)}<br/>HK$</th>
+                    <th class="num" style="width:104px;">${h(priYr)}<br/>HK$</th>
+                    ${bookEditMode ? `<th style="width:24px;"></th>` : ""}
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
-                    <td colspan="3" style="font-weight:700;padding-top:10px;">CURRENT ASSETS</td>
-                    <td style="text-align:right;"><button type="button" class="btn small" id="audBkAddAsset" style="font-family:sans-serif;font-size:11px;padding:2px 7px;">+ Row</button></td>
+                    <td colspan="${bookEditMode ? 4 : 4}" style="font-weight:700;padding-top:10px;">CURRENT ASSETS</td>
+                    ${bookEditMode ? `<td style="text-align:right;padding-top:10px;"><button type="button" class="btn small" id="audBkAddAsset" style="font-family:sans-serif;font-size:11px;padding:2px 7px;">+ Row</button></td>` : ""}
                   </tr>
-                  ${acctRowsHtml("data-bk-bs-asset", m.bs_assets)}
-                  <tr class="subtotal">
-                    <td>TOTAL ASSETS</td>
+                  ${acctRowsHtml("data-bk-bs-asset", m.bs_assets, { withNotes: true, ruleLast: true })}
+                  <tr>
+                    <td></td>
+                    <td></td>
+                    <td class="num" style="padding-top:2px;" data-rpt-calc="bs_ta_cur">${h(fmtAcct(totACur))}</td>
+                    <td class="num" style="padding-top:2px;" data-rpt-calc="bs_ta_pri">${h(fmtAcct(totAPri))}</td>
+                    ${bookEditMode ? `<td></td>` : ""}
+                  </tr>
+                  <tr><td colspan="${bsCols}" style="height:10px;"></td></tr>
+                  <tr>
+                    <td><strong>TOTAL ASSETS</strong></td>
+                    <td></td>
                     <td class="num" data-rpt-calc="bs_ta_cur">${h(fmtAcct(totACur))}</td>
                     <td class="num" data-rpt-calc="bs_ta_pri">${h(fmtAcct(totAPri))}</td>
-                    <td></td>
+                    ${bookEditMode ? `<td></td>` : ""}
                   </tr>
+                  <tr><td colspan="${bsCols}" style="height:10px;"></td></tr>
                   <tr>
-                    <td colspan="3" style="font-weight:700;padding-top:14px;">CURRENT LIABILITIES</td>
-                    <td style="text-align:right;"><button type="button" class="btn small" id="audBkAddLiab" style="font-family:sans-serif;font-size:11px;padding:2px 7px;">+ Row</button></td>
+                    <td colspan="${bookEditMode ? 4 : 4}" style="font-weight:700;">CURRENT LIABILITIES</td>
+                    ${bookEditMode ? `<td style="text-align:right;"><button type="button" class="btn small" id="audBkAddLiab" style="font-family:sans-serif;font-size:11px;padding:2px 7px;">+ Row</button></td>` : ""}
                   </tr>
-                  ${acctRowsHtml("data-bk-bs-liab", m.bs_liabilities)}
-                  <tr class="subtotal">
-                    <td>NET CURRENT ASSETS/(LIABILITIES)</td>
+                  ${acctRowsHtml("data-bk-bs-liab", m.bs_liabilities, { withNotes: true, ruleLast: true })}
+                  <tr>
+                    <td></td>
+                    <td></td>
+                    <td class="num" style="padding-top:2px;" data-rpt-calc="bs_tl_cur">${h(fmtAcct(totLCur))}</td>
+                    <td class="num" style="padding-top:2px;" data-rpt-calc="bs_tl_pri">${h(fmtAcct(totLPri))}</td>
+                    ${bookEditMode ? `<td></td>` : ""}
+                  </tr>
+                  <tr><td colspan="${bsCols}" style="height:10px;"></td></tr>
+                  <tr>
+                    <td><strong>${h(netCurLbl)}</strong></td>
+                    <td></td>
                     <td class="num" data-rpt-calc="bs_na_cur">${h(fmtAcct(netCur))}</td>
                     <td class="num" data-rpt-calc="bs_na_pri">${h(fmtAcct(netPri))}</td>
-                    <td></td>
+                    ${bookEditMode ? `<td></td>` : ""}
                   </tr>
-                  <tr><td colspan="4" style="font-weight:700;padding-top:14px;">EQUITY</td></tr>
+                  <tr><td colspan="${bsCols}" style="height:10px;"></td></tr>
+                  <tr>
+                    <td><strong>${h(netLbl)}</strong></td>
+                    <td></td>
+                    <td class="num" data-rpt-calc="bs_na_cur">${h(fmtAcct(netCur))}</td>
+                    <td class="num" data-rpt-calc="bs_na_pri">${h(fmtAcct(netPri))}</td>
+                    ${bookEditMode ? `<td></td>` : ""}
+                  </tr>
+                  <tr><td colspan="${bsCols}" style="height:10px;"></td></tr>
+                  <tr><td colspan="${bsCols}" style="font-weight:700;">EQUITY</td></tr>
                   <tr>
                     <td>Share Capital</td>
-                    <td class="num">${inlineIn("bs_share_cap_cur", Math.round(scCur), "num", "number")}</td>
-                    <td class="num">${inlineIn("bs_share_cap_pri", Math.round(scPri), "num", "number")}</td>
-                    <td></td>
+                    <td style="text-align:center;">8</td>
+                    <td class="num">${inlineNum("bs_share_cap_cur", scCur, false)}</td>
+                    <td class="num">${inlineNum("bs_share_cap_pri", scPri, false)}</td>
+                    ${bookEditMode ? `<td></td>` : ""}
                   </tr>
                   <tr>
-                    <td>Retained earnings / (accumulated losses)</td>
-                    <td class="num" data-rpt-calc="bs_re_cur">${h(fmtAcct(reCur))}</td>
-                    <td class="num" data-rpt-calc="bs_re_pri">${h(fmtAcct(rePri))}</td>
-                    <td></td>
+                    <td>Retained earnings</td>
+                    <td style="text-align:center;">10</td>
+                    <td class="num rule-b" data-rpt-calc="bs_re_cur">${h(fmtAcct(reCur))}</td>
+                    <td class="num rule-b" data-rpt-calc="bs_re_pri">${h(fmtAcct(rePri))}</td>
+                    ${bookEditMode ? `<td></td>` : ""}
                   </tr>
-                  <tr class="total">
-                    <td>TOTAL EQUITY</td>
-                    <td class="num" data-rpt-calc="bs_te_cur">${h(fmtAcct(netCur))}</td>
-                    <td class="num" data-rpt-calc="bs_te_pri">${h(fmtAcct(netPri))}</td>
+                  <tr>
+                    <td style="padding-top:8px;"><strong>TOTAL EQUITY</strong></td>
                     <td></td>
+                    <td class="num rule-double" style="padding-top:8px;" data-rpt-calc="bs_te_cur">${h(fmtAcct(netCur))}</td>
+                    <td class="num rule-double" style="padding-top:8px;" data-rpt-calc="bs_te_pri">${h(fmtAcct(netPri))}</td>
+                    ${bookEditMode ? `<td></td>` : ""}
                   </tr>
                 </tbody>
               </table>
-              <div style="margin-top:16px;font-size:12.5px;">Approved and authorised for issue by the Board of Directors on <strong>${h(m.report_date || fyeLong)}</strong>.</div>
-              <div style="margin-top:26px;border-top:1px solid #000;width:200px;padding-top:3px;font-size:12.5px;"><strong>${h((m.directors || [])[0] || "Director")}</strong><br/>Director</div>
-              ${sheetFooter("- 7 -")}
+              <div class="aud-rpt-bottom-note" style="margin-top:30px;">The accompanying accounting policies and explanatory notes form an integral part of, and should be read in conjunction with, these financial statements.</div>
+              <div style="margin-top:18px;font-size:12px;">Approved by director of the Company:</div>
+              <div style="margin-top:58px;border-top:1px solid #000;width:210px;padding-top:4px;font-size:12px;">${h((m.directors || [])[0] || "Director")}</div>
+              <div style="margin-top:14px;font-size:12px;">Date: ${h(fmtLongDate(m.report_date || fyeLong))}</div>
             </div>`;
         }
 
-        if (editingBookSection === "notes12") {
+        if (activeSec === "notes12") {
           return `
             <div class="aud-rpt-sheet">
               ${sheetHeader(["ACCOUNTING POLICIES AND EXPLANATORY NOTES TO THE FINANCIAL STATEMENTS", `FOR THE YEAR ENDED ${fyeLong.toUpperCase()}`])}
@@ -4019,7 +4150,7 @@
             </div>`;
         }
 
-        if (editingBookSection === "notes37") {
+        if (activeSec === "notes37") {
           return `
             <div class="aud-rpt-sheet">
               ${sheetHeader(["ACCOUNTING POLICIES AND EXPLANATORY NOTES TO THE FINANCIAL STATEMENTS", `FOR THE YEAR ENDED ${fyeLong.toUpperCase()}`])}
@@ -4079,7 +4210,7 @@
             </div>`;
         }
 
-        if (editingBookSection === "notes813") {
+        if (activeSec === "notes813") {
           return `
             <div class="aud-rpt-sheet">
               ${sheetHeader(["ACCOUNTING POLICIES AND EXPLANATORY NOTES TO THE FINANCIAL STATEMENTS", `FOR THE YEAR ENDED ${fyeLong.toUpperCase()}`])}
@@ -4219,21 +4350,50 @@
         const curSecIdx = Math.max(0, BOOK_SECTIONS.findIndex((s) => s.id === editingBookSection));
         const curSec = BOOK_SECTIONS[curSecIdx] || BOOK_SECTIONS[0];
 
+        const activePriorFile = priorAuditFiles.find((f) => String(f.id) === String(selectedPriorFileId)) || priorAuditFiles[0] || null;
+        const priorCompareHtml = showPriorCompare
+          ? `<aside class="aud-book-prior" aria-label="${h(L("上年度審計報告對照", "Prior Audit Report Comparison"))}">
+              <div class="aud-book-prior-head">
+                <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                  <strong>📄 ${h(L("上年度報告", "Prior Audit Report"))}</strong>
+                  ${priorAuditFiles.length > 1
+                    ? `<select id="audBkPriorSel" aria-label="${h(L("選擇上年度報告", "Select prior report"))}">
+                        ${priorAuditFiles.map((f) => `<option value="${h(f.id)}"${String(f.id) === String(activePriorFile?.id) ? " selected" : ""}>${h(f.name)}</option>`).join("")}
+                      </select>`
+                    : (activePriorFile ? `<span class="muted" style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${h(activePriorFile.name)}</span>` : "")}
+                </div>
+                ${activePriorFile
+                  ? `<a class="btn small" href="/books/files/${encodeURIComponent(activePriorFile.id)}?inline=1#navpanes=0&pagemode=none&view=FitH" target="_blank" rel="noopener" style="text-decoration:none;height:26px;padding:0 8px;font-size:11.5px;display:inline-flex;align-items:center;">${h(L("新分頁開啟 ↗", "Open ↗"))}</a>`
+                  : ""}
+              </div>
+              ${activePriorFile
+                ? `<iframe class="aud-book-prior-frame" src="/books/files/${encodeURIComponent(activePriorFile.id)}?inline=1#navpanes=0&pagemode=none&toolbar=1&view=FitH" title="${h(activePriorFile.name)}"></iframe>`
+                : `<div class="aud-book-prior-empty">
+                    <strong style="color:#334155;">${h(L("尚未上載上年度審計報告", "No prior audit report uploaded"))}</strong>
+                    <span style="font-size:12.5px;">${h(L("於「上年度審計及報稅」上載 PDF 後，即可在此並排對照。", "Upload last year's audit PDF in Prior Audit & Tax to compare side by side here."))}</span>
+                    <button type="button" class="btn small" data-jump="audit_prior_tax">${h(L("前往上載", "Go to Prior Audit & Tax"))}</button>
+                  </div>`}
+            </aside>`
+          : "";
+
         const lowerEditorHtml = isEditing
           ? `<div class="aud-book-card">
               <div class="aud-book-head">
                 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                  <strong>📖 ${h(editingReportData?.report?.file_name || L("編輯審計報告", "Edit Audit Report"))}</strong>
+                  <strong>📖 ${h(editingReportData?.report?.file_name || L("預覽審計報告", "Preview Audit Report"))}</strong>
                   <span class="ios-badge">${h(curSec.pages)}</span>
+                  ${bookEditMode ? `<span class="ios-badge draft">${h(L("編輯模式", "Editing"))}</span>` : ""}
                 </div>
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <button type="button" class="btn small" id="audBkCloseBtn">${h(L("關閉編輯器", "Close"))}</button>
-                  <button type="button" class="btn small primary" id="audBkSaveBtn">${h(L("儲存並重新生成 PDF", "Save & Rebuild PDF"))}</button>
+                  <button type="button" class="btn small ${bookEditMode ? "" : "primary"}" id="audBkEditToggleBtn">${h(bookEditMode ? L("完成編輯 (預覽)", "Preview") : L("編輯", "Edit"))}</button>
+                  <button type="button" class="btn small" id="audBkTogglePriorBtn">${h(showPriorCompare ? L("隱藏上年度報告", "Hide Prior Report") : L("並排對照上年度報告", "Compare Prior Report"))}</button>
+                  <button type="button" class="btn small" id="audBkCloseBtn">${h(L("關閉", "Close"))}</button>
+                  ${bookEditMode ? `<button type="button" class="btn small primary" id="audBkSaveBtn">${h(L("儲存並重新生成 PDF", "Save & Rebuild PDF"))}</button>` : ""}
                 </div>
               </div>
               ${editingReportData?.loading
                 ? `<div style="padding:36px;text-align:center;" class="muted">${h(L("正在載入報告內容…", "Loading report contents…"))}</div>`
-                : `<div class="aud-book-body">
+                : `<div class="aud-book-body${showPriorCompare ? " has-compare" : ""}">
                     <aside class="aud-book-index" aria-label="${h(L("報告目錄", "Report Index"))}">
                       <div class="aud-book-idx-title">${h(L("報告目錄 (CONTENTS)", "REPORT INDEX"))}</div>
                       ${BOOK_SECTIONS.map((s) => `
@@ -4242,14 +4402,10 @@
                           <span class="aud-book-idx-pg">${h(s.pages)}</span>
                         </button>`).join("")}
                     </aside>
-                    <section class="aud-book-page">
-                      ${renderBookSectionFields()}
-                      <div class="aud-book-foot">
-                        <button type="button" class="btn small" id="audBkPrevBtn" ${curSecIdx <= 0 ? "disabled" : ""}>← ${h(L("上一節", "Prev"))}</button>
-                        <span class="muted" style="font-size:12px;">${curSecIdx + 1} / ${BOOK_SECTIONS.length}</span>
-                        <button type="button" class="btn small" id="audBkNextBtn" ${curSecIdx >= BOOK_SECTIONS.length - 1 ? "disabled" : ""}>${h(L("下一節", "Next"))} →</button>
-                      </div>
+                    <section class="aud-book-page${bookEditMode ? "" : " is-preview"}" id="audBookScrollPane">
+                      ${BOOK_SECTIONS.map((s) => `<div class="aud-rpt-page-wrap" data-bk-page="${h(s.id)}">${renderBookSectionFields(s.id)}</div>`).join("")}
                     </section>
+                    ${priorCompareHtml}
                   </div>`}
             </div>`
           : "";
@@ -4267,7 +4423,7 @@
 
             ${filterBarHtml}
 
-            <div class="aud-rep-split">
+            <div class="aud-rep-split${isEditing ? " is-split" : ""}">
               <div class="ios-table-wrap ios-inv-table aud-rep-top${isEditing ? " is-editing" : ""}">
                 <table>
                   <thead>
@@ -4305,7 +4461,7 @@
                             <div class="aud-row-menu-wrap">
                               <button type="button" class="aud-row-menu-btn" data-st-rm-btn="rep:${h(r.id)}" aria-haspopup="menu" aria-expanded="false" aria-label="${h(L("操作", "Actions"))}">⋮</button>
                               <div class="aud-row-menu" data-st-rm-menu="rep:${h(r.id)}" hidden>
-                                <button type="button" data-rep-edit="${h(r.id)}">${h(L("編輯", "Edit"))}</button>
+                                <button type="button" data-rep-edit="${h(r.id)}">${h(L("預覽", "Preview"))}</button>
                                 <button type="button" data-rep-dl-pdf="${h(r.file_id)}">${h(L("下載 PDF", "Download"))}</button>
                                 <button type="button" class="danger" data-rep-del="${h(r.id)}">${h(L("刪除", "Delete"))}</button>
                               </div>
@@ -4368,6 +4524,7 @@
         main.querySelectorAll("[data-rep-edit]").forEach((btn) => {
           btn.addEventListener("click", () => {
             closeAllMenus();
+            bookEditMode = false;
             openBookEditor(btn.dataset.repEdit);
           });
         });
@@ -4406,24 +4563,48 @@
           });
         });
 
-        // Book Editor wiring
+        // Book Editor / Continuous Scroll Preview wiring
+        const scrollPane = main.querySelector("#audBookScrollPane");
         main.querySelectorAll("[data-bk-sec]").forEach((btn) => {
           btn.addEventListener("click", () => {
-            syncBookPageToModel();
-            editingBookSection = btn.dataset.bkSec;
-            draw();
+            const sec = btn.dataset.bkSec;
+            editingBookSection = sec;
+            main.querySelectorAll(".aud-book-idx-btn").forEach((b) => b.classList.toggle("on", b.dataset.bkSec === sec));
+            const target = main.querySelector(`.aud-rpt-page-wrap[data-bk-page="${CSS.escape(sec)}"]`);
+            if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
           });
         });
-        main.querySelector("#audBkPrevBtn")?.addEventListener("click", () => {
-          if (curSecIdx <= 0) return;
-          syncBookPageToModel();
-          editingBookSection = BOOK_SECTIONS[curSecIdx - 1].id;
+        if (scrollPane) {
+          let scrollTick = null;
+          scrollPane.addEventListener("scroll", () => {
+            if (scrollTick) return;
+            scrollTick = requestAnimationFrame(() => {
+              scrollTick = null;
+              const paneTop = scrollPane.getBoundingClientRect().top + 80;
+              let currentId = editingBookSection;
+              scrollPane.querySelectorAll(".aud-rpt-page-wrap[data-bk-page]").forEach((el) => {
+                if (el.getBoundingClientRect().top <= paneTop) currentId = el.dataset.bkPage;
+              });
+              if (currentId !== editingBookSection) {
+                editingBookSection = currentId;
+                main.querySelectorAll(".aud-book-idx-btn").forEach((b) => b.classList.toggle("on", b.dataset.bkSec === currentId));
+              }
+            });
+          });
+        }
+        main.querySelector("#audBkEditToggleBtn")?.addEventListener("click", () => {
+          if (bookEditMode) syncBookPageToModel();
+          bookEditMode = !bookEditMode;
           draw();
         });
-        main.querySelector("#audBkNextBtn")?.addEventListener("click", () => {
-          if (curSecIdx >= BOOK_SECTIONS.length - 1) return;
+        main.querySelector("#audBkTogglePriorBtn")?.addEventListener("click", () => {
+          if (bookEditMode) syncBookPageToModel();
+          showPriorCompare = !showPriorCompare;
+          draw();
+        });
+        main.querySelector("#audBkPriorSel")?.addEventListener("change", (ev) => {
           syncBookPageToModel();
-          editingBookSection = BOOK_SECTIONS[curSecIdx + 1].id;
+          selectedPriorFileId = ev.currentTarget.value;
           draw();
         });
         main.querySelector("#audBkCloseBtn")?.addEventListener("click", () => {
@@ -4469,33 +4650,35 @@
             return n < 0 ? `(${s})` : s;
           };
           const setCalc = (k, v) => {
-            const el = sheetEl.querySelector(`[data-rpt-calc="${k}"]`);
-            if (el) el.textContent = fmtLive(v);
+            sheetEl.querySelectorAll(`[data-rpt-calc="${k}"]`).forEach((el) => {
+              el.textContent = fmtLive(v);
+            });
           };
           sheetEl.addEventListener("input", () => {
             syncBookPageToModel();
             const m = editingReportData?.model;
             if (!m) return;
-            if (editingBookSection === "income") {
-              const pbtC = (Number(m.is_revenue_cur || 0) + Number(m.is_other_cur || 0)) - (Number(m.is_fin_cur || 0) + Number(m.is_admin_cur || 0));
-              const pbtP = (Number(m.is_revenue_pri || 0) + Number(m.is_other_pri || 0)) - (Number(m.is_fin_pri || 0) + Number(m.is_admin_pri || 0));
-              setCalc("pbt_cur", pbtC); setCalc("pbt_pri", pbtP);
-              setCalc("pat_cur", pbtC - Number(m.is_tax_cur || 0)); setCalc("pat_pri", pbtP - Number(m.is_tax_pri || 0));
-            } else if (editingBookSection === "bs") {
-              const sumA = (arr, k) => (arr || []).reduce((s, r) => s + (Number(r?.[k] || 0) || 0), 0);
-              const taC = sumA(m.bs_assets, "current"), taP = sumA(m.bs_assets, "prior");
-              const tlC = sumA(m.bs_liabilities, "current"), tlP = sumA(m.bs_liabilities, "prior");
-              const naC = taC - tlC, naP = taP - tlP;
-              setCalc("bs_ta_cur", taC); setCalc("bs_ta_pri", taP);
-              setCalc("bs_na_cur", naC); setCalc("bs_na_pri", naP);
-              setCalc("bs_re_cur", naC - Number(m.bs_share_cap_cur || 0)); setCalc("bs_re_pri", naP - Number(m.bs_share_cap_pri || 0));
-              setCalc("bs_te_cur", naC); setCalc("bs_te_pri", naP);
-            } else if (editingBookSection === "detailed") {
-              const sumA = (arr, k) => (arr || []).reduce((s, r) => s + (Number(r?.[k] || 0) || 0), 0);
-              const netC = (sumA(m.det_income_rows, "current") + sumA(m.det_other_rows, "current")) - (sumA(m.det_finance_rows, "current") + sumA(m.det_admin_rows, "current"));
-              const netP = (sumA(m.det_income_rows, "prior") + sumA(m.det_other_rows, "prior")) - (sumA(m.det_finance_rows, "prior") + sumA(m.det_admin_rows, "prior"));
-              setCalc("det_net_cur", netC); setCalc("det_net_pri", netP);
-            }
+            const totOpC = Number(m.is_fin_cur || 0) + Number(m.is_admin_cur || 0);
+            const totOpP = Number(m.is_fin_pri || 0) + Number(m.is_admin_pri || 0);
+            const pbtC = (Number(m.is_revenue_cur || 0) + Number(m.is_other_cur || 0)) - totOpC;
+            const pbtP = (Number(m.is_revenue_pri || 0) + Number(m.is_other_pri || 0)) - totOpP;
+            setCalc("tot_op_cur", totOpC > 0 ? -totOpC : totOpC); setCalc("tot_op_pri", totOpP > 0 ? -totOpP : totOpP);
+            setCalc("pbt_cur", pbtC); setCalc("pbt_pri", pbtP);
+            setCalc("pat_cur", pbtC - Number(m.is_tax_cur || 0)); setCalc("pat_pri", pbtP - Number(m.is_tax_pri || 0));
+
+            const sumA = (arr, k) => (arr || []).reduce((s, r) => s + (Number(r?.[k] || 0) || 0), 0);
+            const taC = sumA(m.bs_assets, "current"), taP = sumA(m.bs_assets, "prior");
+            const tlC = sumA(m.bs_liabilities, "current"), tlP = sumA(m.bs_liabilities, "prior");
+            const naC = taC - tlC, naP = taP - tlP;
+            setCalc("bs_ta_cur", taC); setCalc("bs_ta_pri", taP);
+            setCalc("bs_tl_cur", tlC); setCalc("bs_tl_pri", tlP);
+            setCalc("bs_na_cur", naC); setCalc("bs_na_pri", naP);
+            setCalc("bs_re_cur", naC - Number(m.bs_share_cap_cur || 0)); setCalc("bs_re_pri", naP - Number(m.bs_share_cap_pri || 0));
+            setCalc("bs_te_cur", naC); setCalc("bs_te_pri", naP);
+
+            const netC = (sumA(m.det_income_rows, "current") + sumA(m.det_other_rows, "current")) - (sumA(m.det_finance_rows, "current") + sumA(m.det_admin_rows, "current"));
+            const netP = (sumA(m.det_income_rows, "prior") + sumA(m.det_other_rows, "prior")) - (sumA(m.det_finance_rows, "prior") + sumA(m.det_admin_rows, "prior"));
+            setCalc("det_net_cur", netC); setCalc("det_net_pri", netP);
           });
         }
 
@@ -4605,7 +4788,6 @@
           <div class="ios-card" style="margin-bottom:16px;">
             <div class="ios-card-h">
               <h2>${h(L("12+1 個月銀行月結單連貫性檢查", "12+1 Month Bank Statement Continuity"))} (${h(ctx.pbc.fy_start || "")} – ${h(ctx.pbc.fy_end || "")})</h2>
-              <button type="button" class="btn small" data-jump="pbc_checklist">${h(L("完整 PBC 檢查", "Full PBC View"))}</button>
             </div>
             ${banks.map((b) => {
               const months = b.months || [];
@@ -4765,6 +4947,128 @@
     } catch (e) {
       main.innerHTML = `<div class="ios-sales ios-accounting"><div class="ios-card"><div class="ios-card-b"><p class="bad">${h(e.message || String(e))}</p></div></div></div>`;
     }
+  }
+
+  // Automatically upgrade all Audit pages to the shared Pipedrive-style .pd-page shell (matching Invoices)
+  // Moves live DOM nodes so every event listener, file input, filter, and modal stays 100% wired.
+  function applyAuditPdShell(main) {
+    if (!main || !window.jbPdShell) return;
+    if (typeof tab !== "undefined" && !String(tab || "").startsWith("audit_")) return;
+    const root = main.querySelector(":scope > .ios-sales.ios-accounting");
+    if (!root || root.querySelector(":scope > .pd-page")) return;
+    const titleRow = root.querySelector(":scope > .ios-title-row");
+    if (!titleRow) return;
+
+    const h1 = titleRow.querySelector("h1");
+    const pageTitle = (h1?.textContent || "Audit").trim();
+    const isCollapsed = !!document.getElementById("topbar")?.classList.contains("rail-collapsed");
+    const railSvg =
+      '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      (isCollapsed ? '<path d="M4 8l4 4-4 4"/>' : '<path d="M8 8l-4 4 4 4"/>') +
+      '<line x1="11" y1="6" x2="21" y2="6"/><line x1="13" y1="12" x2="21" y2="12"/><line x1="11" y1="18" x2="21" y2="18"/></svg>';
+
+    const pdPage = document.createElement("div");
+    pdPage.className = "pd-page";
+
+    // 1. Top Nav Bar
+    const topNav = document.createElement("div");
+    topNav.className = "pd-topbar";
+    const crumb = document.createElement("div");
+    crumb.className = "pd-crumb";
+    crumb.innerHTML =
+      '<button type="button" class="pd-rail-toggle" data-pd-rail-toggle aria-label="' + (isCollapsed ? "Expand navigation" : "Collapse navigation") + '" title="' + (isCollapsed ? "Expand navigation" : "Collapse navigation") + '">' + railSvg + "</button>" +
+      '<button type="button" class="pd-crumb-parent" data-jump="audit_banking">Audit</button><span class="pd-crumb-sep">/</span>' +
+      '<span class="pd-crumb-cur">' + h(pageTitle) + "</span>";
+    topNav.appendChild(crumb);
+
+    // Move search input from .aud-filter-bar into right side of .pd-topbar
+    const filterBar = root.querySelector(":scope > .aud-filter-bar");
+    const searchInput = filterBar?.querySelector('input[type="search"]');
+    if (searchInput) {
+      const center = document.createElement("div");
+      center.className = "pd-topbar-center";
+      const lbl = document.createElement("label");
+      lbl.className = "pd-global-search";
+      lbl.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
+      lbl.appendChild(searchInput);
+      center.appendChild(lbl);
+      topNav.appendChild(center);
+    }
+    pdPage.appendChild(topNav);
+
+    // 2. Action Bar
+    const actionBar = document.createElement("div");
+    actionBar.className = "pd-actionbar";
+    const leftActs = document.createElement("div");
+    leftActs.className = "pd-actionbar-left";
+    const rightActs = document.createElement("div");
+    rightActs.className = "pd-actionbar-right";
+
+    // Keep any hidden file inputs inside pdPage
+    titleRow.querySelectorAll('input[type="file"]').forEach((fi) => pdPage.appendChild(fi));
+
+    // Move buttons from .ios-title-row .ios-actions: primary/normal buttons -> left, 3-dots popover -> right
+    const actsContainer = titleRow.querySelector(".ios-actions");
+    if (actsContainer) {
+      [...actsContainer.children].forEach((child) => {
+        if (child.classList.contains("ios-popover")) {
+          const trig = child.querySelector("button");
+          if (trig) {
+            trig.className = "pd-outline-icon-btn";
+            if (trig.textContent.trim() === "⋮") trig.textContent = "⋯";
+          }
+          rightActs.appendChild(child);
+        } else {
+          leftActs.appendChild(child);
+        }
+      });
+    }
+
+    // Move remaining filter selects & Clear button from .aud-filter-bar -> right (before the 3-dots popover)
+    if (filterBar) {
+      const firstPopover = rightActs.querySelector(".ios-popover");
+      [...filterBar.children].forEach((child) => {
+        if (child.tagName === "SELECT") {
+          child.classList.add("crm-filter-pill");
+          child.style.height = "34px";
+          child.style.borderRadius = "6px";
+        } else if (child.tagName === "BUTTON") {
+          child.className = "pd-outline-btn";
+        }
+        if (firstPopover) rightActs.insertBefore(child, firstPopover);
+        else rightActs.appendChild(child);
+      });
+      filterBar.remove();
+    }
+
+    titleRow.remove();
+    if (leftActs.children.length || rightActs.children.length) {
+      actionBar.appendChild(leftActs);
+      actionBar.appendChild(rightActs);
+      pdPage.appendChild(actionBar);
+    }
+
+    // 3. Table / Body Area
+    const tableArea = document.createElement("div");
+    tableArea.className = "pd-table-area";
+    while (root.firstChild) {
+      tableArea.appendChild(root.firstChild);
+    }
+    pdPage.appendChild(tableArea);
+    root.appendChild(pdPage);
+  }
+
+  if (!window.__jbAuditPdObserver) {
+    window.__jbAuditPdObserver = true;
+    const attach = () => {
+      const mainEl = document.getElementById("main");
+      if (!mainEl) return;
+      const obs = new MutationObserver(() => applyAuditPdShell(mainEl));
+      obs.observe(mainEl, { childList: true });
+      applyAuditPdShell(mainEl);
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", attach);
+    else attach();
   }
 
   window.renderAuditOverviewPage = renderAuditOverviewPage;

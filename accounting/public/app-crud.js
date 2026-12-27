@@ -238,6 +238,7 @@ async function crudAddAccount() {
   };
 }
 async function crudAddContact(defaultType) {
+  if (typeof window.jbOpenContactDrawer === "function") return window.jbOpenContactDrawer(defaultType);
   openCrudDialog(t('act.addContact'), '<form id="crudForm" class="form-grid">' +
     field(t('crud.contactName'), textInput('name', '', 'required')) +
     field(t('crud.contactType'), '<select name="type"><option value="customer"' + (defaultType==='customer'?' selected':'') + '>customer</option><option value="supplier"' + (defaultType==='supplier'?' selected':'') + '>supplier</option><option value="both">both</option></select>') +

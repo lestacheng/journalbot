@@ -19,8 +19,23 @@ const DEFAULT = {
   access: null,
   verifiedPhones: {},
   verificationAttempts: {},
-  roleMenu: {prompt:'請選擇登入身份：', admin:'管理員', client:'客戶', namePrompt:'請問點樣稱呼你？', clientPrompt:'請問你想辦理咩事？', clientOptions:['上載文件','新申請','查詢進度','其他查詢']},
+  roleMenu: {prompt:'請選擇登入身份：', admin:'管理員', client:'客戶', namePrompt:'請問點樣稱呼你？', clientPrompt:'請問你想辦理咩事？', clientOptions:['上載文件','新申請','查詢進度','其他查詢','Logout']},
+  aiConfig: { botId: "", enableClientAi: false },
+  requirePassword: true,
+  requireClientPassword: true,
+  allowAdminInMenu: false,
   roleSessions: {},
+  chatwoot: {
+    enabled: false,
+    url: "http://chatwoot:3000",
+    accountId: "1",
+    inboxId: "",
+    apiToken: "",
+    webhookSecret: "",
+    pauseAiOnHumanReply: true,
+  },
+  chatwootMap: {}, // phone digits -> { contactId, sourceId, conversationId }
+  humanHandoff: {}, // phone digits -> ISO timestamp when human took over
 };
 
 function nowIso() {
@@ -68,6 +83,12 @@ export function openWhatsappStore(dataDir) {
     writeFileSync(tmp, JSON.stringify(data, null, 2), {mode:0o600});
     renameSync(tmp, file);
   }
+  function resolvedRoleMenu() {
+    const m = data.roleMenu || DEFAULT.roleMenu;
+    const opts = Array.isArray(m.clientOptions) ? [...m.clientOptions] : [...DEFAULT.roleMenu.clientOptions];
+    if (opts.length === 4) opts.push("Logout");
+    return { ...DEFAULT.roleMenu, ...m, clientOptions: opts };
+  }
   function resolvedGreeting() {
     const g = data.greeting || DEFAULT.greeting;
     if (g.message === 'Welcome to JournalBot! How can I help?' && JSON.stringify(g.options) === JSON.stringify(DEFAULT.greeting.options)) return {...g, message:'你好，歡迎使用 JournalBot！請問有咩可以幫到你？', options:['銷售發票','帳單及開支','財務報表','其他問題']};
@@ -80,6 +101,15 @@ export function openWhatsappStore(dataDir) {
     data.pairingCreatedAt = nowIso();
     save();
   }
+
+  // Ensure a Chatwoot webhook secret exists
+  if (!data.chatwoot) data.chatwoot = { ...DEFAULT.chatwoot };
+  if (!data.chatwoot.webhookSecret) {
+    data.chatwoot.webhookSecret = randomBytes(18).toString("hex");
+    save();
+  }
+  if (!data.chatwootMap) data.chatwootMap = {};
+  if (!data.humanHandoff) data.humanHandoff = {};
 
   return {
     path: file,
@@ -95,8 +125,84 @@ export function openWhatsappStore(dataDir) {
         persona: data.persona ?? DEFAULT.persona,
         accessConfigured: !!data.access,
         adminAccessConfigured: !!data.adminAccess,
-        roleMenu: data.roleMenu || DEFAULT.roleMenu,
+        requirePassword: data.requirePassword !== false,
+        requireClientPassword: data.requireClientPassword !== false,
+        allowAdminInMenu: Boolean(data.allowAdminInMenu),
+        aiConfig: { ...DEFAULT.aiConfig, ...(data.aiConfig || {}) },
+        roleMenu: resolvedRoleMenu(),
+        chatwoot: {
+          ...DEFAULT.chatwoot,
+          ...(data.chatwoot || {}),
+          apiTokenConfigured: Boolean(data.chatwoot?.apiToken),
+        },
+        humanHandoffPhones: Object.keys(data.humanHandoff || {}).map((p) => ({
+          phone: p,
+          display: formatPhoneDisplay(p),
+          since: data.humanHandoff[p],
+        })),
       };
+    },
+    getChatwoot() {
+      return { ...DEFAULT.chatwoot, ...(data.chatwoot || {}) };
+    },
+    setChatwoot(input = {}) {
+      const cur = { ...DEFAULT.chatwoot, ...(data.chatwoot || {}) };
+      const next = {
+        enabled: Boolean(input.enabled),
+        url: String(input.url || cur.url || "http://chatwoot:3000").trim().replace(/\/+$/, ""),
+        accountId: String(input.accountId ?? cur.accountId ?? "1").trim(),
+        inboxId: String(input.inboxId ?? cur.inboxId ?? "").trim(),
+        apiToken: String(input.apiToken || "").trim() || cur.apiToken || "",
+        webhookSecret: cur.webhookSecret || randomBytes(18).toString("hex"),
+        pauseAiOnHumanReply: input.pauseAiOnHumanReply !== undefined ? Boolean(input.pauseAiOnHumanReply) : cur.pauseAiOnHumanReply,
+      };
+      data.chatwoot = next;
+      save();
+      return { ...next, apiTokenConfigured: Boolean(next.apiToken) };
+    },
+    getChatwootMap(phone) {
+      const n = normalizePhone(phone);
+      return (data.chatwootMap && data.chatwootMap[n]) || null;
+    },
+    setChatwootMap(phone, info) {
+      const n = normalizePhone(phone);
+      if (!n) return;
+      if (!data.chatwootMap) data.chatwootMap = {};
+      data.chatwootMap[n] = { ...(data.chatwootMap[n] || {}), ...info };
+      save();
+    },
+    findPhoneByChatwootConversation(convId) {
+      const target = String(convId || "");
+      if (!target || !data.chatwootMap) return "";
+      for (const [phone, info] of Object.entries(data.chatwootMap)) {
+        if (String(info?.conversationId || "") === target) return phone;
+      }
+      return "";
+    },
+    isHumanHandoff(phone) {
+      const n = normalizePhone(phone);
+      return Boolean(n && data.humanHandoff && data.humanHandoff[n]);
+    },
+    setHumanHandoff(phone, active) {
+      const n = normalizePhone(phone);
+      if (!n) return;
+      if (!data.humanHandoff) data.humanHandoff = {};
+      if (active) data.humanHandoff[n] = nowIso();
+      else delete data.humanHandoff[n];
+      save();
+    },
+    getAiConfig() {
+      return { ...DEFAULT.aiConfig, ...(data.aiConfig || {}) };
+    },
+    setAiConfig(input = {}) {
+      const cur = { ...DEFAULT.aiConfig, ...(data.aiConfig || {}) };
+      const next = {
+        botId: String(input.botId ?? cur.botId ?? "").trim(),
+        enableClientAi: input.enableClientAi !== undefined ? Boolean(input.enableClientAi) : cur.enableClientAi,
+      };
+      data.aiConfig = next;
+      save();
+      return next;
     },
     setPersona(value) { const persona = String(value || '').trim(); if (persona.length > 8000) throw new Error('Profile is too long'); data.persona = persona; save(); },
     setAccessPassword(password) {
@@ -128,18 +234,74 @@ export function openWhatsappStore(dataDir) {
       delete attempts[phone]; this.setRoleSession(phone,{stage:'admin'}); return 'ok';
     },
     setRoleMenu(value) {
-      const keys=['prompt','admin','client','namePrompt','clientPrompt']; const result={};
-      for (const key of keys) { result[key]=String(value[key] || '').trim(); if (!result[key] || result[key].length>300) throw new Error('Please fill each menu field (maximum 300 characters).'); }
-      result.clientOptions=Array.isArray(value.clientOptions) ? value.clientOptions.map(x=>String(x).trim()) : [];
-      if (result.clientOptions.length!==4 || result.clientOptions.some(x=>!x || x.length>150)) throw new Error('Provide exactly four client menu options.');
-      data.roleMenu=result; save();
+      const cur = data.roleMenu || DEFAULT.roleMenu;
+      const roleKeys = ['prompt', 'admin', 'client'];
+      const clientKeys = ['namePrompt', 'clientPrompt'];
+      const result = {};
+      for (const key of roleKeys) {
+        const raw = value[key] !== undefined ? String(value[key] || '').trim() : String(cur[key] || DEFAULT.roleMenu[key]).trim();
+        if (!raw || raw.length > 300) throw new Error('Please fill each menu field (maximum 300 characters).');
+        result[key] = raw;
+      }
+      for (const key of clientKeys) {
+        result[key] = String(value[key] || '').trim();
+        if (!result[key] || result[key].length > 300) throw new Error('Please fill each menu field (maximum 300 characters).');
+      }
+      result.clientOptions = Array.isArray(value.clientOptions) ? value.clientOptions.map((x) => String(x).trim()).filter(Boolean) : [];
+      if (result.clientOptions.length === 4) result.clientOptions.push("Logout");
+      if (result.clientOptions.length !== 5 || result.clientOptions.some((x) => !x || x.length > 150)) throw new Error('Provide exactly five client menu options.');
+      data.roleMenu = result;
+      save();
     },
-    roleSession(phone) { return (data.roleSessions || {})[phone] || {stage:'role'}; },
+    logoutPhone(phone) {
+      const n = normalizePhone(phone);
+      if (!n) return;
+      if (data.verifiedPhones) delete data.verifiedPhones[n];
+      if (data.roleSessions) delete data.roleSessions[n];
+      save();
+    },
+    roleSession(phone) {
+      const existing = (data.roleSessions || {})[phone];
+      if (existing) return existing;
+      const adminOn = data.requirePassword !== false && Boolean(data.allowAdminInMenu);
+      if (adminOn) return { stage: 'role' };
+      const clientPwOn = data.requirePassword !== false && data.requireClientPassword !== false;
+      return { stage: clientPwOn ? 'client-name' : 'client-welcome' };
+    },
     contactId(phone) { data.contactIds=data.contactIds || {}; if (!data.contactIds[phone]) { data.contactIds[phone]=randomUUID(); save(); } return data.contactIds[phone]; },
     setRoleSession(phone, session) { data.roleSessions=data.roleSessions || {}; data.roleSessions[phone]=session; save(); },
-    roleMenuText() { const m=data.roleMenu || DEFAULT.roleMenu; return `${m.prompt}\n1. ${m.admin}\n2. ${m.client}`; },
-    clientMenuText() { const m=data.roleMenu || DEFAULT.roleMenu; return [m.clientPrompt,...m.clientOptions.map((x,i)=>`${i+1}. ${x}`)].join('\n'); },
-    isVerified(phone) { return !!data.access && Number(data.verifiedPhones?.[phone] || 0) > Date.now(); },
+    setPasswordPolicy({ requirePassword, requireClientPassword, allowAdminInMenu } = {}) {
+      data.requirePassword = Boolean(requirePassword);
+      data.requireClientPassword = Boolean(requireClientPassword);
+      data.allowAdminInMenu = Boolean(allowAdminInMenu);
+      data.roleSessions = {};
+      save();
+      return {
+        requirePassword: data.requirePassword,
+        requireClientPassword: data.requireClientPassword,
+        allowAdminInMenu: data.allowAdminInMenu,
+      };
+    },
+    setAllowAdminInMenu(val) {
+      data.allowAdminInMenu = Boolean(val);
+      data.roleSessions = {};
+      save();
+      return data.allowAdminInMenu;
+    },
+    roleMenuText() {
+      const m = resolvedRoleMenu();
+      const adminOn = data.requirePassword !== false && Boolean(data.allowAdminInMenu);
+      return adminOn
+        ? `${m.prompt}\n1. ${m.admin}\n2. ${m.client}`
+        : m.namePrompt;
+    },
+    clientMenuText() { const m = resolvedRoleMenu(); return [m.clientPrompt, ...m.clientOptions.map((x, i) => `${i + 1}. ${x}`)].join('\n'); },
+    isClientPasswordRequired() { return data.requirePassword !== false && data.requireClientPassword !== false; },
+    isAdminMenuEnabled() { return data.requirePassword !== false && Boolean(data.allowAdminInMenu); },
+    isVerified(phone) {
+      if (data.requirePassword === false || data.requireClientPassword === false) return true;
+      return !!data.access && Number(data.verifiedPhones?.[phone] || 0) > Date.now();
+    },
     verifyAccess(phone, password) {
       if (!data.access) return 'not-configured';
       const global = data.globalVerificationAttempts || {count:0,until:0,startedAt:Date.now()};
@@ -152,7 +314,7 @@ export function openWhatsappStore(dataDir) {
       let valid = false;
       try { const got = scryptSync(String(password), Buffer.from(data.access.salt,'hex'), 64), expected = Buffer.from(data.access.hash,'hex'); valid = got.length === expected.length && timingSafeEqual(got,expected); } catch {}
       if (!valid) { attempt.count = (attempt.until && attempt.until <= Date.now() ? 0 : attempt.count) + 1; attempt.until = attempt.count >= 5 ? Date.now() + 15*60*1000 : 0; attempts[phone] = attempt; global.count++; if (global.count >= 30) global.until = Date.now() + 15*60*1000; data.globalVerificationAttempts = global; save(); return (attempt.until || global.until) ? 'locked' : 'invalid'; }
-      delete attempts[phone]; data.verifiedPhones = data.verifiedPhones || {}; data.verifiedPhones[phone] = Date.now() + 12*60*60*1000; data.roleSessions=data.roleSessions || {}; data.roleSessions[phone]={stage:'role'}; save(); return 'ok';
+      delete attempts[phone]; data.verifiedPhones = data.verifiedPhones || {}; data.verifiedPhones[phone] = Date.now() + 12*60*60*1000; data.roleSessions=data.roleSessions || {}; data.roleSessions[phone]={stage: (data.requirePassword !== false && data.allowAdminInMenu) ? 'role' : 'client-name'}; save(); return 'ok';
     },
     accessConfigured() { return !!data.access; },
     matchesAccess(password) {

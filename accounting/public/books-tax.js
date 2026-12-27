@@ -37,7 +37,25 @@
   function txCrumb(title) {
     return '<nav class="ios-crumb" aria-label="Breadcrumb"><button type="button" data-jump="tax_rates">Tax</button><span class="sep">›</span><span>' + txEsc(title) + "</span></nav>";
   }
+  let __txPendingSearch = null;
   function txShell(title, body, actionsHtml) {
+    const pendingSearch = __txPendingSearch;
+    __txPendingSearch = null;
+    if (window.jbPdShell) {
+      let rendered = window.jbPdShell.render({
+        parent: "Tax",
+        parentJump: "tax_rates",
+        title,
+        searchId: pendingSearch ? ("txTopSearch_" + pendingSearch.page) : "",
+        searchPlaceholder: pendingSearch ? pendingSearch.placeholder : ("Search " + title),
+        searchValue: pendingSearch ? pendingSearch.value : "",
+        bodyHtml: body,
+      }).replace('<div class="pd-actionbar-left"></div>', '<div class="pd-actionbar-left">' + (actionsHtml || "") + "</div>");
+      if (pendingSearch) {
+        rendered = rendered.replace('id="txTopSearch_' + pendingSearch.page + '"', 'id="txTopSearch_' + pendingSearch.page + '" data-tx-search="' + txEsc(pendingSearch.page) + '"');
+      }
+      return '<div class="ios-sales ios-tax">' + rendered + "</div>";
+    }
     const titleActions = actionsHtml
       ? (typeof iosTitle === "function"
           ? iosTitle(title, null, '<div class="ios-actions ios-inv-title-actions">' + actionsHtml + "</div>")
@@ -48,6 +66,11 @@
   function txActionRow(html) { return html ? '<div class="ios-actions ios-inv-actions">' + html + "</div>" : ""; }
   function txFilters(page, selectsHtml, placeholder, shown, total) {
     const q = __txSearch[page] || "";
+    if (placeholder && window.jbPdShell) {
+      __txPendingSearch = { page, placeholder, value: q };
+      if (!selectsHtml) return "";
+      return '<div class="ios-inv-filters">' + selectsHtml + "</div>";
+    }
     return '<div class="ios-inv-filters">' + (selectsHtml || "") +
       (placeholder ? '<label class="ios-inv-search">' + SEARCH_ICON +
         '<input type="search" data-tx-search="' + page + '" aria-label="' + txEsc(placeholder) + '" placeholder="' + txEsc(placeholder) + '" autocomplete="off" value="' + txEsc(q) + '"></label>' : "") +

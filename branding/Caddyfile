@@ -9,6 +9,26 @@
 	handle /hooks/* {
 		reverse_proxy unix//run/openmausbot/hooks.sock
 	}
+	# Chatwoot -> JournalBot WhatsApp bridge webhook (secret-protected inside control.js).
+	handle /chatwoot-webhook {
+		rewrite * /chatwoot/webhook
+		reverse_proxy 127.0.0.1:8821
+	}
+	# Public CRM web lead capture forms (no login required; rate-limited & honeypot protected).
+	handle /crm-form/* {
+		reverse_proxy 127.0.0.1:8810 {
+			header_up X-Forwarded-Proto {http.request.scheme}
+			header_up X-Forwarded-Host {http.request.hostport}
+			header_up X-Forwarded-For {http.request.remote.host}
+		}
+	}
+	handle /api/public/crm-form/* {
+		reverse_proxy 127.0.0.1:8810 {
+			header_up X-Forwarded-Proto {http.request.scheme}
+			header_up X-Forwarded-Host {http.request.hostport}
+			header_up X-Forwarded-For {http.request.remote.host}
+		}
+	}
 	# Everything else goes through the JournalBot sign-in gateway
 	# (login, people, Books page, and the chat app).
 	handle {

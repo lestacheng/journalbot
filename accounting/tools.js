@@ -1,5 +1,6 @@
 // The accounting tools the JournalBot bots can call (MCP), shared by the HTTP and stdio transports.
 import { Trade } from "./trade.js";
+import { Crm } from "./crm.js";
 import { BankRec } from "./bankrec.js";
 import { createBooksModules } from "./books-modules.js";
 import { BankRules } from "./bankrules.js";
@@ -22,7 +23,8 @@ function mods(ledger) {
     bank._assets = assets;
     const rules = new BankRules(ledger, bank);
     const books = createBooksModules(ledger);
-    extras.set(ledger, { trade, bank, books, rules, assets });
+    const crm = new Crm(ledger, trade, books);
+    extras.set(ledger, { trade, bank, books, rules, assets, crm });
   }
   return extras.get(ledger);
 }
@@ -268,6 +270,37 @@ export const TOOLS = [
   { name: "run_bank_autopost", description: "Stage 2 Track B: Preview (post=false) or execute (post=true) bulk auto-bookkeeping for unmatched bank statement lines using bank rules, HK vendor dictionary, and SOP [待核實] fallback.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, bank_account: { type: "string", description: "Bank account code, default 1010" }, default_in_account: { type: "string", description: "Default revenue account for unknown inflows, default 4000" }, default_out_account: { type: "string", description: "Default expense account for unknown outflows, default 5300" }, post: { type: "boolean", description: "false to preview only, true to post & reconcile" } }, required: ["client"] } },
   { name: "get_client_queries", description: "Stage 3: Get unified Client Query & Exception List merging [待核實]/unreconciled bank lines and document audit exceptions with PII-masked polite client questions and .xlsx download link.", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, lang: { type: "string", enum: ["tc", "en"], description: "Language for client questions, default tc" } }, required: ["client"] } },
   { name: "get_audit_pack_summary", description: "Stage 4 & 5: Run Pre-FS bank tie-out sanity check, comparative P&L/BS summary, BIR51 two-tiered HK Profits Tax computation, and return direct download links for Draft Audit Report (.docx & .pdf).", inputSchema: { type: "object", properties: { client: { type: "string", description: "Client id or name" }, from: { type: "string", description: "Optional FY start YYYY-MM-DD" }, to: { type: "string", description: "Optional FY end YYYY-MM-DD" } }, required: ["client"] } },
+  // CRM module
+  { name: "crm_overview", description: "CRM dashboard KPIs, pipeline funnel, forecast breakdown, leads by source, upcoming closes, and recent activities.", inputSchema: { type: "object", properties: { client, date_range: { type: "string" }, owner: { type: "string" } }, required: ["client"] } },
+  { name: "crm_list_leads", description: "List CRM leads.", inputSchema: { type: "object", properties: { client, status: { type: "string" }, source: { type: "string" }, rating: { type: "string" }, owner: { type: "string" }, search: { type: "string" } }, required: ["client"] } },
+  { name: "crm_get_lead", description: "Get a single CRM lead with activities and conversion links.", inputSchema: { type: "object", properties: { client, id: { type: "number" } }, required: ["client", "id"] } },
+  { name: "crm_save_lead", description: "Create or update a CRM lead.", inputSchema: { type: "object", properties: { client, id: { type: "number" }, name: { type: "string" }, company_name: { type: "string" }, job_title: { type: "string" }, email: { type: "string" }, phone: { type: "string" }, source: { type: "string" }, status: { type: "string" }, rating: { type: "string" }, owner_name: { type: "string" }, estimated_value: { type: "number" }, currency: { type: "string" }, notes: { type: "string" } }, required: ["client", "name"] } },
+  { name: "crm_delete_lead", description: "Delete a CRM lead.", inputSchema: { type: "object", properties: { client, id: { type: "number" } }, required: ["client", "id"] } },
+  { name: "crm_convert_lead", description: "Convert a CRM lead into a Contact/Company and optionally a Deal.", inputSchema: { type: "object", properties: { client, id: { type: "number" }, contact_mode: { type: "string" }, contact_id: { type: "number" }, company_name: { type: "string" }, contact_type: { type: "string" }, create_deal: { type: "boolean" }, deal_name: { type: "string" }, deal_amount: { type: "number" }, stage_id: { type: "number" }, expected_close_date: { type: "string" }, owner_name: { type: "string" } }, required: ["client", "id"] } },
+  { name: "crm_list_pipelines", description: "List CRM pipelines and stages.", inputSchema: { type: "object", properties: { client }, required: ["client"] } },
+  { name: "crm_list_deals", description: "List CRM deals.", inputSchema: { type: "object", properties: { client, pipeline_id: { type: "number" }, stage_id: { type: "number" }, owner: { type: "string" }, forecast_category: { type: "string" }, contact_id: { type: "number" }, status: { type: "string" }, search: { type: "string" } }, required: ["client"] } },
+  { name: "crm_get_deal", description: "Get a single CRM deal with stages, history, activities, and linked quotes/invoices.", inputSchema: { type: "object", properties: { client, id: { type: "number" } }, required: ["client", "id"] } },
+  { name: "crm_save_deal", description: "Create or update a CRM deal.", inputSchema: { type: "object", properties: { client, id: { type: "number" }, name: { type: "string" }, pipeline_id: { type: "number" }, stage_id: { type: "number" }, contact_id: { type: "number" }, contact_name: { type: "string" }, amount: { type: "number" }, currency: { type: "string" }, expected_close_date: { type: "string" }, probability_override: { type: "number" }, forecast_category: { type: "string" }, owner_name: { type: "string" }, source: { type: "string" }, next_step: { type: "string" }, description: { type: "string" }, lost_reason: { type: "string" } }, required: ["client", "name"] } },
+  { name: "crm_move_deal_stage", description: "Move a CRM deal to another pipeline stage.", inputSchema: { type: "object", properties: { client, id: { type: "number" }, stage_id: { type: "number" }, lost_reason: { type: "string" }, changed_by: { type: "string" } }, required: ["client", "id", "stage_id"] } },
+  { name: "crm_delete_deal", description: "Delete a CRM deal.", inputSchema: { type: "object", properties: { client, id: { type: "number" } }, required: ["client", "id"] } },
+  { name: "crm_deal_create_quote", description: "Create a draft Quote from a CRM deal and link it.", inputSchema: { type: "object", properties: { client, id: { type: "number" }, description: { type: "string" }, account: { type: "string" }, expiry_date: { type: "string" }, memo: { type: "string" } }, required: ["client", "id"] } },
+  { name: "crm_deal_create_invoice", description: "Create a draft Invoice from a CRM deal and its line items and link it.", inputSchema: { type: "object", properties: { client, id: { type: "number" }, description: { type: "string" }, account: { type: "string" }, due_date: { type: "string" }, memo: { type: "string" } }, required: ["client", "id"] } },
+  { name: "crm_save_deal_line_item", description: "Add or update a product/service line item on a CRM deal.", inputSchema: { type: "object", properties: { client, deal_id: { type: "number" }, id: { type: "number" }, product_code: { type: "string" }, description: { type: "string" }, account_code: { type: "string" }, quantity: { type: "number" }, unit_price: { type: "number" }, discount_pct: { type: "number" } }, required: ["client", "deal_id", "description"] } },
+  { name: "crm_delete_deal_line_item", description: "Delete a line item from a CRM deal.", inputSchema: { type: "object", properties: { client, deal_id: { type: "number" }, id: { type: "number" } }, required: ["client", "deal_id", "id"] } },
+  { name: "crm_list_company_people", description: "List individual people associated with a company.", inputSchema: { type: "object", properties: { client, contact_id: { type: "number" } }, required: ["client", "contact_id"] } },
+  { name: "crm_save_company_person", description: "Create or update a person associated with a company.", inputSchema: { type: "object", properties: { client, contact_id: { type: "number" }, id: { type: "number" }, first_name: { type: "string" }, last_name: { type: "string" }, job_title: { type: "string" }, role: { type: "string" }, email: { type: "string" }, phone: { type: "string" }, mobile: { type: "string" }, is_primary: { type: "boolean" }, notes: { type: "string" }, deal_id: { type: "number" } }, required: ["client", "contact_id"] } },
+  { name: "crm_delete_company_person", description: "Delete a person from a company.", inputSchema: { type: "object", properties: { client, id: { type: "number" } }, required: ["client", "id"] } },
+  { name: "crm_link_deal_person", description: "Associate a company person with a CRM deal.", inputSchema: { type: "object", properties: { client, deal_id: { type: "number" }, person_id: { type: "number" }, deal_role: { type: "string" } }, required: ["client", "deal_id", "person_id"] } },
+  { name: "crm_unlink_deal_person", description: "Remove a person association from a CRM deal.", inputSchema: { type: "object", properties: { client, deal_id: { type: "number" }, person_id: { type: "number" } }, required: ["client", "deal_id", "person_id"] } },
+  { name: "crm_list_activities", description: "List CRM activities and tasks.", inputSchema: { type: "object", properties: { client, type: { type: "string" }, priority: { type: "string" }, owner: { type: "string" }, status: { type: "string" }, lead_id: { type: "number" }, deal_id: { type: "number" }, contact_id: { type: "number" }, search: { type: "string" } }, required: ["client"] } },
+  { name: "crm_save_activity", description: "Create or update a CRM activity or task.", inputSchema: { type: "object", properties: { client, id: { type: "number" }, type: { type: "string" }, subject: { type: "string" }, body: { type: "string" }, due_at: { type: "string" }, priority: { type: "string" }, outcome: { type: "string" }, owner_name: { type: "string" }, lead_id: { type: "number" }, deal_id: { type: "number" }, contact_id: { type: "number" } }, required: ["client"] } },
+  { name: "crm_toggle_activity_done", description: "Toggle completed state of a CRM activity/task.", inputSchema: { type: "object", properties: { client, id: { type: "number" }, done: { type: "boolean" } }, required: ["client", "id"] } },
+  { name: "crm_delete_activity", description: "Delete a CRM activity/task.", inputSchema: { type: "object", properties: { client, id: { type: "number" } }, required: ["client", "id"] } },
+  { name: "crm_get_timeline", description: "Get unified timeline for a contact, deal, or lead.", inputSchema: { type: "object", properties: { client, contact_id: { type: "number" }, deal_id: { type: "number" }, lead_id: { type: "number" } }, required: ["client"] } },
+  { name: "crm_update_contact_crm", description: "Update CRM fields on a contact/company.", inputSchema: { type: "object", properties: { client, id: { type: "number" }, lifecycle_stage: { type: "string" }, lead_status: { type: "string" }, owner_user_id: { type: "string" }, industry: { type: "string" }, source: { type: "string" }, website: { type: "string" } }, required: ["client", "id"] } },
+  { name: "crm_list_saved_views", description: "List saved CRM views.", inputSchema: { type: "object", properties: { client, object_type: { type: "string" } }, required: ["client"] } },
+  { name: "crm_save_view", description: "Save a custom CRM view.", inputSchema: { type: "object", properties: { client, id: { type: "number" }, object_type: { type: "string" }, name: { type: "string" }, filters_json: { type: "string" }, view_mode: { type: "string" } }, required: ["client", "name"] } },
+  { name: "crm_delete_view", description: "Delete a saved CRM view.", inputSchema: { type: "object", properties: { client, id: { type: "number" } }, required: ["client", "id"] } },
 ];
 
 export async function callTool(ledger, name, a = {}) {
@@ -531,6 +564,59 @@ export async function callTool(ledger, name, a = {}) {
       };
     }
     case "setup_guide_status": return mods(ledger).books.setup_guide_status(a.client);
+    // CRM module
+    case "crm_overview": return mods(ledger).crm.overview(a.client, a);
+    case "crm_list_leads": return mods(ledger).crm.listLeads(a.client, a);
+    case "crm_get_lead": return mods(ledger).crm.getLead(a.client, a);
+    case "crm_save_lead": return mods(ledger).crm.saveLead(a.client, a);
+    case "crm_delete_lead": return mods(ledger).crm.deleteLead(a.client, a);
+    case "crm_convert_lead": return mods(ledger).crm.convertLead(a.client, a);
+    case "crm_list_pipelines": return mods(ledger).crm.listPipelines(a.client);
+    case "crm_list_deals": return mods(ledger).crm.listDeals(a.client, a);
+    case "crm_get_deal": return mods(ledger).crm.getDeal(a.client, a);
+    case "crm_save_deal": return mods(ledger).crm.saveDeal(a.client, a);
+    case "crm_move_deal_stage": return mods(ledger).crm.moveDealStage(a.client, a);
+    case "crm_delete_deal": return mods(ledger).crm.deleteDeal(a.client, a);
+    case "crm_deal_create_quote": return mods(ledger).crm.dealCreateQuote(a.client, a);
+    case "crm_deal_create_invoice": return mods(ledger).crm.dealCreateInvoice(a.client, a);
+    case "crm_save_deal_line_item": return mods(ledger).crm.saveDealLineItem(a.client, a);
+    case "crm_delete_deal_line_item": return mods(ledger).crm.deleteDealLineItem(a.client, a);
+    case "crm_list_company_people": return mods(ledger).crm.listCompanyPeople(a.client, a);
+    case "crm_save_company_person": return mods(ledger).crm.saveCompanyPerson(a.client, a);
+    case "crm_delete_company_person": return mods(ledger).crm.deleteCompanyPerson(a.client, a);
+    case "crm_link_deal_person": return mods(ledger).crm.linkDealPerson(a.client, a);
+    case "crm_unlink_deal_person": return mods(ledger).crm.unlinkDealPerson(a.client, a);
+    case "crm_list_activities": return mods(ledger).crm.listActivities(a.client, a);
+    case "crm_save_activity": return mods(ledger).crm.saveActivity(a.client, a);
+    case "crm_toggle_activity_done": return mods(ledger).crm.toggleActivityDone(a.client, a);
+    case "crm_delete_activity": return mods(ledger).crm.deleteActivity(a.client, a);
+    case "crm_get_timeline": return mods(ledger).crm.getTimeline(a.client, a);
+    case "crm_update_contact_crm": return mods(ledger).crm.updateContactCrm(a.client, a);
+    case "crm_list_saved_views": return mods(ledger).crm.listSavedViews(a.client, a);
+    case "crm_save_view": return mods(ledger).crm.saveView(a.client, a);
+    case "crm_delete_view": return mods(ledger).crm.deleteView(a.client, a);
+    case "crm_save_pipeline": return mods(ledger).crm.savePipeline(a.client, a);
+    case "crm_delete_pipeline": return mods(ledger).crm.deletePipeline(a.client, a);
+    case "crm_save_stage": return mods(ledger).crm.saveStage(a.client, a);
+    case "crm_delete_stage": return mods(ledger).crm.deleteStage(a.client, a);
+    case "crm_reorder_stages": return mods(ledger).crm.reorderStages(a.client, a);
+    case "crm_list_custom_fields": return mods(ledger).crm.listCustomFields(a.client, a);
+    case "crm_save_custom_field": return mods(ledger).crm.saveCustomField(a.client, a);
+    case "crm_delete_custom_field": return mods(ledger).crm.deleteCustomField(a.client, a);
+    case "crm_import_leads": return mods(ledger).crm.importLeads(a.client, a);
+    case "crm_import_companies": return mods(ledger).crm.importCompanies(a.client, a);
+    case "crm_import_deals": return mods(ledger).crm.importDeals(a.client, a);
+    case "crm_get_reminders": return mods(ledger).crm.getReminders(a.client, a);
+    case "crm_list_permissions": return mods(ledger).crm.listPermissions(a.client, a);
+    case "crm_save_user_permission": return mods(ledger).crm.saveUserPermission(a.client, a);
+    case "crm_list_lead_forms": return mods(ledger).crm.listLeadForms(a.client, a);
+    case "crm_save_lead_form": return mods(ledger).crm.saveLeadForm(a.client, a);
+    case "crm_delete_lead_form": return mods(ledger).crm.deleteLeadForm(a.client, a);
+    case "crm_get_settings": return mods(ledger).crm.getSettings(a.client);
+    case "crm_save_settings": return mods(ledger).crm.saveSettings(a.client, a);
+    case "crm_capture_whatsapp_lead": return mods(ledger).crm.captureWhatsappLead(a.client, a);
+    case "crm_get_public_lead_form": return mods(ledger).crm.getPublicLeadForm(a.slug);
+    case "crm_submit_public_lead_form": return mods(ledger).crm.submitPublicLeadForm(a.slug, a.body);
     default: throw new Error(`Unknown tool ${name}`);
   }
 }

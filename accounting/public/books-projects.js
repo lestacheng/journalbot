@@ -42,10 +42,8 @@
       ".ios-projects .prj-week button.on{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent);font-weight:600}",
       ".ios-projects .prj-timer{position:fixed;right:18px;bottom:18px;z-index:50;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.16);padding:12px 14px;display:flex;align-items:center;gap:10px;min-width:260px}",
       ".ios-projects .prj-timer .time{font-variant-numeric:tabular-nums;font-weight:700;min-width:72px}",
-      ".ios-projects .btn.prj-primary,.ios-projects .ios-actions .btn.primary,.ios-projects button.btn.primary{background:rgb(26,157,120)!important;border-color:rgb(26,157,120)!important;color:#fff!important}",
-      ".ios-projects .btn.prj-primary:disabled{opacity:.45}",
-      ".books-dialog:has(.prj-form) .btn.primary,.books-dialog:has(.prj-form) .btn.prj-primary{background:rgb(26,157,120)!important;border-color:rgb(26,157,120)!important;color:#fff!important;border-radius:999px;padding:8px 18px}",
-      ".books-dialog:has(.prj-form) .btn.primary:disabled{opacity:.45}",
+      ".ios-projects .btn.primary:disabled,.ios-projects .btn.prj-primary:disabled{opacity:.45}",
+      ".books-dialog:has(.prj-form) .btn.primary:disabled,.books-dialog:has(.prj-form) .btn.prj-primary:disabled{opacity:.45}",
       ".books-dialog:has(.prj-form) .form-grid label{display:flex;flex-direction:column;align-items:stretch;gap:6px;font-size:12px;color:var(--muted)}",
       ".books-dialog:has(.prj-form) .prj-lab{display:inline;font-size:12px;color:var(--muted);font-weight:600}",
       ".books-dialog:has(.prj-form) .prj-lab .req{color:#b91c1c;margin-left:2px;font-weight:700}",
@@ -119,12 +117,36 @@
       return sep + '<span>' + prEsc(p.label) + '</span>';
     }).join("") + "</nav>";
   }
+  function prSectionTabs() {
+    const cur = (typeof tab !== "undefined") ? tab : "projects";
+    if (!["projects", "time_entries", "staff_time"].includes(cur)) return "";
+    const items = [
+      ["projects", "All projects"],
+      ["time_entries", "Time entries"],
+      ["staff_time", "Staff time overview"],
+    ];
+    return '<nav class="hs-seg-tabs" aria-label="Projects views">' +
+      items.map(function (it) {
+        const active = cur === it[0];
+        return '<button type="button" class="hs-seg-tab' + (active ? ' active' : '') + '" data-jump="' + it[0] + '"' + (active ? ' aria-current="page"' : '') + '>' + prEsc(it[1]) + '</button>';
+      }).join("") + '</nav>';
+  }
   function prShell(title, body, actionsHtml, crumbParts) {
     ensurePrjStyle();
-    const crumb = crumbParts ? prCrumb(crumbParts) : prCrumb([{ jump: "projects", label: "Projects" }, { label: title }]);
-    const titleRow = '<div class=ios-title-row><div><h1>' + prEsc(title) + '</h1></div>' +
-      (actionsHtml ? '<div class="ios-actions ios-inv-title-actions">' + actionsHtml + '</div>' : '') + '</div>';
-    return '<div class="ios-sales ios-projects">' + crumb + titleRow + body + timerPanelHtml() + '</div>';
+    const tabsHtml = prSectionTabs();
+    const heading = tabsHtml ? "Projects" : title;
+    if (window.jbPdShell) {
+      return '<div class="ios-sales ios-projects">' + window.jbPdShell.render({
+        parent: "CRM",
+        title: heading,
+        moreHtml: actionsHtml || "",
+        condBarHtml: tabsHtml,
+        bodyHtml: body + timerPanelHtml(),
+      }) + '</div>';
+    }
+    const titleRow = '<div class="hs-head"><h1>' + prEsc(heading) + '</h1>' +
+      (actionsHtml ? '<div class="hs-head-actions">' + actionsHtml + '</div>' : '') + '</div>';
+    return '<div class="ios-sales ios-projects"><div class="hs-page">' + titleRow + tabsHtml + body + timerPanelHtml() + '</div></div>';
   }
   function prEmpty(title, detail, actionHtml) {
     return '<div class=ios-empty><strong>' + prEsc(title) + '</strong><p>' + prEsc(detail) + '</p>' + (actionHtml || '') + '</div>';
@@ -142,7 +164,7 @@
       '<div class=prj-timer id=prjTimerPanel>',
       '<button type=button class=btn data-prj=timer-toggle>', t.running ? 'Pause' : 'Start', '</button>',
       '<span class=time>', hh, ':', mm, ':', ss, '</span>',
-      '<button type=button class="btn prj-primary" data-prj=timer-save>Save</button>',
+      '<button type=button class="btn primary" data-prj=timer-save>Save</button>',
       '<button type=button class=btn data-prj=timer-reset>Reset</button>',
       '</div>'
     ]);
@@ -168,19 +190,22 @@
     if (q) rows = rows.filter(function (p) { return [p.name, p.contact].join(" ").toLowerCase().indexOf(q) >= 0; });
     const ph = __prjStatus === "draft" ? "Search draft projects" : (__prjStatus === "closed" ? "Search closed projects" : "Search in progress projects");
     const actions = prJoin([
-      '<button type=button class=btn data-prj=timer-open>Timer</button>',
-      '<div class=ios-popover><button type=button class=btn data-prj=reports-menu>Reports ▾</button>',
-      '<div class=ios-popover-menu hidden data-prj-menu=reports>',
-      '<button type=button data-jump=staff_time>Staff time overview</button>',
-      '<button type=button data-jump=time_entries>Time entries</button>',
+      '<div class="ios-actions ios-inv-title-actions">',
+      '<div class="ios-popover ios-inv-new">',
+      '<button type="button" class="btn" data-prj="kebab-list" aria-haspopup="menu" aria-label="More actions">⋮</button>',
+      '<div class="ios-popover-menu" hidden data-prj-menu="list-kebab">',
+      '<button type="button" data-prj="timer-open">Timer</button>',
+      '<button type="button" data-jump="staff_time">Staff time overview</button>',
+      '<button type="button" data-jump="time_entries">Time entries</button>',
+      '<button type="button" data-prj="open-settings">Projects settings</button>',
       '</div></div>',
-      '<div class=ios-popover><button type=button class="btn primary prj-primary" data-prj=new-menu>New project ▾</button>',
-      '<div class=ios-popover-menu hidden data-prj-menu=new>',
-      '<button type=button data-prj=new-project data-status=draft>Draft</button>',
-      '<button type=button data-prj=new-project data-status=in_progress>In progress</button>',
+      '<div class="ios-popover">',
+      '<button type="button" class="btn primary prj-primary" data-prj="new-menu">+ New project ▾</button>',
+      '<div class="ios-popover-menu" hidden data-prj-menu="new">',
+      '<button type="button" data-prj="new-project" data-status="draft">Draft</button>',
+      '<button type="button" data-prj="new-project" data-status="in_progress">In progress</button>',
       '</div></div>',
-      '<div class=ios-popover><button type=button class=btn data-prj=kebab-list aria-label=More>⋯</button>',
-      '<div class=ios-popover-menu hidden data-prj-menu=list-kebab><button type=button data-prj=open-settings>Projects settings</button></div></div>'
+      '</div>'
     ]);
     const tabs = prJoin([
       '<div class=prj-tabs role=tablist>',
@@ -190,47 +215,106 @@
       '</div>'
     ]);
     const filters = prJoin([
-      '<div class=ios-inv-filters>',
-      '<label class=ios-inv-search><input type=search data-prj=search placeholder="' + prEsc(ph) + '" value="' + prEsc(__prjSearch) + '"></label>',
-      '<label class=ios-inv-select><select data-prj=filter>',
-      '<option value=all' + (__prjFilter === "all" ? " selected" : "") + '>All projects (' + rows.length + ')</option>',
-      '<option value=me' + (__prjFilter === "me" ? " selected" : "") + '>Assigned to me</option>',
-      '</select></label></div>'
+      '<div class="ios-inv-filters">',
+      '<label class="ios-inv-select"><select data-prj="filter" aria-label="Filter projects">',
+      '<option value="all"' + (__prjFilter === "all" ? " selected" : "") + '>All projects (' + rows.length + ')</option>',
+      '<option value="me"' + (__prjFilter === "me" ? " selected" : "") + '>Assigned to me</option>',
+      '</select><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></label>',
+      '<label class="ios-inv-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" data-prj="search" aria-label="Search" placeholder="' + prEsc(ph) + '" autocomplete="off" value="' + prEsc(__prjSearch) + '"></label>',
+      '</div>'
     ]);
     let body;
+    const __prjSel = window.__jbPrjSelected || (window.__jbPrjSelected = new Set());
     if (!rows.length) {
       const emptyTitle = __prjStatus === "draft" ? "No draft projects" : (__prjStatus === "closed" ? "No closed projects" : "No projects in progress");
-      body = tabs + filters + '<div class=ios-card>' + prEmpty(emptyTitle, 'Create a project to track tasks, time and expenses for a customer.',
-        '<button type=button class="btn primary prj-primary" data-prj=new-project data-status="' + __prjStatus + '">New project</button>') + '</div>';
+      body = tabs + filters + '<div class="crm-grid-wrap">' + prEmpty(emptyTitle, 'Create a project to track tasks, time and expenses for a customer.') + '</div>';
     } else {
-      const list = rows.map(function (p) {
-        const label = (p.contact ? p.contact + " " : "") + p.name;
-        const meta = [p.deadline ? prDateLabel(p.deadline) : null, p.estimate_amount != null ? ("Estimate " + prFmt(p.estimate_amount)) : null].filter(Boolean).join(" • ");
+      const visiblePrjIds = new Set(rows.map(function (p) { return Number(p.id); }));
+      [...__prjSel].forEach(function (id) { if (!visiblePrjIds.has(id)) __prjSel.delete(id); });
+      const selN = __prjSel.size;
+      const selBar = prJoin([
+        '<div class="crm-selection-bar' + (selN ? " is-open" : "") + '" id="prjSelBar" aria-hidden="' + (selN ? "false" : "true") + '">',
+        '<span class="crm-sel-count" id="prjSelCount">' + selN + (selN === 1 ? " project selected" : " projects selected") + '</span>',
+        '<button type="button" class="crm-sel-btn" id="prjSelEdit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg><span>Edit</span></button>',
+        '<button type="button" class="crm-sel-btn" id="prjSelDel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg><span>Delete</span></button>',
+        '<button type="button" class="crm-sel-close" id="prjSelClose" title="Clear selection" aria-label="Clear selection"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>',
+        '</div>'
+      ]);
+      const rowsHtml = rows.map(function (p) {
         const pct = Math.min(100, Number(p.percent_spent) || 0);
         return prJoin([
-          '<div style="display:flex;align-items:stretch">',
-          '<button type=button class=prj-row data-prj=open data-id="' + p.id + '">',
-          '<span class=prj-avatar style="background:' + prAvatarColor(p.contact || p.name) + '">' + prEsc(prInitials(p.contact || p.name)) + '</span>',
-          '<span class=prj-main><strong>' + prEsc(label) + '</strong>',
-          meta ? '<div class=meta>' + prEsc(meta) + '</div>' : '',
-          prBar(pct),
-          '</span><span class=prj-amt>' + prFmt(p.spent) + '</span></button>',
-          '<div class=ios-popover style="padding:8px"><button type=button class=btn data-prj=row-menu data-id="' + p.id + '">⋯</button>',
-          '<div class=ios-popover-menu hidden data-prj-menu="row-' + p.id + '">',
-          '<button type=button data-prj=set-status data-id="' + p.id + '" data-status=draft>Status: Draft</button>',
-          '<button type=button data-prj=set-status data-id="' + p.id + '" data-status=in_progress>Status: In progress</button>',
-          '<button type=button data-prj=set-status data-id="' + p.id + '" data-status=closed>Status: Closed</button>',
-          '<button type=button data-prj=edit-project data-id="' + p.id + '">Edit</button>',
-          '<button type=button data-prj=dup-project data-id="' + p.id + '">Duplicate project</button>',
-          '<button type=button data-prj=del-project data-id="' + p.id + '">Delete</button>',
-          '</div></div></div>'
+          '<tr>',
+          '<td class="crm-chk-col"><input type="checkbox" data-prj-chk="' + p.id + '"' + (__prjSel.has(Number(p.id)) ? " checked" : "") + '></td>',
+          '<td><button type="button" class="crm-cell-name" data-prj="open" data-id="' + p.id + '">' + prEsc(p.name) + '</button></td>',
+          '<td>' + (p.contact ? prEsc(p.contact) : '<span class="crm-cell-empty">—</span>') + '</td>',
+          '<td>' + (p.deadline ? prEsc(prDateLabel(p.deadline)) : '<span class="crm-cell-empty">—</span>') + '</td>',
+          '<td class="num">' + (p.estimate_amount != null ? prFmt(p.estimate_amount) : '<span class="crm-cell-empty">—</span>') + '</td>',
+          '<td class="num">' + prFmt(p.spent) + '</td>',
+          '<td style="min-width:120px;">' + prBar(pct) + '</td>',
+          '</tr>'
         ]);
       }).join("");
-      body = tabs + filters + '<div class=ios-card>' + list + '</div>';
+      body = tabs + filters + selBar +
+        '<div class="crm-grid-wrap"><table class="crm-grid-table"><thead><tr>' +
+        '<th class="crm-chk-col"><input type="checkbox" id="prjCheckAll" aria-label="Select all"></th>' +
+        '<th>Project</th><th>Customer</th><th>Deadline</th><th class="num">Estimate</th><th class="num">Spent</th><th>Progress</th>' +
+        '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>';
     }
     prMain().innerHTML = prShell("Projects", body, actions, [{ jump: "projects", label: "Projects" }]);
     wireProjects();
     startTimerTick();
+
+    const prjSelBar = document.getElementById("prjSelBar");
+    const prjSelCountEl = document.getElementById("prjSelCount");
+    const prjCheckAll = document.getElementById("prjCheckAll");
+    function syncPrjSelUi() {
+      const n = __prjSel.size;
+      if (prjSelBar) {
+        prjSelBar.classList.toggle("is-open", n > 0);
+        prjSelBar.setAttribute("aria-hidden", String(n === 0));
+      }
+      if (prjSelCountEl && n > 0) prjSelCountEl.textContent = n + (n === 1 ? " project selected" : " projects selected");
+      if (prjCheckAll) {
+        prjCheckAll.checked = rows.length > 0 && n === rows.length;
+        prjCheckAll.indeterminate = n > 0 && n < rows.length;
+      }
+    }
+    syncPrjSelUi();
+    prjCheckAll?.addEventListener("change", function (ev) {
+      const on = ev.target.checked;
+      __prjSel.clear();
+      if (on) rows.forEach(function (p) { __prjSel.add(Number(p.id)); });
+      document.querySelectorAll("[data-prj-chk]").forEach(function (c) { c.checked = on; });
+      syncPrjSelUi();
+    });
+    document.querySelectorAll("[data-prj-chk]").forEach(function (c) {
+      c.addEventListener("change", function () {
+        const id = Number(c.getAttribute("data-prj-chk"));
+        if (c.checked) __prjSel.add(id); else __prjSel.delete(id);
+        syncPrjSelUi();
+      });
+    });
+    document.getElementById("prjSelClose")?.addEventListener("click", function () {
+      __prjSel.clear();
+      document.querySelectorAll("[data-prj-chk]").forEach(function (c) { c.checked = false; });
+      syncPrjSelUi();
+    });
+    document.getElementById("prjSelEdit")?.addEventListener("click", function () {
+      const ids = [...__prjSel];
+      if (!ids.length) return;
+      const p = rows.find(function (x) { return Number(x.id) === ids[0]; });
+      if (p) openProjectDialog(client, p);
+    });
+    document.getElementById("prjSelDel")?.addEventListener("click", async function () {
+      const ids = [...__prjSel];
+      if (!ids.length || !confirm("Delete " + ids.length + (ids.length === 1 ? " selected project?" : " selected projects?"))) return;
+      try {
+        for (const id of ids) await prWrite("delete_project", { client, id });
+        __prjSel.clear();
+        prNotice("Deleted " + ids.length + (ids.length === 1 ? " project." : " projects."), true);
+        renderProjectsList(client);
+      } catch (e) { prNotice(e.message || String(e), false); }
+    });
   }
 
   async function contactOptions(client, selected) {

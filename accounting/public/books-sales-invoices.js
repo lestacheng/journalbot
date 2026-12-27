@@ -10,7 +10,6 @@
 
 const SALES_FORM_TABS = new Set(["new_invoice","new_credit_note","new_quote","new_repeating_invoice"]);
 const SALES_MENU_TABS = [
-  ["sales_overview","Sales overview"],
   ["invoices","Invoices"],
   ["quotes","Quotes"],
   ["products","Products and services"],
@@ -722,23 +721,22 @@ async function renderInvoicesSales(client) {
     { id: "overdue", label: "Overdue (" + overdueList.length + ")" },
   ];
   const hasActiveFilter = status !== "all" || Boolean(query);
-  const toolbarHtml =
-    '<div class="hs-toolbar">' +
-      '<label class="hs-status-wrap">' +
-        '<select id="invStatusFilter" aria-label="Filter invoices by status">' +
-          statusOptions.map((o) => '<option value="' + esc(o.id) + '"' + (o.id === status ? ' selected' : '') + '>' + esc(o.label) + '</option>').join('') +
-        '</select>' +
-      '</label>' +
-      (hasActiveFilter ? '<button type="button" class="hs-filter-clear" id="invClearFilters">Clear</button>' : '') +
-      '<div class="hs-toolbar-right">' +
-        (hasActiveFilter ? '<span class="muted" style="font-size:12.5px;">' + rows.length + ' of ' + invoices.length + ' shown</span>' : '') +
-        '<label class="hs-search">' +
-          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
-          '<input type="search" id="invSearch" aria-label="Search invoices" placeholder="Search ( / )" autocomplete="off" value="' + esc(__jbInvSearch || "") + '">' +
-        '</label>' +
+  const filterHtml =
+    '<label class="hs-status-wrap"><select id="invStatusFilter" aria-label="Filter invoices by status" style="height:34px;border-radius:6px;">' +
+      statusOptions.map((o) => '<option value="' + esc(o.id) + '"' + (o.id === status ? ' selected' : '') + '>' + esc(o.label) + '</option>').join('') +
+    '</select></label>' +
+    (hasActiveFilter ? '<button type="button" class="pd-outline-btn" id="invClearFilters">Clear</button>' : '');
+  const moreHtml =
+    '<div class="ios-popover ios-inv-new">' +
+      '<button type="button" class="pd-outline-icon-btn" data-invoice-more aria-haspopup="menu" aria-expanded="false" aria-label="More actions">⋯</button>' +
+      '<div class="ios-popover-menu" data-invoice-more-menu hidden>' +
+        '<button type="button" data-jump="import_invoices">Import</button>' +
+        '<button type="button" data-ios-export="invoices">Export</button>' +
+        '<button type="button" data-advances="invoice">Customer advances</button>' +
+        '<button type="button" data-jump="statements">Send statements</button>' +
+        '<button type="button" data-jump="invoice_reminders">Invoice reminders</button>' +
       '</div>' +
     '</div>';
-  const filtersRowHtml = '';
 
   if (status !== "repeating" && __jbInvSort.key) rows = iosInvSortRows(rows, __jbInvSort, today);
   const allChecked = rows.length > 0 && rows.every((d) => __jbInvSelected.has(d.number));
@@ -749,12 +747,12 @@ async function renderInvoicesSales(client) {
     body = '<div class="hs-table-wrap">' + iosEmpty(
       "There are no items to display",
       status === "all" ? "Create a new invoice to get paid for your work." : "Nothing in this status right now.",
-      '<button type="button" class="btn primary" data-jump="new_invoice">+ New</button>'
+      '<button type="button" class="btn primary" data-jump="new_invoice">+ Invoice</button>'
     ) + '</div>';
   } else {
     body = '<div class="hs-table-wrap"><table><thead><tr>' +
       '<th class="hs-chk-col"><input type="checkbox" class="hs-chk" id="invSelectAll" aria-label="Select all invoices"' + (allChecked ? ' checked' : '') + '></th>' +
-      iosInvSortHead() + '<th></th></tr></thead><tbody>' +
+      iosInvSortHead() + '<th class="crm-act-col"></th></tr></thead><tbody>' +
       rows.map((d) => {
         const overdue = d.status === "issued" && Number(d.outstanding) > 0 && d.due_date && d.due_date < today;
         const st = overdue ? "Overdue" : (d.status === "issued" && Number(d.outstanding) <= 0 ? "Paid" : d.status);
@@ -772,32 +770,37 @@ async function renderInvoicesSales(client) {
           '<td class="hs-acts-col">' + acts + '</td></tr>';
       }).join("") + '</tbody></table></div>';
   }
-  const headHtml =
-    '<div class="hs-head">' +
-      '<h1>Invoices</h1>' +
-      '<div class="hs-head-actions">' +
-        '<div class="ios-popover ios-inv-new">' +
-          '<button type="button" class="hs-circle-btn" data-invoice-more aria-haspopup="menu" aria-expanded="false" aria-label="More actions">⋮</button>' +
-          '<div class="ios-popover-menu" data-invoice-more-menu hidden>' +
-            '<button type="button" data-jump="import_invoices">Import</button>' +
-            '<button type="button" data-ios-export="invoices">Export</button>' +
-            '<button type="button" data-advances="invoice">Customer advances</button>' +
-            '<button type="button" data-jump="statements">Send statements</button>' +
-            '<button type="button" data-jump="invoice_reminders">Invoice reminders</button>' +
-          '</div>' +
-        '</div>' +
-        '<button type="button" class="btn primary" data-jump="new_invoice">+ New</button>' +
-      '</div>' +
-    '</div>';
 
   document.getElementById("main").innerHTML = '<div class="ios-sales">' +
-    '<div class="hs-page">' +
-      headHtml +
-      invoiceSectionTabs("invoices") +
-      toolbarHtml +
-      filtersRowHtml +
-      body +
-    '</div></div>';
+    window.jbPdShell.render({
+      parent: "Sales",
+      parentJump: "invoices",
+      title: "Invoices",
+      searchId: "invSearch",
+      searchPlaceholder: "Search Invoices",
+      searchValue: __jbInvSearch || "",
+      splitBtn: {
+        label: "+ Invoice",
+        attrs: 'data-jump="new_invoice"',
+        menuItems: [
+          { label: "New invoice", attrs: 'data-jump="new_invoice"' },
+          { label: "New repeating invoice", attrs: 'data-jump="new_repeating_invoice"' },
+          { label: "New credit note", attrs: 'data-jump="new_credit_note"' },
+          { label: "New quote", attrs: 'data-jump="new_quote"' },
+        ],
+      },
+      navButtons: [
+        { label: "Invoices", jump: "invoices", active: true },
+        { label: "Repeating invoices", jump: "repeating_invoices" },
+        { label: "Credit notes", jump: "credit_notes_sales" },
+      ],
+      countText: rows.length + (rows.length === 1 ? " invoice" : " invoices"),
+      refreshId: "invRefreshBtn",
+      filterHtml,
+      moreHtml,
+      bodyHtml: body,
+    }) + '</div>';
+  window.jbPdShell.wire(() => render());
 
   document.querySelectorAll("#main [data-inv-sort]").forEach((b) => {
     b.addEventListener("click", () => {
@@ -881,3 +884,239 @@ async function jbPopulateDocTax(root, kind) {
     return settings;
   } catch (e) { console.warn("jbPopulateDocTax", e); }
 }
+
+// Global sliding bulk selection bar for all Accounting .hs-table-wrap checkbox tables
+(function initAccountingTableSelectionBar() {
+  if (window.__jbAccSelBarInit) return;
+  window.__jbAccSelBarInit = true;
+
+  function syncWrapSelection(wrap) {
+    if (!wrap) return;
+    const headChk = wrap.querySelector("thead .hs-chk");
+    const rowChks = [...wrap.querySelectorAll("tbody .hs-chk")];
+    const checked = rowChks.filter((c) => c.checked);
+    const n = checked.length;
+    if (headChk) {
+      headChk.checked = rowChks.length > 0 && n === rowChks.length;
+      headChk.indeterminate = n > 0 && n < rowChks.length;
+    }
+    let bar = wrap.previousElementSibling;
+    if (!bar || !bar.classList.contains("jb-acc-sel-bar")) {
+      if (n === 0) return;
+      bar = document.createElement("div");
+      bar.className = "crm-selection-bar jb-acc-sel-bar";
+      bar.setAttribute("aria-hidden", "true");
+      bar.innerHTML =
+        '<span class="crm-sel-count" data-acc-sel-count></span>' +
+        '<button type="button" class="crm-sel-btn" data-acc-sel-export>' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>' +
+        "<span>Export selected CSV</span></button>" +
+        '<button type="button" class="crm-sel-close" data-acc-sel-clear title="Clear selection" aria-label="Clear selection">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>';
+      wrap.parentNode?.insertBefore(bar, wrap);
+      bar.querySelector("[data-acc-sel-clear]")?.addEventListener("click", () => {
+        wrap.querySelectorAll(".hs-chk").forEach((c) => {
+          if (c.checked) {
+            c.checked = false;
+            c.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        });
+        syncWrapSelection(wrap);
+      });
+      bar.querySelector("[data-acc-sel-export]")?.addEventListener("click", () => {
+        const table = wrap.querySelector("table");
+        if (!table) return;
+        const headers = [...table.querySelectorAll("thead th")].slice(1).map((th) => th.textContent.replace(/[▲▼↕]/g, "").trim()).filter((h, i, arr) => i < arr.length - 1 || h);
+        const selRows = [...table.querySelectorAll("tbody tr")].filter((tr) => tr.querySelector(".hs-chk")?.checked);
+        const csvCell = (v) => {
+          const s = String(v ?? "").replace(/\s+/g, " ").trim();
+          return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+        };
+        const lines = [headers.map(csvCell).join(",")].concat(
+          selRows.map((tr) => [...tr.querySelectorAll("td")].slice(1, 1 + headers.length).map((td) => csvCell(td.textContent)).join(","))
+        );
+        const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "selected-records.csv";
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 300);
+      });
+      requestAnimationFrame(() => {
+        bar.classList.add("is-open");
+        bar.setAttribute("aria-hidden", "false");
+      });
+    } else {
+      bar.classList.toggle("is-open", n > 0);
+      bar.setAttribute("aria-hidden", String(n === 0));
+    }
+    const cnt = bar.querySelector("[data-acc-sel-count]");
+    if (cnt && n > 0) cnt.textContent = n + (n === 1 ? " item selected" : " items selected");
+  }
+
+  document.addEventListener("change", (ev) => {
+    const chk = ev.target.closest(".hs-table-wrap .hs-chk");
+    if (!chk) return;
+    const wrap = chk.closest(".hs-table-wrap");
+    if (!wrap) return;
+    if (chk.closest("thead")) {
+      const on = chk.checked;
+      wrap.querySelectorAll("tbody .hs-chk").forEach((c) => { c.checked = on; });
+    }
+    setTimeout(() => syncWrapSelection(wrap), 0);
+  });
+})();
+
+// Shared Pipedrive-style Page Shell Component (Top Nav + Action Bar + Condition Bar + Table Area)
+window.jbPdShell = (function () {
+  const escHtml = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  function render(opts = {}) {
+    const {
+      parent = "",
+      parentJump = "",
+      title = "",
+      searchId = "",
+      searchPlaceholder = "Search",
+      searchValue = "",
+      splitBtn = null, // { label, attrs, menuItems: [{ label, attrs }] }
+      navButtons = [], // [{ label, jump, active }]
+      countText = "",
+      refreshId = "",
+      filterHtml = "",
+      moreHtml = "",
+      condBarHtml = "",
+      bodyHtml = "",
+    } = opts;
+
+    const isRailCollapsed = () => !!document.getElementById("topbar")?.classList.contains("rail-collapsed");
+    const railToggleSvg = (collapsed) =>
+      '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      (collapsed ? '<path d="M4 8l4 4-4 4"/>' : '<path d="M8 8l-4 4 4 4"/>') +
+      '<line x1="11" y1="6" x2="21" y2="6"/><line x1="13" y1="12" x2="21" y2="12"/><line x1="11" y1="18" x2="21" y2="18"/>' +
+      "</svg>";
+    const collapsed = isRailCollapsed();
+
+    const topNav =
+      '<div class="pd-topbar">' +
+        '<div class="pd-crumb">' +
+          '<button type="button" class="pd-rail-toggle" data-pd-rail-toggle aria-label="' + (collapsed ? "Expand navigation" : "Collapse navigation") + '" title="' + (collapsed ? "Expand navigation" : "Collapse navigation") + '">' + railToggleSvg(collapsed) + "</button>" +
+          (parent
+            ? (parentJump
+                ? '<button type="button" class="pd-crumb-parent" data-jump="' + escHtml(parentJump) + '">' + escHtml(parent) + "</button>"
+                : '<span class="pd-crumb-parent">' + escHtml(parent) + "</span>") +
+              '<span class="pd-crumb-sep">/</span>'
+            : "") +
+          '<span class="pd-crumb-cur">' + escHtml(title) + "</span>" +
+        "</div>" +
+        (searchId
+          ? '<div class="pd-topbar-center"><label class="pd-global-search">' +
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
+            '<input type="search" id="' + escHtml(searchId) + '" aria-label="' + escHtml(searchPlaceholder) + '" placeholder="' + escHtml(searchPlaceholder) + '" autocomplete="off" value="' + escHtml(searchValue) + '">' +
+            "</label></div>"
+          : "") +
+      "</div>";
+
+    let splitHtml = "";
+    if (splitBtn) {
+      const hasMenu = Array.isArray(splitBtn.menuItems) && splitBtn.menuItems.length > 0;
+      splitHtml =
+        '<div class="ios-popover pd-split-btn">' +
+          '<button type="button" class="pd-split-main"' + (hasMenu ? "" : ' style="border-radius:6px;"') + " " + (splitBtn.attrs || "") + ">" + escHtml(splitBtn.label) + "</button>" +
+          (hasMenu
+            ? '<button type="button" class="pd-split-caret" data-pd-split-caret aria-haspopup="menu" aria-expanded="false" aria-label="More create options">▾</button>' +
+              '<div class="ios-popover-menu" data-pd-split-menu role="menu" hidden style="left:0;right:auto;top:calc(100% + 4px);">' +
+              splitBtn.menuItems.map((m) => '<button type="button" role="menuitem" ' + (m.attrs || "") + ">" + escHtml(m.label) + "</button>").join("") +
+              "</div>"
+            : "") +
+        "</div>";
+    }
+
+    const useTabRow = navButtons.length >= 2;
+    const navHtml = !useTabRow
+      ? navButtons.map((b) =>
+          '<button type="button" class="pd-outline-btn' + (b.active ? " active" : "") + '" data-jump="' + escHtml(b.jump) + '"' + (b.active ? ' aria-current="page"' : "") + ">" + escHtml(b.label) + "</button>"
+        ).join("")
+      : "";
+    const navTabRowHtml = useTabRow
+      ? '<nav class="hs-seg-tabs" aria-label="Section tabs">' +
+        navButtons.map((b) =>
+          '<button type="button" class="hs-seg-tab' + (b.active ? " active" : "") + '" data-jump="' + escHtml(b.jump) + '"' + (b.active ? ' aria-current="page"' : "") + ">" + escHtml(b.label) + "</button>"
+        ).join("") +
+        "</nav>"
+      : "";
+
+    const countHtml = countText
+      ? '<span class="pd-count-chip">' +
+        (refreshId
+          ? '<button type="button" class="pd-refresh-btn" id="' + escHtml(refreshId) + '" data-pd-refresh title="Refresh" aria-label="Refresh">' +
+            '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>'
+          : "") +
+        "<span>" + escHtml(countText) + "</span></span>"
+      : "";
+
+    const hasActionBar = Boolean(splitHtml || navHtml || countHtml || filterHtml || moreHtml);
+    const actionBar = hasActionBar
+      ? '<div class="pd-actionbar">' +
+          '<div class="pd-actionbar-left">' + splitHtml + navHtml + "</div>" +
+          '<div class="pd-actionbar-right">' + countHtml + filterHtml + moreHtml + "</div>" +
+        "</div>"
+      : "";
+
+    const condInner = [navTabRowHtml, condBarHtml].filter(Boolean).join("");
+    const condBar = condInner ? '<div class="pd-condbar">' + condInner + "</div>" : "";
+
+    return '<div class="pd-page">' + topNav + actionBar + condBar + '<div class="pd-table-area">' + bodyHtml + "</div></div>";
+  }
+
+  function wire(onRefresh) {
+    document.querySelectorAll("#main [data-pd-split-caret]").forEach((caret) => {
+      const menu = caret.parentElement?.querySelector("[data-pd-split-menu]");
+      caret.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (!menu) return;
+        menu.hidden = !menu.hidden;
+        caret.setAttribute("aria-expanded", String(!menu.hidden));
+      });
+      menu?.addEventListener("click", () => {
+        menu.hidden = true;
+        caret.setAttribute("aria-expanded", "false");
+      });
+    });
+    if (typeof onRefresh === "function") {
+      document.querySelectorAll("#main [data-pd-refresh]").forEach((btn) => {
+        btn.addEventListener("click", () => onRefresh());
+      });
+    }
+    if (!window.__jbPdSplitOutside) {
+      window.__jbPdSplitOutside = true;
+      document.addEventListener("click", (ev) => {
+        if (ev.target.closest("[data-pd-split-menu], [data-pd-split-caret]")) return;
+        document.querySelectorAll("[data-pd-split-menu]").forEach((m) => { m.hidden = true; });
+        document.querySelectorAll("[data-pd-split-caret]").forEach((b) => { b.setAttribute("aria-expanded", "false"); });
+      });
+    }
+  }
+
+  if (!window.__jbPdRailToggleBound) {
+    window.__jbPdRailToggleBound = true;
+    document.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-pd-rail-toggle]");
+      if (!btn) return;
+      document.getElementById("railWidthToggle")?.click();
+      const nowCollapsed = !!document.getElementById("topbar")?.classList.contains("rail-collapsed");
+      document.querySelectorAll("[data-pd-rail-toggle]").forEach((b) => {
+        b.setAttribute("aria-label", nowCollapsed ? "Expand navigation" : "Collapse navigation");
+        b.setAttribute("title", nowCollapsed ? "Expand navigation" : "Collapse navigation");
+        b.innerHTML =
+          '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          (nowCollapsed ? '<path d="M4 8l4 4-4 4"/>' : '<path d="M8 8l-4 4 4 4"/>') +
+          '<line x1="11" y1="6" x2="21" y2="6"/><line x1="13" y1="12" x2="21" y2="12"/><line x1="11" y1="18" x2="21" y2="18"/>' +
+          "</svg>";
+      });
+    });
+  }
+
+  return { render, wire };
+})();

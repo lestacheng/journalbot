@@ -20,6 +20,15 @@
 
   function shell(title, actionsHtml, bodyHtml) {
     if (typeof window.jbAcctEnsureStyles === "function") window.jbAcctEnsureStyles();
+    if (window.jbPdShell) {
+      return `<div class="ios-sales ios-accounting">${window.jbPdShell.render({
+        parent: L("檔案", "Files"),
+        parentJump: "files",
+        title,
+        filterHtml: actionsHtml || "",
+        bodyHtml,
+      })}</div>`;
+    }
     return `<div class="ios-sales ios-accounting">
       <nav class="ios-crumb" aria-label="Breadcrumb"><button type="button" data-jump="files">${h(L("檔案", "Files"))}</button><span class="sep">›</span><span>${h(title)}</span></nav>
       <div class="ios-title-row">
@@ -66,22 +75,18 @@
       const cur = rulesRes.currency || "HKD";
 
       const draw = () => {
-        const actions = `<button type="button" class="btn" id="awOpenReviewsBtn">${h(L("所有檔案", "All files"))}</button>`;
         const body = `
-          <div class="ios-actions ios-inv-actions" role="tablist">
-            <button type="button" class="btn ${activeSubTab === "register" ? "primary" : ""}" data-aw-tab="register">${h(L("文件登記冊", "Doc register"))} (${docs.length})</button>
-            <button type="button" class="btn ${activeSubTab === "exceptions" ? "primary" : ""}" data-aw-tab="exceptions">${h(L("客戶查詢及異常清單", "Client Query List"))} (${queryItems.length})</button>
-            <button type="button" class="btn ${activeSubTab === "batch" ? "primary" : ""}" data-aw-tab="batch">${h(L("批量 AI 佇列", "Batch AI Queue"))} (${unanalysed.length})</button>
-            <button type="button" class="btn ${activeSubTab === "rules" ? "primary" : ""}" data-aw-tab="rules">${h(L("審計規則", "Audit Rules"))}</button>
-          </div>
+          <nav class="hs-seg-tabs" role="tablist" style="margin:0 0 12px;">
+            <button type="button" class="hs-seg-tab${activeSubTab === "register" ? " active" : ""}" data-aw-tab="register">${h(L("文件登記冊", "Doc register"))} (${docs.length})</button>
+            <button type="button" class="hs-seg-tab${activeSubTab === "exceptions" ? " active" : ""}" data-aw-tab="exceptions">${h(L("客戶查詢及異常清單", "Client Query List"))} (${queryItems.length})</button>
+            <button type="button" class="hs-seg-tab${activeSubTab === "batch" ? " active" : ""}" data-aw-tab="batch">${h(L("批量 AI 佇列", "Batch AI Queue"))} (${unanalysed.length})</button>
+            <button type="button" class="hs-seg-tab${activeSubTab === "rules" ? " active" : ""}" data-aw-tab="rules">${h(L("審計規則", "Audit Rules"))}</button>
+          </nav>
 
           <div id="awBody"></div>
         `;
-        main.innerHTML = shell(pageTitle, actions, body);
+        main.innerHTML = shell(pageTitle, "", body);
 
-        main.querySelector("#awOpenReviewsBtn").onclick = () => {
-          if (typeof openDocumentReviews === "function") openDocumentReviews();
-        };
         main.querySelectorAll("[data-aw-tab]").forEach((btn) => {
           btn.onclick = () => { activeSubTab = btn.dataset.awTab; draw(); };
         });

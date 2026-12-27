@@ -99,7 +99,11 @@ document.querySelectorAll('[placeholder]').forEach(function(el){var v=el.getAttr
 function layout({ title, body, wide }) {
   return "<!doctype html>\n<html lang=\"zh-Hant\"><head><meta charset=\"utf-8\"/>" +
     "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>" +
-    "<title>" + escapeHtml(title) + "</title><style>" + STYLE + "</style></head>" +
+    "<title>" + escapeHtml(title) + "</title><style>" + STYLE +
+    ".gw-banner{display:flex;align-items:center;justify-content:space-between;gap:12px}" +
+    ".gw-banner-close{border:0!important;background:transparent!important;color:inherit!important;padding:2px 6px!important;min-height:0!important;font-size:14px;line-height:1;opacity:.65;cursor:pointer;border-radius:6px!important;flex:0 0 auto}" +
+    ".gw-banner-close:hover{opacity:1;background:rgba(0,0,0,.06)!important}" +
+    "</style></head>" +
     "<body><div class=\"wrap" + (wide ? " wide" : "") + "\">" + body + "</div>" + AUTH_HK_SCRIPT + "</body></html>";
 }
 
@@ -229,8 +233,9 @@ export function loginPage({ error, next, site = {} } = {}) {
 }
 
 export function changePasswordPage({ error, ok, forced } = {}) {
-  const err = error ? "<div class=\"error\" role=\"alert\">" + escapeHtml(error) + "</div>" : "";
-  const good = ok ? "<div class=\"ok\">" + escapeHtml(ok) + "</div>" : "";
+  const closeBannerBtn = "<button type=\"button\" class=\"gw-banner-close\" aria-label=\"Dismiss\" onclick=\"this.parentElement.remove()\">✕</button>";
+  const err = error ? "<div class=\"error gw-banner\" role=\"alert\"><span>" + escapeHtml(error) + "</span>" + closeBannerBtn + "</div>" : "";
+  const good = ok ? "<div class=\"ok gw-banner\"><span>" + escapeHtml(ok) + "</span>" + closeBannerBtn + "</div>" : "";
   const note = forced
     ? "<p class=\"sub\">Please choose a new password before you continue. This keeps the account safer.</p>"
     : "<p class=\"sub\">Change the password for your JournalBot account.</p>";
@@ -259,8 +264,9 @@ function fmtWhen(iso) {
 }
 
 export function usersPage({ user, users, error, ok } = {}) {
-  const err = error ? "<div class=\"error\" role=\"alert\">" + escapeHtml(error) + "</div>" : "";
-  const good = ok ? "<div class=\"ok\">" + escapeHtml(ok) + "</div>" : "";
+  const closeBannerBtn = "<button type=\"button\" class=\"gw-banner-close\" aria-label=\"Dismiss\" onclick=\"this.parentElement.remove()\">✕</button>";
+  const err = error ? "<div class=\"error gw-banner\" role=\"alert\"><span>" + escapeHtml(error) + "</span>" + closeBannerBtn + "</div>" : "";
+  const good = ok ? "<div class=\"ok gw-banner\"><span>" + escapeHtml(ok) + "</span>" + closeBannerBtn + "</div>" : "";
   const rows = (users || []).map((u) => {
     const rolePill = u.role === "admin" ? "admin" : "";
     const status = u.active
@@ -311,14 +317,114 @@ export function usersPage({ user, users, error, ok } = {}) {
 
 
 export function whatsappPage({ user, state, error, ok } = {}) {
-  const err = error ? "<div class=\"error\" role=\"alert\">" + escapeHtml(error) + "</div>" : "";
-  const good = ok ? "<div class=\"ok\">" + escapeHtml(ok) + "</div>" : "";
+  const closeBannerBtn = "<button type=\"button\" class=\"gw-banner-close\" aria-label=\"Dismiss\" onclick=\"this.parentElement.remove()\">✕</button>";
+  const err = error ? "<div class=\"error gw-banner\" role=\"alert\"><span>" + escapeHtml(error) + "</span>" + closeBannerBtn + "</div>" : "";
+  const good = ok ? "<div class=\"ok gw-banner\"><span>" + escapeHtml(ok) + "</span>" + closeBannerBtn + "</div>" : "";
   const st = state || {};
-  const roleMenu = st.roleMenu || {prompt:'請選擇登入身份：',admin:'管理員',client:'客戶',namePrompt:'請問點樣稱呼你？',clientPrompt:'請問你想辦理咩事？',clientOptions:['上載文件','新申請','查詢進度','其他查詢']};
-  const roleFields = [['prompt','身份選擇提示'],['admin','管理員選項'],['client','客戶選項'],['namePrompt','詢問姓名'],['clientPrompt','客戶選單提示']].map(([name,label]) => '<label for="role-'+name+'">'+label+'</label><input id="role-'+name+'" name="'+name+'" maxlength="300" required value="'+escapeHtml(roleMenu[name])+'"/>').join('');
-  const roleForm = '<div class="card" style="margin-top:16px"><h2 style="font-size:16px;margin:16px 0">身份及客戶選單</h2><form method="post" action="/whatsapp/role-menu">'+roleFields+'<label for="clientOptions">客戶選項（每行一項，依次為上載、新申請、查詢進度、其他查詢）</label><textarea id="clientOptions" name="clientOptions" rows="4" required style="width:100%;font:inherit;border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:14px">'+escapeHtml((roleMenu.clientOptions || []).join('\n'))+'</textarea><button type="submit" style="margin-bottom:16px">儲存選單</button></form></div>';
-  const adminPasswordForm = '<div class="card" style="margin-top:16px"><h2 style="font-size:16px;margin:16px 0">管理員選單密碼</h2><p class="hint">'+(st.adminAccessConfigured ? '已設定。修改後所有人需要重新選擇身份。' : '請設定與 Gateway 密碼不同的管理員密碼。')+'</p><form method="post" action="/whatsapp/admin-password"><label for="adminMenuPassword">管理員密碼</label><input id="adminMenuPassword" name="password" type="text" autocomplete="off" minlength="12" maxlength="128" required/><button type="button" class="secondary" onclick="const a=new Uint8Array(18);crypto.getRandomValues(a);document.getElementById(&quot;adminMenuPassword&quot;).value=Array.from(a,x=>x.toString(16).padStart(2,&quot;0&quot;)).join(&quot;&quot;)">產生密碼</button> <button type="submit">儲存密碼</button><p class="hint">請私下分享，並在儲存前複製密碼。</p></form></div>';
-  const accessForm = '<div class="card" style="margin-top:16px"><h2 style="font-size:16px;margin:16px 0">WhatsApp access</h2><p class="hint">' + (st.accessConfigured ? 'A password is configured. Changing it requires all phones to verify again.' : 'Set a password before anyone can use the WhatsApp bot.') + '</p><form method="post" action="/whatsapp/access-password"><label for="gatewayPassword">Access password</label><input id="gatewayPassword" name="password" type="text" autocomplete="off" minlength="12" maxlength="128" required placeholder="At least 12 characters" /><button type="button" class="secondary" onclick="const a=new Uint8Array(18);crypto.getRandomValues(a);document.getElementById(&quot;gatewayPassword&quot;).value=Array.from(a,x=>x.toString(16).padStart(2,&quot;0&quot;)).join(&quot;&quot;)">Generate</button> <button type="submit">Save password</button><p class="hint">Share this separate password privately. Do not use a portal sign-in password. Verification lasts 12 hours.</p></form></div>';
+  const roleMenu = st.roleMenu || {prompt:'請選擇登入身份：',admin:'管理員',client:'客戶',namePrompt:'請問點樣稱呼你？',clientPrompt:'請問你想辦理咩事？',clientOptions:['上載文件','新申請','查詢進度','其他查詢','Logout']};
+  const requirePassword = st.requirePassword !== false;
+  const requireClientPassword = st.requireClientPassword !== false;
+  const allowAdminInMenu = Boolean(st.allowAdminInMenu);
+  const adminMenuEffective = requirePassword && allowAdminInMenu;
+  const roleFieldDefs = adminMenuEffective
+    ? [['prompt','身份選擇提示'],['admin','管理員選項'],['client','客戶選項'],['namePrompt','詢問姓名'],['clientPrompt','客戶選單提示']]
+    : [['namePrompt','詢問姓名'],['clientPrompt','客戶選單提示']];
+  const roleFields = roleFieldDefs.map(([name,label]) => '<label for="role-'+name+'">'+label+'</label><input id="role-'+name+'" name="'+name+'" maxlength="300" required value="'+escapeHtml(roleMenu[name])+'"/>').join('');
+  const roleFormTitle = adminMenuEffective ? '身份及客戶選單' : '客戶選單';
+  const roleClientOpts = Array.isArray(roleMenu.clientOptions) ? (roleMenu.clientOptions.length === 4 ? [...roleMenu.clientOptions, 'Logout'] : roleMenu.clientOptions) : ['上載文件','新申請','查詢進度','其他查詢','Logout'];
+  const roleForm = '<div class="card" style="margin-top:16px"><h2 style="font-size:16px;margin:16px 0">'+roleFormTitle+'</h2><form method="post" action="/whatsapp/role-menu">'+roleFields+'<label for="clientOptions">客戶選項（每行一項，依次為上載、新申請、查詢進度、其他查詢、Logout）</label><textarea id="clientOptions" name="clientOptions" rows="5" required style="width:100%;font:inherit;border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:14px">'+escapeHtml(roleClientOpts.join('\n'))+'</textarea><button type="submit" style="margin-bottom:16px">儲存選單</button></form></div>';
+  const passwordPolicyCard =
+    '<div class="card" style="margin-top:16px">' +
+      '<form method="post" action="/whatsapp/password-policy" id="pwPolicyForm">' +
+        '<label style="display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;font-weight:600">' +
+          '<input type="checkbox" id="reqPwChk" name="requirePassword" value="1" style="width:auto"' + (requirePassword ? ' checked' : '') + ' onchange="jbSyncPwPolicy(this.form)" />' +
+          '<span>Required password</span>' +
+        '</label>' +
+        '<div id="pwRolesWrap" style="margin:10px 0 0 24px;display:flex;flex-direction:column;gap:8px"' + (requirePassword ? '' : ' hidden') + '>' +
+          '<label style="display:flex;align-items:center;gap:8px;margin:0;cursor:pointer">' +
+            '<input type="checkbox" id="reqClientPwChk" name="requireClientPassword" value="1" style="width:auto"' + (requireClientPassword ? ' checked' : '') + ' onchange="jbSyncPwPolicy(this.form)" />' +
+            '<span>Client</span>' +
+          '</label>' +
+          '<label style="display:flex;align-items:center;gap:8px;margin:0;cursor:pointer">' +
+            '<input type="checkbox" id="reqAdminPwChk" name="allowAdminInMenu" value="1" style="width:auto"' + (allowAdminInMenu ? ' checked' : '') + ' onchange="jbSyncPwPolicy(this.form)" />' +
+            '<span>Admin</span>' +
+          '</label>' +
+        '</div>' +
+      '</form>' +
+      '<script>function jbSyncPwPolicy(f){var req=document.getElementById("reqPwChk").checked;var cl=document.getElementById("reqClientPwChk").checked;var ad=document.getElementById("reqAdminPwChk").checked;var rw=document.getElementById("pwRolesWrap");if(rw)rw.hidden=!req;var cc=document.getElementById("clientPasswordCard");if(cc)cc.hidden=!(req&&cl);var ac=document.getElementById("adminPasswordCard");if(ac)ac.hidden=!(req&&ad);f.submit();}</script>' +
+    '</div>';
+  const adminPasswordForm = '<div class="card" id="adminPasswordCard" style="margin-top:16px"' + (adminMenuEffective ? '' : ' hidden') + '><h2 style="font-size:16px;margin:16px 0">管理員選單密碼</h2><p class="hint">'+(st.adminAccessConfigured ? '已設定。修改後所有人需要重新選擇身份。' : '請設定與客戶密碼不同的管理員密碼。')+'</p><form method="post" action="/whatsapp/admin-password"><label for="adminMenuPassword">管理員密碼</label><input id="adminMenuPassword" name="password" type="text" autocomplete="off" minlength="12" maxlength="128" required/><button type="button" class="secondary" onclick="const a=new Uint8Array(18);crypto.getRandomValues(a);document.getElementById(&quot;adminMenuPassword&quot;).value=Array.from(a,x=>x.toString(16).padStart(2,&quot;0&quot;)).join(&quot;&quot;)">產生密碼</button> <button type="submit">儲存密碼</button><p class="hint">請私下分享，並在儲存前複製密碼。</p></form></div>';
+  const accessForm = '<div class="card" id="clientPasswordCard" style="margin-top:16px"' + (requirePassword && requireClientPassword ? '' : ' hidden') + '><h2 style="font-size:16px;margin:16px 0">Client access password</h2><p class="hint">' + (st.accessConfigured ? 'A client password is configured. Changing it requires all client phones to verify again.' : 'Set a password before clients can use the WhatsApp bot.') + '</p><form method="post" action="/whatsapp/access-password"><label for="gatewayPassword">Client password</label><input id="gatewayPassword" name="password" type="text" autocomplete="off" minlength="12" maxlength="128" required placeholder="At least 12 characters" /><button type="button" class="secondary" onclick="const a=new Uint8Array(18);crypto.getRandomValues(a);document.getElementById(&quot;gatewayPassword&quot;).value=Array.from(a,x=>x.toString(16).padStart(2,&quot;0&quot;)).join(&quot;&quot;)">Generate</button> <button type="submit">Save password</button><p class="hint">Share this client password privately. Do not use a portal sign-in password. Verification lasts 12 hours.</p></form></div>';
+  const aiCfg = st.aiConfig || { botId: "", enableClientAi: false };
+  const aiBots = Array.isArray(st.aiBots) ? st.aiBots : [];
+  const aiInstances = Array.isArray(st.aiInstances) ? st.aiInstances : [];
+  const activeBot = aiBots.find((b) => b.id === aiCfg.botId) || aiBots[0] || null;
+  const curInstanceId = activeBot?.instanceId || aiInstances.find((x) => x.state === "available")?.instanceId || aiInstances[0]?.instanceId || "";
+  const curModelId = activeBot?.model || "";
+  const botOptionsHtml =
+    '<option value="">Auto (first available bot)</option>' +
+    aiBots.map((b) => {
+      const meta = [b.instanceId, b.model].filter(Boolean).join(" · ");
+      const lbl = meta ? `${b.name} (${meta})` : b.name;
+      return '<option value="' + escapeHtml(b.id) + '"' + (aiCfg.botId === b.id ? ' selected' : '') + '>' + escapeHtml(lbl) + '</option>';
+    }).join('');
+  const sortedInstances = [...aiInstances].sort((a, b) => {
+    const score = (x) => (x.state === "available" && x.authenticated ? 3 : x.state === "available" ? 2 : 1);
+    return score(b) - score(a);
+  });
+  const providerOptionsHtml = sortedInstances.map((inst) => {
+    const tag = inst.state === "available"
+      ? (inst.authenticated ? " ✓" : " (sign-in needed)")
+      : " (unavailable)";
+    return '<option value="' + escapeHtml(inst.instanceId) + '"' + (inst.instanceId === curInstanceId ? ' selected' : '') + '>' + escapeHtml(inst.displayName + tag) + '</option>';
+  }).join('');
+  const curInstObj = sortedInstances.find((x) => x.instanceId === curInstanceId) || sortedInstances[0] || null;
+  const curModels = curInstObj?.models || [];
+  const hasCurModel = curModels.some((m) => m.id === curModelId);
+  const modelOptionsHtml =
+    (curModelId && !hasCurModel ? '<option value="' + escapeHtml(curModelId) + '" selected>' + escapeHtml(curModelId) + '</option>' : '') +
+    curModels.map((m) => '<option value="' + escapeHtml(m.id) + '"' + (m.id === curModelId ? ' selected' : '') + '>' + escapeHtml(m.label || m.id) + '</option>').join('');
+  const instancesJson = JSON.stringify(
+    Object.fromEntries(sortedInstances.map((x) => [x.instanceId, x.models || []]))
+  ).replace(/</g, "\\u003c");
+  const botsJson = JSON.stringify(
+    Object.fromEntries(aiBots.map((b) => [b.id, { instanceId: b.instanceId || "", model: b.model || "" }]))
+  ).replace(/</g, "\\u003c");
+  const activeBotSummary = activeBot
+    ? '<p class="hint" style="margin:0 0 12px">Active: <strong>' + escapeHtml(activeBot.name) + '</strong>' +
+      (activeBot.instanceId ? ' · Provider: <strong>' + escapeHtml(activeBot.instanceId) + '</strong>' : '') +
+      (activeBot.model ? ' · Model: <strong>' + escapeHtml(activeBot.model) + '</strong>' : '') + '</p>'
+    : '<p class="hint" style="margin:0 0 12px">No OpenMausBot bots detected yet. Open the Chat tab once to initialize a bot.</p>';
+  const aiProviderCard =
+    '<div class="card" style="margin-top:16px">' +
+      '<h2 style="font-size:16px;margin:16px 0 8px">AI Provider &amp; Model</h2>' +
+      activeBotSummary +
+      '<form method="post" action="/whatsapp/ai-config">' +
+        '<label for="waAiBot">WhatsApp AI Bot</label>' +
+        '<select id="waAiBot" name="botId">' + botOptionsHtml + '</select>' +
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px">' +
+          '<div><label for="waAiProvider">AI Provider</label><select id="waAiProvider" name="instanceId">' + providerOptionsHtml + '</select></div>' +
+          '<div><label for="waAiModel">AI Model</label><select id="waAiModel" name="model">' + modelOptionsHtml + '</select></div>' +
+        '</div>' +
+        '<label style="display:flex;align-items:center;gap:8px;margin:12px 0 14px;cursor:pointer">' +
+          '<input type="checkbox" name="enableClientAi" value="1" style="width:auto"' + (aiCfg.enableClientAi ? ' checked' : '') + ' />' +
+          '<span>Enable AI replies for Clients (answer free-form questions outside menu 1–5)</span>' +
+        '</label>' +
+        '<button type="submit" style="margin-bottom:12px">Save AI settings</button>' +
+      '</form>' +
+      '<script>(function(){' +
+        'var instMap=' + instancesJson + ';var botMap=' + botsJson + ';' +
+        'var botSel=document.getElementById("waAiBot"),provSel=document.getElementById("waAiProvider"),modSel=document.getElementById("waAiModel");' +
+        'function fillModels(instId,pick){' +
+          'if(!modSel)return;var list=instMap[instId]||[];modSel.innerHTML="";' +
+          'var seen=false;' +
+          'list.forEach(function(m){var o=document.createElement("option");o.value=m.id;o.textContent=m.label||m.id;if(m.id===pick){o.selected=true;seen=true;}modSel.appendChild(o);});' +
+          'if(pick&&!seen){var o=document.createElement("option");o.value=pick;o.textContent=pick;o.selected=true;modSel.insertBefore(o,modSel.firstChild);}' +
+        '}' +
+        'if(provSel)provSel.addEventListener("change",function(){fillModels(provSel.value,"");});' +
+        'if(botSel)botSel.addEventListener("change",function(){var b=botMap[botSel.value];if(b&&b.instanceId&&provSel){provSel.value=b.instanceId;fillModels(b.instanceId,b.model||"");}});' +
+      '})();</script>' +
+    '</div>';
   const profileForm = '<div class="card" style="margin-top:16px"><h2 style="font-size:16px;margin:16px 0">AI bot profile</h2><form method="post" action="/whatsapp/profile"><label for="botPersona">Persona and instructions</label><textarea id="botPersona" name="persona" rows="5" maxlength="8000" style="width:100%;font:inherit;border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:14px">' + escapeHtml(st.persona || '') + '</textarea><button type="submit" style="margin-bottom:16px">Save profile</button></form></div>';
   const greeting = st.greeting || {trigger:'off', message:'Welcome to JournalBot! How can I help?', options:['Sales invoices','Bills and expenses','Financial reports','Ask another question']};
   const greetingForm = '<div class="card" style="margin-top:16px"><h2 style="font-size:16px;margin:16px 0">Welcome and menu</h2><form method="post" action="/whatsapp/greeting">' +
@@ -351,14 +457,22 @@ export function whatsappPage({ user, state, error, ok } = {}) {
       ? "<p class=\"hint\">QR code will appear here when WhatsApp is ready. This page refreshes every few seconds.</p>"
       : "");
 
+  const unlinkBtn = (st.status === "linked" || st.linkedNumberDisplay)
+    ? "<form method=\"post\" action=\"/whatsapp/unlink\" onsubmit=\"return confirm('Unlink this WhatsApp number? You will need to scan a new QR code to reconnect.');\"><button type=\"submit\" class=\"danger\">Unlink</button></form>"
+    : "";
+
+  const pairRefreshForm = "<form method=\"post\" action=\"/whatsapp/pairing/new\"><button type=\"submit\" class=\"secondary\">Refresh</button></form>";
+
   const pairBlock = st.pairingCode
     ? "<div class=\"card\" style=\"margin-top:16px;background:#f8faf9\">" +
-      "<h2 style=\"margin:0 0 8px;font-size:16px\">Link your own phone</h2>" +
+      "<div class=\"top\" style=\"margin-bottom:8px\"><h2 style=\"margin:0;font-size:16px\">Link your own phone</h2>" + pairRefreshForm + "</div>" +
       "<p>From <strong>your</strong> phone (not the spare), send this one-time code as a WhatsApp message to the spare number:</p>" +
       "<p style=\"font-size:28px;letter-spacing:0.08em;font-weight:700;margin:12px 0;color:var(--accent)\">" + escapeHtml(st.pairingCode) + "</p>" +
       "<p class=\"hint\">The first phone that sends that exact code is allowed to talk to JournalBot. Everyone else is ignored.</p>" +
       "</div>"
-    : "<div class=\"card\" style=\"margin-top:16px\"><p class=\"hint\">A phone is already allowed. Generate a new code only if you want to add another phone.</p></div>";
+    : "<div class=\"card\" style=\"margin-top:16px\">" +
+      "<div class=\"top\" style=\"margin-bottom:8px\"><h2 style=\"margin:0;font-size:16px\">Link your own phone</h2>" + pairRefreshForm + "</div>" +
+      "<p class=\"hint\">A phone is already allowed. Click Refresh only if you want a new code to add another phone.</p></div>";
 
   const rows = (st.allowlist || []).map((a) => {
     const phone = typeof a === "string" ? a : a.phone;
@@ -373,7 +487,118 @@ export function whatsappPage({ user, state, error, ok } = {}) {
     ? "<meta http-equiv=\"refresh\" content=\"4\" />"
     : "";
 
+  const cw = st.chatwoot || {};
+  const cwWebhookUrl = "http://journalbot/chatwoot-webhook?secret=" + encodeURIComponent(cw.webhookSecret || "");
+  const handoffRows = (st.humanHandoffPhones || []).map((item) =>
+    "<tr><td>" + escapeHtml(item.display || item.phone) + "</td>" +
+    "<td style=\"text-align:right\"><form method=\"post\" action=\"/whatsapp/chatwoot/resume-ai\">" +
+    "<input type=\"hidden\" name=\"phone\" value=\"" + escapeHtml(item.phone) + "\" />" +
+    "<button type=\"submit\" class=\"secondary\">Resume AI</button></form></td></tr>"
+  ).join("");
+  const chatwootCard =
+    "<div class=\"card\" style=\"margin-top:16px\">" +
+    "<div class=\"top\" style=\"margin-bottom:8px\"><h2 style=\"margin:0;font-size:16px\">Chatwoot Inbox (WhatsApp Bridge)</h2>" +
+    "<a class=\"btn secondary\" href=\"http://localhost:3000\" target=\"_blank\" rel=\"noopener\">Open Chatwoot ↗</a></div>" +
+    "<p class=\"hint\">Syncs your Baileys WhatsApp bridge two-way with Chatwoot API Channel (no Meta Business Account needed). When an agent replies in Chatwoot, AI pauses automatically until the conversation is resolved or you click Resume AI.</p>" +
+    "<form method=\"post\" action=\"/whatsapp/chatwoot\">" +
+    "<label style=\"display:flex;align-items:center;gap:8px;margin-bottom:12px\"><input type=\"checkbox\" name=\"enabled\" value=\"1\" style=\"width:auto\"" + (cw.enabled ? " checked" : "") + " /> Enable Chatwoot two-way sync</label>" +
+    "<label for=\"cwUrl\">Chatwoot internal URL</label>" +
+    "<input id=\"cwUrl\" name=\"url\" type=\"text\" value=\"" + escapeHtml(cw.url || "http://chatwoot:3000") + "\" placeholder=\"http://chatwoot:3000\" />" +
+    "<div style=\"display:grid;grid-template-columns:1fr 1fr;gap:10px\">" +
+    "<div><label for=\"cwAccount\">Account ID</label><input id=\"cwAccount\" name=\"accountId\" type=\"text\" value=\"" + escapeHtml(cw.accountId || "1") + "\" /></div>" +
+    "<div><label for=\"cwInbox\">API Inbox ID</label><input id=\"cwInbox\" name=\"inboxId\" type=\"text\" value=\"" + escapeHtml(cw.inboxId || "") + "\" placeholder=\"e.g. 1\" /></div>" +
+    "</div>" +
+    "<label for=\"cwToken\">API Access Token" + (cw.apiTokenConfigured ? " (configured — leave blank to keep)" : "") + "</label>" +
+    "<input id=\"cwToken\" name=\"apiToken\" type=\"password\" autocomplete=\"off\" placeholder=\"" + (cw.apiTokenConfigured ? "••••••••" : "Paste from Chatwoot Profile → Access Token") + "\" />" +
+    "<label style=\"display:flex;align-items:center;gap:8px;margin:10px 0 14px\"><input type=\"checkbox\" name=\"pauseAiOnHumanReply\" value=\"1\" style=\"width:auto\"" + (cw.pauseAiOnHumanReply !== false ? " checked" : "") + " /> Pause AI when a human agent replies in Chatwoot</label>" +
+    "<button type=\"submit\" style=\"margin-bottom:12px\">Save Chatwoot settings</button>" +
+    "</form>" +
+    "<div style=\"margin-top:8px\"><label>Chatwoot API Inbox Webhook URL (paste into Chatwoot → Settings → Inboxes → API Inbox → Webhook URL)</label>" +
+    "<div style=\"display:flex;gap:8px;align-items:center\"><input type=\"text\" readonly value=\"" + escapeHtml(cwWebhookUrl) + "\" style=\"flex:1;font-family:ui-monospace,monospace;font-size:12px\" onclick=\"this.select()\" />" +
+    "<button type=\"button\" class=\"secondary\" onclick=\"navigator.clipboard?.writeText('" + escapeHtml(cwWebhookUrl) + "')\">Copy</button></div></div>" +
+    (handoffRows ? "<div style=\"margin-top:12px\"><strong>Human Handoff Active (AI Paused)</strong><table><tbody>" + handoffRows + "</tbody></table></div>" : "") +
+    "</div>";
+
+  const gwTabsStyle =
+    "<style>" +
+    ".gw-seg-tabs{display:inline-flex;align-items:center;gap:4px;width:fit-content;max-width:100%;padding:4px;margin:0 0 14px;border-radius:12px;background:rgba(148,163,184,.16);overflow-x:auto;scrollbar-width:none}" +
+    ".gw-seg-tabs::-webkit-scrollbar{display:none}" +
+    ".gw-seg-tab{position:relative;flex:0 0 auto;border:0;background:transparent;padding:6px 14px;border-radius:8px;font:inherit;font-size:13px;font-weight:600;color:#475569;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;transition:background-color .15s,color .15s,box-shadow .15s}" +
+    ".gw-seg-tab:hover{color:#0f172a}" +
+    ".gw-seg-tab.active{background:#ffffff;color:#0f172a;box-shadow:0 1px 3px rgba(15,23,42,.08)}" +
+    ".gw-pane[hidden]{display:none}" +
+    ".gw-tabbar-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 14px}" +
+    ".gw-tabbar-row .gw-seg-tabs{margin:0}" +
+    ".gw-cmd-link{border:0!important;background:transparent!important;color:#0b72b9!important;font:inherit;font-size:13px;font-weight:600;padding:4px 6px!important;cursor:pointer;text-decoration:none;border-radius:6px!important}" +
+    ".gw-cmd-link:hover{text-decoration:underline;background:rgba(11,114,185,.08)!important}" +
+    ".gw-cmd-card{margin:0 0 14px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px 16px}" +
+    ".gw-cmd-card[hidden]{display:none}" +
+    ".gw-cmd-card code{background:#f1f5f9;padding:2px 6px;border-radius:5px;font-size:12px;font-family:ui-monospace,monospace;color:#0f172a}" +
+    ".gw-cmd-card table{width:100%;border-collapse:collapse;margin-top:8px}" +
+    ".gw-cmd-card th,.gw-cmd-card td{text-align:left;padding:6px 8px;border-bottom:1px solid #f1f5f9;font-size:12.5px}" +
+    ".gw-cmd-card th{color:#64748b;font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.04em}" +
+    "</style>";
+
+  const gwCmdListCard =
+    "<div class=\"gw-cmd-card\" id=\"gwCmdListCard\" hidden>" +
+      "<div style=\"display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px\">" +
+        "<strong style=\"font-size:14px\">WhatsApp Command List</strong>" +
+        "<button type=\"button\" class=\"gw-banner-close\" aria-label=\"Close command list\" onclick=\"document.getElementById('gwCmdListCard').hidden=true\">✕</button>" +
+      "</div>" +
+      "<table><thead><tr><th style=\"width:170px\">Command</th><th style=\"width:110px\">Scope</th><th>Description</th></tr></thead><tbody>" +
+        "<tr><td><code>JB-XXXXXX</code></td><td>Pairing</td><td>Link a new phone to the allowed phones list</td></tr>" +
+        "<tr><td><code>menu</code> / <code>選單</code></td><td>All</td><td>Show the main menu</td></tr>" +
+        "<tr><td><code>role</code> / <code>身份</code></td><td>All</td><td>Switch role (Admin / Client) or restart onboarding</td></tr>" +
+        "<tr><td><code>logout</code> / <code>登出</code></td><td>Client</td><td>Log out and clear current session</td></tr>" +
+        "<tr><td><code>cancel</code> / <code>取消</code></td><td>All</td><td>Cancel current input or menu selection</td></tr>" +
+        "<tr><td><code>1</code> – <code>5</code></td><td>Client</td><td>1: Upload doc · 2: New application · 3: Check status · 4: Enquiry · 5: Logout</td></tr>" +
+        "<tr><td><code>client</code></td><td>Admin</td><td>List available accounting clients</td></tr>" +
+        "<tr><td><code>client 1</code></td><td>Admin</td><td>Select accounting client by ID</td></tr>" +
+        "<tr><td><code>status</code></td><td>Admin</td><td>Show currently selected accounting client</td></tr>" +
+        "<tr><td><code>help</code></td><td>Admin</td><td>Show quick command help</td></tr>" +
+        "<tr><td><code>/ai</code></td><td>Chatwoot</td><td>Send in Chatwoot (or private note) to resume AI auto-reply</td></tr>" +
+      "</tbody></table>" +
+    "</div>";
+
+  const gwTabRow =
+    "<div class=\"gw-tabbar-row\">" +
+      "<nav class=\"gw-seg-tabs\" role=\"tablist\" aria-label=\"Gateway sections\">" +
+        "<button type=\"button\" role=\"tab\" class=\"gw-seg-tab active\" data-gw-tab=\"connection\" aria-selected=\"true\">Connection</button>" +
+        "<button type=\"button\" role=\"tab\" class=\"gw-seg-tab\" data-gw-tab=\"chatwoot\" aria-selected=\"false\">Chatwoot</button>" +
+        "<button type=\"button\" role=\"tab\" class=\"gw-seg-tab\" data-gw-tab=\"access\" aria-selected=\"false\">Access &amp; Passwords</button>" +
+        "<button type=\"button\" role=\"tab\" class=\"gw-seg-tab\" data-gw-tab=\"menus\" aria-selected=\"false\">Menus &amp; AI Profile</button>" +
+      "</nav>" +
+      "<button type=\"button\" class=\"gw-cmd-link\" id=\"gwCmdListBtn\" onclick=\"var c=document.getElementById('gwCmdListCard');if(c)c.hidden=!c.hidden;\">Command list</button>" +
+    "</div>" +
+    gwCmdListCard;
+
+  const allowedCard =
+    "<div class=\"card\" style=\"margin-top:16px\">" +
+    "<div class=\"top\" style=\"margin-bottom:8px\"><h2 style=\"margin:0;font-size:16px\">Allowed phones</h2></div>" +
+    "<table><thead><tr><th>Phone</th><th></th></tr></thead><tbody>" +
+    (rows || "<tr><td colspan=2 class=\"hint\">None yet. Send the link code from your phone to the spare number.</td></tr>") +
+    "</tbody></table>" +
+    "<p class=\"hint\" style=\"margin-top:12px\">Groups are ignored. Direct messages require the Gateway access password. Approvals still need the JournalBot web page.</p>" +
+    "</div>";
+
+  const gwScript =
+    "<script>(function(){" +
+    "var tabs=document.querySelectorAll('[data-gw-tab]');" +
+    "var panes=document.querySelectorAll('[data-gw-pane]');" +
+    "function activate(id){" +
+      "var ok=false;" +
+      "tabs.forEach(function(b){var on=b.getAttribute('data-gw-tab')===id;if(on)ok=true;b.classList.toggle('active',on);b.setAttribute('aria-selected',String(on));});" +
+      "if(!ok&&tabs[0]){id=tabs[0].getAttribute('data-gw-tab');tabs[0].classList.add('active');tabs[0].setAttribute('aria-selected','true');}" +
+      "panes.forEach(function(p){p.hidden=p.getAttribute('data-gw-pane')!==id;});" +
+      "try{sessionStorage.setItem('jb_gw_tab',id);}catch(e){}" +
+    "}" +
+    "tabs.forEach(function(b){b.addEventListener('click',function(){activate(b.getAttribute('data-gw-tab'));});});" +
+    "var saved='connection';try{saved=sessionStorage.getItem('jb_gw_tab')||'connection';}catch(e){}" +
+    "activate(saved);" +
+    "})();</script>";
+
   const body =
+    gwTabsStyle +
     "<div class=\"top\"><div><h1 style=\"margin:0\">WhatsApp</h1>" +
     "<p class=\"sub\" style=\"margin:4px 0 0\">Link a spare WhatsApp number so you can message JournalBot from your phone. JournalBot stays private — nothing is opened to the public internet.</p></div>" +
     "<nav><a class=\"btn secondary\" href=\"/\">Open chat</a>" +
@@ -381,21 +606,20 @@ export function whatsappPage({ user, state, error, ok } = {}) {
     "<a class=\"btn secondary\" href=\"/users\">People</a>" +
     "<a class=\"btn secondary\" href=\"/logout\">Sign out</a></nav></div>" +
     err + good +
-    "<div class=\"card\">" +
-    "<p><span class=\"pill" + (st.status === "linked" ? " admin" : "") + "\">" + escapeHtml(statusLabel) + "</span></p>" +
-    linkedLine +
-    (st.lastError ? "<p class=\"error\" style=\"margin-top:12px\">" + escapeHtml(st.lastError) + "</p>" : "") +
-    qrBlock +
+    gwTabRow +
+    "<div class=\"gw-pane\" data-gw-pane=\"connection\">" +
+      "<div class=\"card\">" +
+      "<div class=\"top\" style=\"margin-bottom:8px\"><span class=\"pill" + (st.status === "linked" ? " admin" : "") + "\">" + escapeHtml(statusLabel) + "</span>" + unlinkBtn + "</div>" +
+      linkedLine +
+      (st.lastError ? "<p class=\"error\" style=\"margin-top:12px\">" + escapeHtml(st.lastError) + "</p>" : "") +
+      qrBlock +
+      "</div>" +
+      pairBlock + allowedCard +
     "</div>" +
-    pairBlock + accessForm + adminPasswordForm + profileForm + roleForm + greetingForm +
-    "<div class=\"card\" style=\"margin-top:16px\">" +
-    "<div class=\"top\" style=\"margin-bottom:8px\"><h2 style=\"margin:0;font-size:16px\">Allowed phones</h2>" +
-    "<form method=\"post\" action=\"/whatsapp/pairing/new\"><button type=\"submit\" class=\"secondary\">New link code</button></form></div>" +
-    "<table><thead><tr><th>Phone</th><th></th></tr></thead><tbody>" +
-    (rows || "<tr><td colspan=2 class=\"hint\">None yet. Send the link code from your phone to the spare number.</td></tr>") +
-    "</tbody></table>" +
-    "<p class=\"hint\" style=\"margin-top:12px\">Groups are ignored. Direct messages require the Gateway access password. Approvals still need the JournalBot web page.</p>" +
-    "</div>";
+    "<div class=\"gw-pane\" data-gw-pane=\"chatwoot\" hidden>" + chatwootCard + "</div>" +
+    "<div class=\"gw-pane\" data-gw-pane=\"access\" hidden>" + passwordPolicyCard + accessForm + adminPasswordForm + "</div>" +
+    "<div class=\"gw-pane\" data-gw-pane=\"menus\" hidden>" + aiProviderCard + profileForm + roleForm + greetingForm + "</div>" +
+    gwScript;
 
   // Inject refresh into layout by rebuilding with meta — layout() doesn't take head extras, so patch title path.
   const html = layout({ title: "WhatsApp · JournalBot", body, wide: true });

@@ -1,9 +1,10 @@
 // Baileys WhatsApp session + message loop. Safe to start unlinked: waits for QR.
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import http from "node:http";
 import { join } from "node:path";
 import { routeInbound, unwrapMessage } from "./router.js";
-import { formatPhoneDisplay } from "./store.js";
+import { formatPhoneDisplay, normalizePhone } from "./store.js";
+import { createChatwootBridge } from "./chatwoot.js";
 
 const WORKING_TEXT = "處理中，請稍候…";
 function booksRequest(path, { method='GET', data=null, mime='application/octet-stream' } = {}) {
@@ -31,6 +32,9 @@ export function createBridge({ store, omb, sessionDir, onState, connectFactory, 
   let stopping = false;
   let busyPhones = new Set(); // one in-flight chat per phone
   const seenMessageIds = new Set();
+  const phoneToJid = new Map();
+  let bridgeApi = null;
+  const chatwoot = createChatwootBridge({ store, getBridge: () => bridgeApi });
 
   function emit() {
     const snap = store.get();
@@ -80,8 +84,20 @@ export function createBridge({ store, omb, sessionDir, onState, connectFactory, 
     return { sock: socket, saveCreds, DisconnectReason };
   }
 
-  async function replyText(jid, text) {
+  async function replyText(jid, text, { mirror = true } = {}) {
     if (!sock || !text) return;
+    await sock.sendMessage(jid, { text: String(text).slice(0, 4000) });
+    if (mirror) {
+      const phone = normalizePhone(jid);
+      if (phone) chatwoot.mirrorAiReply(phone, text).catch(() => {});
+    }
+  }
+
+  async function sendExternalText(phone, text) {
+    const digits = normalizePhone(phone);
+    if (!digits || !text) throw new Error("Missing phone or text");
+    if (!sock) throw new Error("WhatsApp is not linked");
+    const jid = phoneToJid.get(digits) || `${digits}@s.whatsapp.net`;
     await sock.sendMessage(jid, { text: String(text).slice(0, 4000) });
   }
 
@@ -117,6 +133,15 @@ export function createBridge({ store, omb, sessionDir, onState, connectFactory, 
     }
 
     if (decision.action === "chat") {
+      if (decision.phone && jid) phoneToJid.set(normalizePhone(decision.phone), jid);
+      const inboundMirrorText = decision.text || (decision.image ? "[Image]" : decision.document ? `[Document: ${decision.document.fileName || "file"}]` : "");
+      if (inboundMirrorText) {
+        chatwoot.mirrorInbound(decision.phone, inboundMirrorText, msg?.pushName || "").catch(() => {});
+      }
+      // If a human agent took over this conversation in Chatwoot, keep AI silent until resumed/resolved
+      if (store.isHumanHandoff(decision.phone)) {
+        return;
+      }
       if (store.isVerified(decision.phone) && store.matchesAccess(decision.text)) { await replyText(jid, '你已經通過驗證。'); return; }
       if (!store.isVerified(decision.phone)) {
         if (decision.image || decision.document || decision.video || !store.accessConfigured()) { await replyText(jid, store.accessConfigured() ? '你好！請先輸入管理員提供嘅密碼。' : '你好！WhatsApp 驗證尚未設定，請聯絡管理員。'); return; }
@@ -132,12 +157,22 @@ export function createBridge({ store, omb, sessionDir, onState, connectFactory, 
       const plain = !decision.image && !decision.document;
       const text = decision.text.trim();
       if (plain && session.stage !== 'admin-password' && store.matchesAdminPassword(text)) { await replyText(jid,'請勿在對話中傳送管理員密碼。'); return; }
-      if (plain && /^(身份|role)$/i.test(text)) { store.setRoleSession(decision.phone,{stage:'role'}); await replyText(jid,store.roleMenuText()); return; }
-      if (session.stage === 'role') {
-        if (plain && text === '1') { store.setRoleSession(decision.phone,{stage:'admin-password'}); await replyText(jid, store.get().adminAccessConfigured ? '請輸入管理員密碼。' : '管理員密碼尚未設定，請聯絡管理員。'); }
-        else if (plain && text === '2') { store.setRoleSession(decision.phone,{stage:'client-name'}); await replyText(jid,store.get().roleMenu.namePrompt); }
-        else await replyText(jid,store.roleMenuText());
+      if (plain && /^(身份|role)$/i.test(text)) {
+        const allowAdmin = store.isAdminMenuEnabled();
+        store.setRoleSession(decision.phone, { stage: allowAdmin ? 'role' : 'client-name' });
+        await replyText(jid, allowAdmin ? store.roleMenuText() : store.get().roleMenu.namePrompt);
         return;
+      }
+      if (session.stage === 'role') {
+        const allowAdmin = store.isAdminMenuEnabled();
+        if (allowAdmin) {
+          if (plain && text === '1') { store.setRoleSession(decision.phone,{stage:'admin-password'}); await replyText(jid, store.get().adminAccessConfigured ? '請輸入管理員密碼。' : '管理員密碼尚未設定，請聯絡管理員。'); }
+          else if (plain && text === '2') { store.setRoleSession(decision.phone,{stage:'client-name'}); await replyText(jid,store.get().roleMenu.namePrompt); }
+          else await replyText(jid,store.roleMenuText());
+          return;
+        }
+        store.setRoleSession(decision.phone, { stage: 'client-name' });
+        session = { stage: 'client-name' };
       }
       if (session.stage === 'admin-password') {
         if (!plain) { await replyText(jid,'請輸入管理員密碼。'); return; }
@@ -147,13 +182,22 @@ export function createBridge({ store, omb, sessionDir, onState, connectFactory, 
         else await replyText(jid,result === 'not-configured' ? '管理員密碼尚未設定，請聯絡管理員。' : '管理員密碼不正確，請再試。');
         return;
       }
+      if (session.stage === 'client-welcome') {
+        store.setRoleSession(decision.phone, { stage: 'client-name' });
+        const st = store.get();
+        const greetMsg = String(st.greeting?.message || '').trim();
+        const namePrompt = String(st.roleMenu?.namePrompt || '請問點樣稱呼你？').trim();
+        const intro = greetMsg ? `${greetMsg}\n\n${namePrompt}` : namePrompt;
+        await replyText(jid, intro);
+        return;
+      }
       if (session.stage === 'client-name') {
         if (!plain || !text || text.length > 100 || /[\x00-\x1f]/.test(text)) { await replyText(jid,'請輸入你的姓名（最多 100 字）。'); return; }
         const id=store.contactId(decision.phone);
         try { await books('/whatsapp-contacts',{method:'POST',mime:'application/json',data:Buffer.from(JSON.stringify({id,name:text}))}); }
         catch { await replyText(jid,'暫時未能儲存姓名，請稍後再試。'); return; }
         session={stage:'client',contactId:id,name:text}; store.setRoleSession(decision.phone,session);
-        await replyText(jid,`多謝你，${text}。\n\n${store.clientMenuText()}`); return;
+        await replyText(jid,`你好，${text}！\n\n${store.clientMenuText()}`); return;
       }
       if (session.stage !== 'admin' && session.stage !== 'client' && session.stage !== 'client-request') { store.setRoleSession(decision.phone,{stage:'role'}); await replyText(jid,store.roleMenuText()); return; }
       if ((session.stage === 'client' || session.stage === 'client-request') && plain) {
@@ -167,7 +211,15 @@ export function createBridge({ store, omb, sessionDir, onState, connectFactory, 
         if (text === '1') { await replyText(jid,'請直接上載相片、PDF 或 DOCX；暫不支援影片。'); return; }
         if (text === '2' || text === '4') { store.setRoleSession(decision.phone,{...session,stage:'client-request',kind:text === '2' ? 'application' : 'enquiry'}); await replyText(jid,text === '2' ? '請輸入新申請嘅資料。' : '請輸入你嘅問題。'); return; }
         if (text === '3') { try { const rows=await books('/whatsapp-requests?contact='+encodeURIComponent(session.contactId)); await replyText(jid,rows.length ? '你最近嘅記錄：\n'+rows.map(r=>`#${r.id} · ${r.kind === 'application' ? '申請' : '查詢'} · ${r.status}`).join('\n') : '暫時冇你嘅申請或查詢記錄。'); } catch { await replyText(jid,'暫時未能查詢，請稍後再試。'); } return; }
-        await replyText(jid,store.clientMenuText()); return;
+        if (text === '5' || /^(logout|登出)$/i.test(text)) {
+          store.logoutPhone(decision.phone);
+          await replyText(jid, store.isClientPasswordRequired() ? '你已成功登出。下次使用請重新輸入密碼。' : '你已成功登出。下次發送訊息即可重新開始。');
+          return;
+        }
+        if (!store.getAiConfig().enableClientAi || /^(menu|選單)$/i.test(text)) {
+          await replyText(jid, store.clientMenuText());
+          return;
+        }
       }
       if (busyPhones.has(decision.phone)) {
         await replyText(jid, "上一個要求仍在處理中，請稍候。");
@@ -369,7 +421,7 @@ export function createBridge({ store, omb, sessionDir, onState, connectFactory, 
     };
   }
 
-  return {
+  bridgeApi = {
     start() {
       stopping = false;
       // Never throw out of start — JournalBot must keep running.
@@ -384,12 +436,29 @@ export function createBridge({ store, omb, sessionDir, onState, connectFactory, 
       stopping = true;
       try { sock?.end?.(); } catch { /* ignore */ }
     },
+    async unlink() {
+      try { await sock?.logout?.(); } catch { /* ignore */ }
+      try { sock?.end?.(); } catch { /* ignore */ }
+      sock = null;
+      try { rmSync(sessionDir, { recursive: true, force: true }); } catch { /* ignore */ }
+      try { store.setLinkedNumber(null); } catch { /* ignore */ }
+      qrString = null;
+      qrDataUrl = null;
+      lastError = null;
+      status = "logged-out";
+      emit();
+      return getState();
+    },
     getState,
+    sendExternalText,
+    chatwoot,
+    omb,
     /** Test helper: feed a fake inbound message through the same path. */
     async handleTestMessage(msg) {
       return handleOne(msg);
     },
   };
+  return bridgeApi;
 }
 
 export { WORKING_TEXT };

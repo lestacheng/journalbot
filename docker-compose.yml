@@ -44,6 +44,13 @@ services:
       - data:/data
       - edge:/run/openmausbot
       - ./accounting:/journalbot/accounting:ro
+      - ./whatsapp/bridge.js:/journalbot/whatsapp/bridge.js:ro
+      - ./whatsapp/store.js:/journalbot/whatsapp/store.js:ro
+      - ./whatsapp/control.js:/journalbot/whatsapp/control.js:ro
+      - ./whatsapp/chatwoot.js:/journalbot/whatsapp/chatwoot.js:ro
+      - ./whatsapp/omb-client.js:/journalbot/whatsapp/omb-client.js:ro
+      - ./auth/server.js:/journalbot/auth/server.js:ro
+      - ./auth/pages.js:/journalbot/auth/pages.js:ro
     environment:
       OMB_PORT: "8799"
       OMB_WEBHOOK_PORT: "8800"
@@ -67,6 +74,88 @@ services:
       - caddy_data:/data
       - caddy_config:/config
 
+  chatwoot-postgres:
+    image: pgvector/pgvector:pg15
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${CHATWOOT_POSTGRES_DB:-chatwoot}
+      POSTGRES_USER: ${CHATWOOT_POSTGRES_USER:-chatwoot}
+      POSTGRES_PASSWORD: ${CHATWOOT_POSTGRES_PASSWORD:-chatwoot_dev_password}
+    volumes:
+      - chatwoot_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${CHATWOOT_POSTGRES_USER:-chatwoot} -d ${CHATWOOT_POSTGRES_DB:-chatwoot}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  chatwoot-redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - chatwoot_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  chatwoot:
+    image: chatwoot/chatwoot:latest
+    restart: unless-stopped
+    depends_on:
+      chatwoot-postgres:
+        condition: service_healthy
+      chatwoot-redis:
+        condition: service_healthy
+    entrypoint: docker/entrypoints/rails.sh
+    command: ["sh", "-c", "bundle exec rails db:chatwoot_prepare && bundle exec rails s -p 3000 -b 0.0.0.0"]
+    ports:
+      - "127.0.0.1:${CHATWOOT_PORT:-3000}:3000"
+    volumes:
+      - chatwoot_storage:/app/storage
+    environment:
+      RAILS_ENV: production
+      INSTALLATION_ENV: docker
+      SECRET_KEY_BASE: ${CHATWOOT_SECRET_KEY_BASE:-journalbot_chatwoot_secret_key_base_change_me_in_prod_2026}
+      FRONTEND_URL: ${CHATWOOT_FRONTEND_URL:-http://localhost:${CHATWOOT_PORT:-3000}}
+      POSTGRES_HOST: chatwoot-postgres
+      POSTGRES_USERNAME: ${CHATWOOT_POSTGRES_USER:-chatwoot}
+      POSTGRES_PASSWORD: ${CHATWOOT_POSTGRES_PASSWORD:-chatwoot_dev_password}
+      POSTGRES_DATABASE: ${CHATWOOT_POSTGRES_DB:-chatwoot}
+      REDIS_URL: redis://chatwoot-redis:6379
+      ENABLE_ACCOUNT_SIGNUP: "true"
+      ACTIVE_STORAGE_SERVICE: local
+      SAFE_FETCH_ALLOW_PRIVATE_NETWORK: "true"
+
+  chatwoot-sidekiq:
+    image: chatwoot/chatwoot:latest
+    restart: unless-stopped
+    depends_on:
+      chatwoot-postgres:
+        condition: service_healthy
+      chatwoot-redis:
+        condition: service_healthy
+      chatwoot:
+        condition: service_started
+    entrypoint: docker/entrypoints/rails.sh
+    command: ["bundle", "exec", "sidekiq", "-C", "config/sidekiq.yml"]
+    volumes:
+      - chatwoot_storage:/app/storage
+    environment:
+      RAILS_ENV: production
+      INSTALLATION_ENV: docker
+      SECRET_KEY_BASE: ${CHATWOOT_SECRET_KEY_BASE:-journalbot_chatwoot_secret_key_base_change_me_in_prod_2026}
+      FRONTEND_URL: ${CHATWOOT_FRONTEND_URL:-http://localhost:${CHATWOOT_PORT:-3000}}
+      POSTGRES_HOST: chatwoot-postgres
+      POSTGRES_USERNAME: ${CHATWOOT_POSTGRES_USER:-chatwoot}
+      POSTGRES_PASSWORD: ${CHATWOOT_POSTGRES_PASSWORD:-chatwoot_dev_password}
+      POSTGRES_DATABASE: ${CHATWOOT_POSTGRES_DB:-chatwoot}
+      REDIS_URL: redis://chatwoot-redis:6379
+      ACTIVE_STORAGE_SERVICE: local
+      SAFE_FETCH_ALLOW_PRIVATE_NETWORK: "true"
+
 volumes:
   pg_data:
   data:
@@ -77,3 +166,6 @@ volumes:
       o: mode=1777,size=1m
   caddy_data:
   caddy_config:
+  chatwoot_pg_data:
+  chatwoot_redis_data:
+  chatwoot_storage:

@@ -635,6 +635,7 @@ async function renderReportEmpty(client, id) {
 
 const JB_REPORTING_TABS = new Set([
   "reports_home","reports_custom","reports_drafts","reports_published","reports_archived",
+  ...(typeof JB_REPORT_GROUP_TABS !== "undefined" ? Object.keys(JB_REPORT_GROUP_TABS) : []),
   "short_cash","business_snapshot","pl","bs","tb","tb_range","ar","ar_detail","ap","ap_detail",
   "ledger","ledger_summary","ledger_exceptions","journal_report","account_transactions",
   "cash_summary","bank_summary","bank_rec_report","executive_summary","sales_tax",
@@ -660,6 +661,11 @@ function jbRptColKindFor(id) {
 
 async function jbRptDispatch(client, id) {
   __jbRptColKind = jbRptColKindFor(id);
+  if (typeof JB_REPORT_GROUP_TABS !== "undefined" && JB_REPORT_GROUP_TABS[id]) {
+    if (!window.__jbRptKeepHomeTab) __jbRptHomeTab = "home";
+    window.__jbRptKeepHomeTab = false;
+    return renderReportsHomeJb(JB_REPORT_GROUP_TABS[id]);
+  }
   switch (id) {
     case "reports_home":
     case "reports_custom":

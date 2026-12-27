@@ -9,6 +9,8 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 import { fileURLToPath } from "node:url";
 import { openDb } from "./db.js";
+import { initCrmSchema } from "./crm-schema.mjs";
+import { renderPublicLeadFormHtml } from "./crm-public-form.mjs";
 import { Ledger } from "./ledger.js";
 import { callTool, handleRpc } from "./tools.js";
 import {
@@ -118,6 +120,7 @@ function extractPdfTextWithOcr(diskPath, maxOcrPages = 6) {
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.JOURNALBOT_ACCOUNTING_PORT || 8810);
 const ledger = new Ledger(await openDb());
+await initCrmSchema(ledger.db);
 const fileDir = process.env.JOURNALBOT_FILES_DIR || "/data/journalbot/client-files";
 mkdirSync(fileDir, { recursive: true });
 startOpsScheduler(ledger);
@@ -201,6 +204,7 @@ const REPORTS = new Set([
   "list_tax_rates", "get_tax_settings", "sales_tax_report", "sales_tax_summary", "sales_tax_audit", "list_tax_returns", "get_tax_return", "list_repeating", "list_currencies", "get_fx_rate", "list_tracking_categories",
   "journal_report", "cash_summary", "business_snapshot", "short_term_cash_flow", "cash_flow_statement", "list_budgets", "list_saved_reports", "get_lock_date", "preview_bank_rules", "list_audit_notes", "list_asset_types", "preview_depreciation",
   "get_pbc_checklist", "get_client_queries", "get_audit_pack_summary",
+  "crm_overview", "crm_list_leads", "crm_get_lead", "crm_list_pipelines", "crm_list_deals", "crm_get_deal", "crm_list_activities", "crm_get_timeline", "crm_list_saved_views", "crm_list_custom_fields", "crm_get_reminders", "crm_list_permissions", "crm_list_lead_forms", "crm_get_settings",
 ]);
 
 // Writes restricted to admin users when called through the authenticated web gateway.
@@ -286,6 +290,8 @@ const WRITES = new Set([
   "add_bank_rule", "delete_bank_rule", "add_fixed_asset", "add_tax_rate", "update_tax_rate", "delete_tax_rate", "update_tax_settings", "save_tax_return_draft", "publish_tax_return", "profits_tax_provision", "add_repeating", "delete_repeating",
   "add_currency", "set_fx_rate", "revalue_foreign_currency", "add_tracking_category", "spend_money", "receive_money", "money_transfer",
   "upsert_budget", "delete_budget", "save_saved_report", "delete_saved_report", "generate_repeating", "dispose_fixed_asset", "rollback_depreciation", "run_depreciation", "register_fixed_asset", "add_asset_type", "process_due_reversals", "add_audit_note", "restore_account", "archive_account", "update_account", "activate_bank_rule", "deactivate_bank_rule", "update_bank_rule", "apply_bank_rules", "preview_bank_rules", "set_bank_line_note", "transfer_bank_funds", "reconcile_create_transaction", "reconcile_find_and_match",
+
+  "crm_save_lead", "crm_delete_lead", "crm_convert_lead", "crm_save_deal", "crm_move_deal_stage", "crm_delete_deal", "crm_deal_create_quote", "crm_save_activity", "crm_toggle_activity_done", "crm_delete_activity", "crm_update_contact_crm", "crm_save_view", "crm_delete_view", "crm_save_pipeline", "crm_delete_pipeline", "crm_save_stage", "crm_delete_stage", "crm_reorder_stages", "crm_save_custom_field", "crm_delete_custom_field", "crm_import_leads", "crm_import_companies", "crm_import_deals", "crm_save_user_permission", "crm_save_lead_form", "crm_delete_lead_form", "crm_save_settings", "crm_capture_whatsapp_lead",
 ]);
 
 createServer(async (req, res) => {
@@ -293,6 +299,32 @@ createServer(async (req, res) => {
   let path = url.pathname.replace(/^\/books(?=\/|$)/, "") || "/";
   try {
     if (path === "/health") return json(res, 200, { ok: true, service: "journalbot-accounting" });
+
+    // --- Public CRM Web Lead Capture Forms (no login; honeypot + IP rate limit) ---
+    const publicFormMatch = path.match(/^\/crm-form\/([a-z0-9-]+)$/i);
+    if (publicFormMatch && req.method === "GET") {
+      const form = await callTool(ledger, "crm_get_public_lead_form", { slug: publicFormMatch[1] }).catch(() => null);
+      if (!form) {
+        res.writeHead(404, { "content-type": "text/html; charset=utf-8" });
+        return res.end("<!doctype html><html><body style='font-family:sans-serif;padding:40px;text-align:center'><h2>Form not found or inactive</h2></body></html>");
+      }
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      return res.end(renderPublicLeadFormHtml(form));
+    }
+    const publicSubmitMatch = path.match(/^\/api\/public\/crm-form\/([a-z0-9-]+)$/i);
+    if (publicSubmitMatch && req.method === "POST") {
+      const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
+      const now = Date.now();
+      const bucket = (globalThis.__crmFormRateLimit ||= new Map());
+      const hits = (bucket.get(ip) || []).filter((t) => now - t < 10 * 60 * 1000);
+      if (hits.length >= 15) return json(res, 429, { error: "Too many submissions. Please try again later." });
+      hits.push(now);
+      bucket.set(ip, hits);
+      const body = JSON.parse((await readBody(req)) || "{}");
+      const out = await callTool(ledger, "crm_submit_public_lead_form", { slug: publicSubmitMatch[1], body });
+      return json(res, 200, out);
+    }
+
 
     // --- Operations: Backups, Restore Drill, Scheduled Automation & SMTP (Admin-only) ---
     if (path.startsWith("/ops/")) {
@@ -663,7 +695,7 @@ createServer(async (req, res) => {
       return json(res, 200, { ok: true });
     }
 
-    if (path === "/whatsapp-contacts" && req.method === "GET") return json(res, 200, await ledger.db.all("SELECT c.id,c.name,c.created_at,c.updated_at,(SELECT COUNT(*) FROM client_files f WHERE f.contact_id=c.id) AS file_count FROM whatsapp_contacts c ORDER BY c.updated_at DESC"));
+    if (path === "/whatsapp-contacts" && req.method === "GET") return json(res, 200, await ledger.db.all("SELECT c.id,c.name,c.created_at,c.updated_at,(SELECT COUNT(*) FROM client_files f WHERE f.contact_id=c.id) AS file_count,(SELECT l.id FROM crm_leads l WHERE l.whatsapp_contact_id=c.id ORDER BY l.id DESC LIMIT 1) AS lead_id FROM whatsapp_contacts c ORDER BY c.updated_at DESC"));
     if (path === "/whatsapp-contacts" && req.method === "POST") {
       const input = JSON.parse(await readBody(req)), name = String(input.name || "").trim(), id = String(input.id || randomUUID());
       if (!/^[a-f0-9-]{36}$/.test(id) || !name || name.length > 100 || /[\x00-\x1f]/.test(name)) return json(res, 400, { error: "Invalid name" });
@@ -674,6 +706,15 @@ createServer(async (req, res) => {
       const input = JSON.parse(await readBody(req)), description = String(input.description || "").trim(), kind = String(input.kind || "");
       if (!["application", "enquiry"].includes(kind) || !description || description.length > 4000 || !(await ledger.db.get("SELECT id FROM whatsapp_contacts WHERE id=?", input.contactId))) return json(res, 400, { error: "Invalid request" });
       const result = await ledger.db.insert("INSERT INTO whatsapp_requests(contact_id,kind,description) VALUES(?,?,?)", input.contactId, kind, description);
+      try {
+        const enabledOrgs = await ledger.db.all("SELECT org_id FROM crm_settings WHERE setting_key='whatsapp_auto_capture' AND setting_value='true'");
+        if (enabledOrgs.length) {
+          const waContact = await ledger.db.get("SELECT id, name FROM whatsapp_contacts WHERE id=?", input.contactId);
+          for (const row of enabledOrgs) {
+            await callTool(ledger, "crm_capture_whatsapp_lead", { client: Number(row.org_id), whatsapp_contact_id: waContact.id, name: waContact.name, notes: description });
+          }
+        }
+      } catch {}
       return json(res, 201, { id: Number(result.lastInsertRowid), status: "收到" });
     }
     if (path === "/whatsapp-requests" && req.method === "GET") {
@@ -2700,6 +2741,38 @@ createServer(async (req, res) => {
       } catch {}
       return json(res, 200, { ok: true, files_removed: filesRemoved });
     }
+    if (path === "/chat-ui-settings" && req.method === "GET") {
+      const defaults = {
+        hideConnectApps: false,
+        hideInbox: false,
+        hideSearch: false,
+        hideNewBtn: false,
+        hideProfile: false,
+        hideSettings: false,
+        hideLabels: "",
+        customCss: "",
+      };
+      const saved = await getOpsSetting(ledger.db, "chat_ui_settings", {});
+      return json(res, 200, { settings: { ...defaults, ...(saved && typeof saved === "object" ? saved : {}) } });
+    }
+    if (path === "/chat-ui-settings" && req.method === "POST") {
+      const actor = actorFromReq(req, "web");
+      if (actor.actorRole !== "admin") return json(res, 403, { error: "Admin access required" });
+      const body = JSON.parse(await readBody(req) || "{}");
+      const clean = {
+        hideConnectApps: Boolean(body.hideConnectApps),
+        hideInbox: Boolean(body.hideInbox),
+        hideSearch: Boolean(body.hideSearch),
+        hideNewBtn: Boolean(body.hideNewBtn),
+        hideProfile: Boolean(body.hideProfile),
+        hideSettings: Boolean(body.hideSettings),
+        hideLabels: String(body.hideLabels || "").slice(0, 2000),
+        customCss: String(body.customCss || "").slice(0, 10000),
+      };
+      await saveOpsSetting(ledger.db, "chat_ui_settings", clean);
+      await logActionAudit(null, "update_chat_ui_settings", actor, "Updated Chat UI customization settings");
+      return json(res, 200, { ok: true, settings: clean });
+    }
     if (path === "/ocr-settings" && req.method === "GET") {
       const settings = await getOcrSettings(ledger.db);
       const presets = await ledger.db.all(
@@ -2881,6 +2954,7 @@ createServer(async (req, res) => {
         return json(res, 200, allowed ? list.filter((c) => allowed.has(c.id)) : list);
       }
       if (args.client != null) await assertClientAllowed(req, args.client);
+      if (tool.startsWith("crm_")) args._actor = actorFromReq(req, "web");
       return json(res, 200, await callTool(ledger, tool, args));
     }
 
@@ -2907,6 +2981,7 @@ createServer(async (req, res) => {
         if (args.amount != null) args.amount = Number(args.amount);
         if (args.days != null) args.days = Number(args.days);
       }
+      if (tool.startsWith("crm_") && args && typeof args === "object") args._actor = actor;
       const documentAction = /^(draft|update_draft|issue|record|reverse|void)_(invoice|bill)(?:_payment)?$/.exec(tool);
       if (documentAction) {
         const kind = documentAction[2];
