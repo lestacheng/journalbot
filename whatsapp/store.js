@@ -19,12 +19,43 @@ const DEFAULT = {
   access: null,
   verifiedPhones: {},
   verificationAttempts: {},
-  roleMenu: {prompt:'請選擇登入身份：', admin:'管理員', client:'客戶', namePrompt:'請問點樣稱呼你？', clientPrompt:'請問你想辦理咩事？', clientOptions:['上載文件','新申請','查詢進度','其他查詢','Logout']},
+  roleMenu: {
+    prompt:'請選擇登入身份：',
+    admin:'管理員',
+    client:'客戶',
+    namePrompt:'請問點樣稱呼你？',
+    clientPrompt:'請問你想辦理咩事？',
+    clientOptions:['上載文件','新申請','查詢進度','其他查詢','Logout'],
+    clientOptionsHidden:[],
+    clientOptionSubmenus:[],
+    uploadPrompt:'請選擇要上載嘅文件類別：',
+    uploadOptions:[
+      { label: 'Statutory doc', filePrefix: '01_STATUTORY', folderPath: '01_STATUTORY' },
+      { label: 'Banking doc', filePrefix: '02_BANKING', folderPath: '02_BANKING' },
+      { label: 'Revenue doc', filePrefix: '03_REVENUE', folderPath: '03_REVENUE' },
+      { label: 'Expense receipt', filePrefix: '04_EXPENSE', folderPath: '04_EXPENSES' },
+      { label: 'Payroll (IR56B/IR56M/MPF/Payroll receipt)', filePrefix: '05_PAYROLL', folderPath: '05_PAYROLL' },
+      { label: 'Fixed asset', filePrefix: '06_FIXED_ASSET', folderPath: '06_FIXED_ASSETS' },
+      { label: 'Prior year audit report', filePrefix: '07_PRIOR_AUDIT', folderPath: '07_PRIOR_AUDIT' },
+    ],
+    uploadReply:'已選擇「{category}」📁\n請直接傳送相片、PDF 或 DOCX 文件；完成後可輸入「0」轉選其他類別，或輸入「menu」返回主選單。',
+    uploadFilePrefix:'',
+  },
   aiConfig: { botId: "", enableClientAi: false },
   requirePassword: true,
   requireClientPassword: true,
   allowAdminInMenu: false,
+  passwordExpiryMinutes: 720,
+  passwordMessages: {
+    prompt: "你好！請輸入管理員提供嘅密碼以繼續。",
+    verified: "驗證成功，有效期為 {expiry}。",
+    adminPrompt: "請輸入管理員密碼。",
+    adminInvalid: "管理員密碼不正確，請再試。",
+    locked: "驗證次數過多，請 15 分鐘後再試。",
+  },
   roleSessions: {},
+  activeModule: "accounting",
+  moduleProfiles: {},
   chatwoot: {
     enabled: false,
     url: "http://chatwoot:3000",
@@ -83,11 +114,51 @@ export function openWhatsappStore(dataDir) {
     writeFileSync(tmp, JSON.stringify(data, null, 2), {mode:0o600});
     renameSync(tmp, file);
   }
+  function normalizeUploadOptions(rawList) {
+    const src = Array.isArray(rawList) ? rawList : DEFAULT.roleMenu.uploadOptions;
+    const defaultByLabel = new Map(DEFAULT.roleMenu.uploadOptions.map((o) => [o.label.toLowerCase(), o]));
+    return src.map((item) => {
+      if (typeof item === "string") {
+        const label = item.trim();
+        if (!label) return null;
+        const def = defaultByLabel.get(label.toLowerCase());
+        return { label, filePrefix: def?.filePrefix || "", folderPath: def?.folderPath || "" };
+      }
+      if (item && typeof item === "object") {
+        const label = String(item.label || "").trim().slice(0, 150);
+        if (!label) return null;
+        const def = defaultByLabel.get(label.toLowerCase());
+        const folderPath = String(item.folderPath || "").trim().replace(/^\/+|\/+$/g, "").replace(/\.{2,}/g, "").slice(0, 200);
+        const rawPrefix = item.filePrefix !== undefined ? String(item.filePrefix || "").trim() : (def?.filePrefix || folderPath.split("/").pop() || "");
+        const filePrefix = rawPrefix.toUpperCase().replace(/[^A-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
+        return { label, filePrefix, folderPath };
+      }
+      return null;
+    }).filter(Boolean).slice(0, 20);
+  }
   function resolvedRoleMenu() {
     const m = data.roleMenu || DEFAULT.roleMenu;
     const opts = Array.isArray(m.clientOptions) ? [...m.clientOptions] : [...DEFAULT.roleMenu.clientOptions];
     if (opts.length === 4) opts.push("Logout");
-    return { ...DEFAULT.roleMenu, ...m, clientOptions: opts };
+    const hiddenRaw = Array.isArray(m.clientOptionsHidden) ? m.clientOptionsHidden : [];
+    const clientOptionsHidden = opts.map((_, i) => Boolean(hiddenRaw[i]));
+    const upOpts = normalizeUploadOptions(m.uploadOptions);
+    const rawSubs = Array.isArray(m.clientOptionSubmenus) ? m.clientOptionSubmenus : [];
+    const clientOptionSubmenus = opts.map((_, i) => {
+      if (i === 0) return upOpts;
+      return Array.isArray(rawSubs[i]) ? normalizeUploadOptions(rawSubs[i]) : [];
+    });
+    return {
+      ...DEFAULT.roleMenu,
+      ...m,
+      clientOptions: opts,
+      clientOptionsHidden,
+      clientOptionSubmenus,
+      uploadPrompt: m.uploadPrompt || DEFAULT.roleMenu.uploadPrompt,
+      uploadOptions: upOpts,
+      uploadReply: m.uploadReply || DEFAULT.roleMenu.uploadReply,
+      uploadFilePrefix: String(m.uploadFilePrefix || "").trim(),
+    };
   }
   function resolvedGreeting() {
     const g = data.greeting || DEFAULT.greeting;
@@ -110,11 +181,70 @@ export function openWhatsappStore(dataDir) {
   }
   if (!data.chatwootMap) data.chatwootMap = {};
   if (!data.humanHandoff) data.humanHandoff = {};
+  if (!data.activeModule || (data.activeModule !== "accounting" && data.activeModule !== "crm")) {
+    data.activeModule = "accounting";
+  }
+  if (!data.moduleProfiles || typeof data.moduleProfiles !== "object") {
+    data.moduleProfiles = {};
+  }
+
+  function defaultProfileFor(mod) {
+    if (mod === "crm") {
+      return {
+        persona: "你係 JournalBot CRM 嘅專業銷售及客戶關係助理，協助跟進潛在客戶（Leads）、商機（Deals）、服務報價及預約會議，請以香港繁體中文及自然、有禮嘅廣東話回覆。",
+        greeting: { trigger: "off", message: "你好，歡迎聯絡我們！請問有咩可以幫到你？", options: ["查詢服務及報價", "預約顧問會議", "跟進現有項目", "其他查詢"] },
+        roleMenu: { prompt: "請選擇登入身份：", admin: "管理員", client: "客戶", namePrompt: "請問點樣稱呼你？", clientPrompt: "請問你想查詢邊項服務？", clientOptions: ["查詢服務及報價", "預約顧問會議", "跟進現有項目", "其他查詢", "Logout"] },
+        aiConfig: { botId: "", enableClientAi: true },
+        requirePassword: false,
+        requireClientPassword: false,
+        allowAdminInMenu: false,
+        passwordExpiryMinutes: 720,
+        passwordMessages: { ...DEFAULT.passwordMessages },
+        chatwoot: { ...DEFAULT.chatwoot, webhookSecret: data.chatwoot?.webhookSecret || randomBytes(18).toString("hex") },
+      };
+    }
+    return {
+      persona: DEFAULT.persona,
+      greeting: { ...DEFAULT.greeting, options: [...DEFAULT.greeting.options] },
+      roleMenu: { ...DEFAULT.roleMenu, clientOptions: [...DEFAULT.roleMenu.clientOptions] },
+      aiConfig: { ...DEFAULT.aiConfig },
+      requirePassword: true,
+      requireClientPassword: true,
+      allowAdminInMenu: false,
+      passwordExpiryMinutes: 720,
+      passwordMessages: { ...DEFAULT.passwordMessages },
+      chatwoot: { ...DEFAULT.chatwoot, webhookSecret: data.chatwoot?.webhookSecret || randomBytes(18).toString("hex") },
+    };
+  }
+
+  function formatExpiryLabel(mins) {
+    const m = Math.max(1, Math.round(Number(mins) || 720));
+    if (m < 60) return `${m} 分鐘`;
+    if (m >= 1440 && m % 1440 === 0) return `${m / 1440} 日`;
+    if (m % 60 === 0) return `${m / 60} 小時`;
+    return `${Math.floor(m / 60)} 小時 ${m % 60} 分鐘`;
+  }
+
+  function captureCurrentModuleProfile() {
+    return {
+      persona: data.persona ?? DEFAULT.persona,
+      greeting: resolvedGreeting(),
+      roleMenu: resolvedRoleMenu(),
+      aiConfig: { ...DEFAULT.aiConfig, ...(data.aiConfig || {}) },
+      requirePassword: data.requirePassword !== false,
+      requireClientPassword: data.requireClientPassword !== false,
+      allowAdminInMenu: Boolean(data.allowAdminInMenu),
+      passwordExpiryMinutes: Math.max(1, Math.round(Number(data.passwordExpiryMinutes) || 720)),
+      passwordMessages: { ...DEFAULT.passwordMessages, ...(data.passwordMessages || {}) },
+      chatwoot: { ...DEFAULT.chatwoot, ...(data.chatwoot || {}) },
+    };
+  }
 
   return {
     path: file,
     get() {
       return {
+        activeModule: data.activeModule || "accounting",
         allowlist: [...data.allowlist],
         pairingCode: data.pairingCode,
         pairingCreatedAt: data.pairingCreatedAt,
@@ -128,6 +258,9 @@ export function openWhatsappStore(dataDir) {
         requirePassword: data.requirePassword !== false,
         requireClientPassword: data.requireClientPassword !== false,
         allowAdminInMenu: Boolean(data.allowAdminInMenu),
+        passwordExpiryMinutes: Math.max(1, Math.round(Number(data.passwordExpiryMinutes) || 720)),
+        passwordExpiryLabel: formatExpiryLabel(data.passwordExpiryMinutes),
+        passwordMessages: { ...DEFAULT.passwordMessages, ...(data.passwordMessages || {}) },
         aiConfig: { ...DEFAULT.aiConfig, ...(data.aiConfig || {}) },
         roleMenu: resolvedRoleMenu(),
         chatwoot: {
@@ -141,6 +274,62 @@ export function openWhatsappStore(dataDir) {
           since: data.humanHandoff[p],
         })),
       };
+    },
+    setActiveModule(mod) {
+      const next = String(mod || "").trim().toLowerCase() === "crm" ? "crm" : "accounting";
+      const cur = data.activeModule || "accounting";
+      if (!data.moduleProfiles || typeof data.moduleProfiles !== "object") data.moduleProfiles = {};
+      data.moduleProfiles[cur] = captureCurrentModuleProfile();
+      if (next !== cur) {
+        const target = data.moduleProfiles[next] || defaultProfileFor(next);
+        data.persona = target.persona ?? DEFAULT.persona;
+        data.greeting = target.greeting ? { ...target.greeting, options: [...(target.greeting.options || [])] } : defaultProfileFor(next).greeting;
+        data.roleMenu = target.roleMenu ? { ...target.roleMenu, clientOptions: [...(target.roleMenu.clientOptions || [])] } : defaultProfileFor(next).roleMenu;
+        data.aiConfig = { ...DEFAULT.aiConfig, ...(target.aiConfig || {}) };
+        data.requirePassword = target.requirePassword !== false;
+        data.requireClientPassword = target.requireClientPassword !== false;
+        data.allowAdminInMenu = Boolean(target.allowAdminInMenu);
+        data.passwordExpiryMinutes = Math.max(1, Math.round(Number(target.passwordExpiryMinutes) || 720));
+        data.passwordMessages = { ...DEFAULT.passwordMessages, ...(target.passwordMessages || {}) };
+        data.chatwoot = {
+          ...DEFAULT.chatwoot,
+          ...(target.chatwoot || {}),
+          webhookSecret: (target.chatwoot && target.chatwoot.webhookSecret) || data.chatwoot?.webhookSecret || randomBytes(18).toString("hex"),
+        };
+        data.activeModule = next;
+        data.roleSessions = {};
+      }
+      save();
+      return data.activeModule;
+    },
+    getPasswordMessages() {
+      const m = { ...DEFAULT.passwordMessages, ...(data.passwordMessages || {}) };
+      if (m.verified === "驗證成功，有效期為 12 小時。") m.verified = DEFAULT.passwordMessages.verified;
+      return m;
+    },
+    formatPasswordVerifiedText() {
+      const m = this.getPasswordMessages();
+      const lbl = formatExpiryLabel(data.passwordExpiryMinutes);
+      return String(m.verified || DEFAULT.passwordMessages.verified).replace(/\{expiry\}/g, lbl);
+    },
+    setPasswordMessages(input = {}) {
+      const cur = this.getPasswordMessages();
+      const next = {};
+      for (const k of ["prompt", "verified", "adminPrompt", "adminInvalid", "locked"]) {
+        const val = input[k] !== undefined ? String(input[k] || "").trim() : cur[k];
+        if (!val || val.length > 500) throw new Error("Each response message must be 1–500 characters.");
+        next[k] = val;
+      }
+      if (input.expiryMinutes !== undefined && String(input.expiryMinutes).trim() !== "") {
+        const mins = Math.round(Number(input.expiryMinutes));
+        if (!Number.isFinite(mins) || mins < 1 || mins > 43200) {
+          throw new Error("Expiry period must be between 1 minute and 30 days (43200 minutes).");
+        }
+        data.passwordExpiryMinutes = mins;
+      }
+      data.passwordMessages = next;
+      save();
+      return { passwordMessages: next, passwordExpiryMinutes: data.passwordExpiryMinutes || 720, passwordExpiryLabel: formatExpiryLabel(data.passwordExpiryMinutes) };
     },
     getChatwoot() {
       return { ...DEFAULT.chatwoot, ...(data.chatwoot || {}) };
@@ -248,8 +437,42 @@ export function openWhatsappStore(dataDir) {
         if (!result[key] || result[key].length > 300) throw new Error('Please fill each menu field (maximum 300 characters).');
       }
       result.clientOptions = Array.isArray(value.clientOptions) ? value.clientOptions.map((x) => String(x).trim()).filter(Boolean) : [];
-      if (result.clientOptions.length === 4) result.clientOptions.push("Logout");
-      if (result.clientOptions.length !== 5 || result.clientOptions.some((x) => !x || x.length > 150)) throw new Error('Provide exactly five client menu options.');
+      if (!result.clientOptions.length || result.clientOptions.length > 15 || result.clientOptions.some((x) => !x || x.length > 150)) throw new Error('Provide between 1 and 15 client menu options.');
+      const curHidden = Array.isArray(cur.clientOptionsHidden) ? cur.clientOptionsHidden : [];
+      result.clientOptionsHidden = Array.isArray(value.clientOptionsHidden)
+        ? result.clientOptions.map((_, i) => Boolean(value.clientOptionsHidden[i]))
+        : result.clientOptions.map((_, i) => Boolean(curHidden[i]));
+      const curUp = resolvedRoleMenu();
+      result.uploadPrompt = value.uploadPrompt !== undefined ? String(value.uploadPrompt || '').trim() : curUp.uploadPrompt;
+      if (!result.uploadPrompt || result.uploadPrompt.length > 300) result.uploadPrompt = DEFAULT.roleMenu.uploadPrompt;
+      result.uploadOptions = Array.isArray(value.uploadOptions)
+        ? normalizeUploadOptions(value.uploadOptions)
+        : curUp.uploadOptions;
+      if (Array.isArray(value.clientOptionSubmenus)) {
+        result.clientOptionSubmenus = result.clientOptions.map((_, i) => {
+          const arr = Array.isArray(value.clientOptionSubmenus[i]) ? normalizeUploadOptions(value.clientOptionSubmenus[i]) : [];
+          return arr;
+        });
+        // Keep option 0's submenu synced with uploadOptions when edited from Menu tab
+        if (Array.isArray(value.clientOptionSubmenus[0]) && !Array.isArray(value.uploadOptions)) {
+          result.uploadOptions = result.clientOptionSubmenus[0];
+        } else if (Array.isArray(value.uploadOptions)) {
+          result.clientOptionSubmenus[0] = result.uploadOptions;
+        }
+      } else {
+        const prevSubs = Array.isArray(curUp.clientOptionSubmenus) ? curUp.clientOptionSubmenus : [];
+        result.clientOptionSubmenus = result.clientOptions.map((_, i) => i === 0 ? result.uploadOptions : (Array.isArray(prevSubs[i]) ? prevSubs[i] : []));
+      }
+      result.uploadReply = value.uploadReply !== undefined ? String(value.uploadReply || '').trim() : curUp.uploadReply;
+      if (!result.uploadReply || result.uploadReply.length > 500) result.uploadReply = DEFAULT.roleMenu.uploadReply;
+      result.uploadFilePrefix = value.uploadFilePrefix !== undefined
+        ? String(value.uploadFilePrefix || '').trim().replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40)
+        : (curUp.uploadFilePrefix || '');
+      if (value.greetingMessage !== undefined) {
+        const gMsg = String(value.greetingMessage || '').trim();
+        if (gMsg.length > 300) throw new Error('Greeting message must be 300 characters or fewer.');
+        data.greeting = { ...resolvedGreeting(), message: gMsg };
+      }
       data.roleMenu = result;
       save();
     },
@@ -295,7 +518,28 @@ export function openWhatsappStore(dataDir) {
         ? `${m.prompt}\n1. ${m.admin}\n2. ${m.client}`
         : m.namePrompt;
     },
-    clientMenuText() { const m = resolvedRoleMenu(); return [m.clientPrompt, ...m.clientOptions.map((x, i) => `${i + 1}. ${x}`)].join('\n'); },
+    visibleClientOptions() {
+      const m = resolvedRoleMenu();
+      const out = [];
+      m.clientOptions.forEach((label, origIndex) => {
+        if (!m.clientOptionsHidden[origIndex]) out.push({ label, origIndex });
+      });
+      return out;
+    },
+    clientMenuText() {
+      const m = resolvedRoleMenu();
+      const vis = this.visibleClientOptions();
+      return [m.clientPrompt, ...vis.map((x, i) => `${i + 1}. ${x.label}`)].join('\n');
+    },
+    uploadMenuText() {
+      const m = resolvedRoleMenu();
+      if (!m.uploadOptions.length) return '請直接上載相片、PDF 或 DOCX；暫不支援影片。';
+      return [m.uploadPrompt, ...m.uploadOptions.map((x, i) => `${i + 1}. ${typeof x === 'string' ? x : x.label}`), '0. 返回主選單'].join('\n');
+    },
+    uploadSelectedText(category) {
+      const m = resolvedRoleMenu();
+      return String(m.uploadReply || DEFAULT.roleMenu.uploadReply).replace(/\{category\}/g, category);
+    },
     isClientPasswordRequired() { return data.requirePassword !== false && data.requireClientPassword !== false; },
     isAdminMenuEnabled() { return data.requirePassword !== false && Boolean(data.allowAdminInMenu); },
     isVerified(phone) {
@@ -314,7 +558,8 @@ export function openWhatsappStore(dataDir) {
       let valid = false;
       try { const got = scryptSync(String(password), Buffer.from(data.access.salt,'hex'), 64), expected = Buffer.from(data.access.hash,'hex'); valid = got.length === expected.length && timingSafeEqual(got,expected); } catch {}
       if (!valid) { attempt.count = (attempt.until && attempt.until <= Date.now() ? 0 : attempt.count) + 1; attempt.until = attempt.count >= 5 ? Date.now() + 15*60*1000 : 0; attempts[phone] = attempt; global.count++; if (global.count >= 30) global.until = Date.now() + 15*60*1000; data.globalVerificationAttempts = global; save(); return (attempt.until || global.until) ? 'locked' : 'invalid'; }
-      delete attempts[phone]; data.verifiedPhones = data.verifiedPhones || {}; data.verifiedPhones[phone] = Date.now() + 12*60*60*1000; data.roleSessions=data.roleSessions || {}; data.roleSessions[phone]={stage: (data.requirePassword !== false && data.allowAdminInMenu) ? 'role' : 'client-name'}; save(); return 'ok';
+      const expiryMs = Math.max(1, Math.round(Number(data.passwordExpiryMinutes) || 720)) * 60 * 1000;
+      delete attempts[phone]; data.verifiedPhones = data.verifiedPhones || {}; data.verifiedPhones[phone] = Date.now() + expiryMs; data.roleSessions=data.roleSessions || {}; data.roleSessions[phone]={stage: (data.requirePassword !== false && data.allowAdminInMenu) ? 'role' : 'client-name'}; save(); return 'ok';
     },
     accessConfigured() { return !!data.access; },
     matchesAccess(password) {

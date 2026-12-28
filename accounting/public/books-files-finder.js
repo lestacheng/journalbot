@@ -107,10 +107,9 @@
     const rootItems = [
       { id: "unassigned", name: L("未分類", "Unassigned") },
       ...clientList.map((c) => ({ id: String(c.id), name: c.name })),
-      ...customFolders.filter((f) => !f.parent_id && f.client_id == null).map((f) => ({ id: "folder:" + f.id, name: f.name, folderObj: f })),
     ];
 
-    // Build column chain from Root -> Client -> Folder -> Subfolder ...
+    // Build column chain from Root -> Client/Unassigned -> Folder -> Subfolder ...
     const selectedCustom = String(currentFolder).startsWith("folder:")
       ? customFolders.find((f) => f.id === String(currentFolder).slice(7))
       : null;
@@ -128,14 +127,13 @@
     let activeRootId = String(currentFolder);
     if (selectedCustom) {
       const top = folderChain[0];
-      activeRootId = top.client_id != null ? String(top.client_id) : ("folder:" + top.id);
+      activeRootId = top.client_id != null ? String(top.client_id) : "unassigned";
     }
 
     // Build list of folder/client keys whose children (folders + files) should be rendered as columns 1..N
     const columnTargets = [];
     if (activeRootId === "unassigned") {
       columnTargets.push({ key: "unassigned", label: L("未分類", "Unassigned"), isClient: false, clientId: null, folderId: null });
-    } else if (activeRootId.startsWith("folder:")) {
       for (const f of folderChain) {
         columnTargets.push({ key: "folder:" + f.id, label: f.name, isClient: false, clientId: null, folderId: f.id });
       }
@@ -193,7 +191,9 @@
     const otherColsHtml = columnTargets.map((ct, idx) => {
       const childFolders = ct.folderId
         ? customFolders.filter((f) => f.parent_id === ct.folderId)
-        : (ct.isClient ? customFolders.filter((f) => !f.parent_id && f.client_id != null && String(f.client_id) === String(ct.clientId)) : []);
+        : (ct.isClient
+            ? customFolders.filter((f) => !f.parent_id && f.client_id != null && String(f.client_id) === String(ct.clientId))
+            : (ct.key === "unassigned" ? customFolders.filter((f) => !f.parent_id && f.client_id == null) : []));
       const colFiles = colFilesList[idx] || [];
       const nextTargetKey = columnTargets[idx + 1]?.key || null;
 

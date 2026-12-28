@@ -30,28 +30,27 @@ const sections = [
     ["audit_log","Audit log"]
   ]},
   { id:"tax", label:"Tax", tabs:[["tax_rates","Tax rates"],["tax_settings","Tax settings"],["sales_tax","Sales tax summary"],["sales_tax_audit","Sales tax audit"],["tax_returns","Tax returns"],["profits_tax","Profits tax provision"]] },
-  { id:"audit", label:"Audit", tabs:[
-    ["audit_banking","Bank Statements"],
-    ["audit_prior_tax","Prior Audit & Tax"],
-    ["audit_personal","Personal Docs"],
-    ["audit_loans","Loans"],
-    ["audit_statutory","Statutory Docs"],
-    ["audit_report","Generate report"]
-  ]},
   { id:"files", label:"Files", tabs:[["files","All files"],["document_register","Doc register"]] },
+  { id:"audit_banking", label:"Banking", directTab:"audit_banking", tabs:[] },
+  { id:"audit_prior_tax", label:"Prior Audit & Tax", directTab:"audit_prior_tax", tabs:[] },
+  { id:"audit_personal", label:"Personal Docs", directTab:"audit_personal", tabs:[] },
+  { id:"audit_loans", label:"Loans", directTab:"audit_loans", tabs:[] },
+  { id:"audit_statutory", label:"Statutory Docs", directTab:"audit_statutory", tabs:[] },
+  { id:"audit_report", label:"Generate report", directTab:"audit_report", tabs:[] },
+  { id:"audit_bot_settings", label:"Bot Settings", directTab:"audit_bot_settings", tabs:[] },
   { id:"crm_overview", label:"Overview", directTab:"crm_overview", tabs:[] },
   { id:"crm_leads", label:"Leads", directTab:"crm_leads", tabs:[["crm_leads","All leads"],["crm_lead_detail","Lead details"]] },
   { id:"crm_deals", label:"Deals", directTab:"crm_deals", tabs:[["crm_deals","All deals"],["crm_deal_detail","Deal details"]] },
+  { id:"crm_activities", label:"Activities", directTab:"crm_activities", tabs:[] },
   { id:"crm_companies", label:"Companies", directTab:"crm_companies", tabs:[] },
   { id:"contacts", label:"Contacts", directTab:"contacts_all", tabs:[
     ["contacts_all","All contacts"],["customers","Customers"],["suppliers","Suppliers"],
     ["contacts_archived","Archived"],["contact_groups","Groups"]
   ]},
-  { id:"crm_activities", label:"Activities", directTab:"crm_activities", tabs:[] },
-  { id:"crm_settings", label:"CRM Settings", directTab:"crm_settings", tabs:[] },
-  { id:"projects", label:"Projects", directTab:"projects", tabs:[["projects","All projects"],["time_entries","Time entries"],["staff_time","Staff time overview"]] },
-  { id:"chat", label:"Chat", directTab:"chat", tabs:[] },
   { id:"clients", label:"Clients", directTab:"clients", tabs:[["clients","Client list"]] },
+  { id:"projects", label:"Projects", directTab:"projects", tabs:[["projects","All projects"],["time_entries","Time entries"],["staff_time","Staff time overview"]] },
+  { id:"crm_settings", label:"CRM Settings", directTab:"crm_settings", tabs:[] },
+  { id:"chat", label:"Chat", directTab:"chat", tabs:[] },
 ];
 const api = async (tool, params = {}) => {
   const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== "" && v !== null));
@@ -385,8 +384,8 @@ function syncRailModuleTitle(category) {
   const title = $("railModuleTitle");
   if (!title) return;
   const labels = language === "tc"
-    ? { account: "會計", crm: "CRM", chat: "聊天" }
-    : { account: "Accounting", crm: "CRM", chat: "Chat" };
+    ? { account: "會計", audit: "審計", crm: "CRM", chat: "聊天" }
+    : { account: "Accounting", audit: "Audit", crm: "CRM", chat: "Chat" };
   title.textContent = labels[category] || labels.account;
 }
 function selectTab(nextTab, preferredSection) {
@@ -413,7 +412,7 @@ function selectTab(nextTab, preferredSection) {
   if (!section) return;
   const sectionChanged = activeSection !== section.id;
   activeSection = section.id;
-  const category = section.id === 'chat' ? 'chat' : ['crm_overview','crm_leads','crm_deals','crm_companies','contacts','crm_activities','crm_settings','projects','clients'].includes(section.id) ? 'crm' : 'account';
+  const category = section.id === 'chat' ? 'chat' : ['audit_banking','audit_prior_tax','audit_personal','audit_loans','audit_statutory','audit_report','audit_bot_settings'].includes(section.id) ? 'audit' : ['crm_overview','crm_leads','crm_deals','crm_companies','contacts','crm_activities','crm_settings','projects','clients'].includes(section.id) ? 'crm' : 'account';
   $('topbar').dataset.category = category;
   syncRailModuleTitle(category);
   document.querySelectorAll('[data-app-category]').forEach((button) => button.classList.toggle('on', button.dataset.appCategory === category));
@@ -526,8 +525,9 @@ function syncBreadcrumb() {
   const item = section.tabs.find(([id]) => id === tab);
   const label = item ? (item[1].includes('.') ? t(item[1]) : item[1]) : section.label;
   breadcrumb.hidden = false;
+  const isAudit = ['audit_banking','audit_prior_tax','audit_personal','audit_loans','audit_statutory','audit_report','audit_bot_settings'].includes(section.id);
   const isCrm = ['crm_overview','crm_leads','crm_deals','crm_companies','contacts','crm_activities','crm_settings','projects','clients'].includes(section.id);
-  const accountLink = isCrm ? '<button type="button" data-breadcrumb="contacts">CRM</button>' : '<button type="button" data-breadcrumb="home">Accounting</button>';
+  const accountLink = isAudit ? '<button type="button" data-breadcrumb="audit_banking">Audit</button>' : isCrm ? '<button type="button" data-breadcrumb="crm_overview">CRM</button>' : '<button type="button" data-breadcrumb="home">Accounting</button>';
   const sectionLink = '<button type="button" data-breadcrumb="' + esc(section.id) + '">' + esc(section.label) + '</button>';
   breadcrumb.innerHTML = section.id === 'home' ? accountLink + ' / <span>Home</span>' : accountLink + ' / ' + (label !== section.label ? sectionLink + ' / <span>' + esc(label) + '</span>' : '<span>' + esc(section.label) + '</span>');
 }

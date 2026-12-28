@@ -1,5 +1,6 @@
 // Baileys WhatsApp session + message loop. Safe to start unlinked: waits for QR.
 import { mkdirSync, rmSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import http from "node:http";
 import { join } from "node:path";
 import { routeInbound, unwrapMessage } from "./router.js";
@@ -142,14 +143,15 @@ export function createBridge({ store, omb, sessionDir, onState, connectFactory, 
       if (store.isHumanHandoff(decision.phone)) {
         return;
       }
+      const pm = store.getPasswordMessages();
       if (store.isVerified(decision.phone) && store.matchesAccess(decision.text)) { await replyText(jid, '你已經通過驗證。'); return; }
       if (!store.isVerified(decision.phone)) {
-        if (decision.image || decision.document || decision.video || !store.accessConfigured()) { await replyText(jid, store.accessConfigured() ? '你好！請先輸入管理員提供嘅密碼。' : '你好！WhatsApp 驗證尚未設定，請聯絡管理員。'); return; }
+        if (decision.image || decision.document || decision.video || !store.accessConfigured()) { await replyText(jid, store.accessConfigured() ? pm.prompt : '你好！WhatsApp 驗證尚未設定，請聯絡管理員。'); return; }
         const result = store.verifyAccess(decision.phone, decision.text);
-        if (result === 'ok') { await replyText(jid, '驗證成功，有效期為 12 小時。\n\n' + store.roleMenuText()); }
-        else if (result === 'locked') await replyText(jid, '驗證次數過多，請 15 分鐘後再試。');
+        if (result === 'ok') { await replyText(jid, store.formatPasswordVerifiedText() + '\n\n' + store.roleMenuText()); }
+        else if (result === 'locked') await replyText(jid, pm.locked);
         else if (result === 'not-configured') await replyText(jid, 'WhatsApp 驗證尚未設定，請聯絡管理員。');
-        else await replyText(jid, '你好！請輸入管理員提供嘅密碼以繼續。');
+        else await replyText(jid, pm.prompt);
         return;
       }
       if (decision.video) { await replyText(jid, '暫時唔支援影片。請上載相片、PDF 或 DOCX。'); return; }
@@ -166,7 +168,7 @@ export function createBridge({ store, omb, sessionDir, onState, connectFactory, 
       if (session.stage === 'role') {
         const allowAdmin = store.isAdminMenuEnabled();
         if (allowAdmin) {
-          if (plain && text === '1') { store.setRoleSession(decision.phone,{stage:'admin-password'}); await replyText(jid, store.get().adminAccessConfigured ? '請輸入管理員密碼。' : '管理員密碼尚未設定，請聯絡管理員。'); }
+          if (plain && text === '1') { store.setRoleSession(decision.phone,{stage:'admin-password'}); await replyText(jid, store.get().adminAccessConfigured ? pm.adminPrompt : '管理員密碼尚未設定，請聯絡管理員。'); }
           else if (plain && text === '2') { store.setRoleSession(decision.phone,{stage:'client-name'}); await replyText(jid,store.get().roleMenu.namePrompt); }
           else await replyText(jid,store.roleMenuText());
           return;
@@ -175,11 +177,11 @@ export function createBridge({ store, omb, sessionDir, onState, connectFactory, 
         session = { stage: 'client-name' };
       }
       if (session.stage === 'admin-password') {
-        if (!plain) { await replyText(jid,'請輸入管理員密碼。'); return; }
+        if (!plain) { await replyText(jid, pm.adminPrompt); return; }
         const result=store.verifyAdmin(decision.phone,text);
         if (result === 'ok') await replyText(jid,store.welcome(decision.phone));
-        else if (result === 'locked') await replyText(jid,'驗證次數過多，請 15 分鐘後再試。');
-        else await replyText(jid,result === 'not-configured' ? '管理員密碼尚未設定，請聯絡管理員。' : '管理員密碼不正確，請再試。');
+        else if (result === 'locked') await replyText(jid, pm.locked);
+        else await replyText(jid,result === 'not-configured' ? '管理員密碼尚未設定，請聯絡管理員。' : pm.adminInvalid);
         return;
       }
       if (session.stage === 'client-welcome') {
@@ -199,8 +201,66 @@ export function createBridge({ store, omb, sessionDir, onState, connectFactory, 
         session={stage:'client',contactId:id,name:text}; store.setRoleSession(decision.phone,session);
         await replyText(jid,`你好，${text}！\n\n${store.clientMenuText()}`); return;
       }
-      if (session.stage !== 'admin' && session.stage !== 'client' && session.stage !== 'client-request') { store.setRoleSession(decision.phone,{stage:'role'}); await replyText(jid,store.roleMenuText()); return; }
-      if ((session.stage === 'client' || session.stage === 'client-request') && plain) {
+      if (session.stage !== 'admin' && session.stage !== 'client' && session.stage !== 'client-request' && session.stage !== 'client-upload-cat' && session.stage !== 'client-upload-file' && session.stage !== 'client-submenu') { store.setRoleSession(decision.phone,{stage:'role'}); await replyText(jid,store.roleMenuText()); return; }
+      if ((session.stage === 'client' || session.stage === 'client-request' || session.stage === 'client-upload-cat' || session.stage === 'client-upload-file' || session.stage === 'client-submenu') && plain) {
+        if (session.stage === 'client-submenu') {
+          if (text === '0' || /^(取消|cancel|menu|選單)$/i.test(text)) {
+            store.setRoleSession(decision.phone, { stage: 'client', contactId: session.contactId, name: session.name });
+            await replyText(jid, store.clientMenuText());
+            return;
+          }
+          const subItems = Array.isArray(session.subItems) ? session.subItems : [];
+          const sIdx = /^\d+$/.test(text) ? Number(text) - 1 : -1;
+          if (sIdx >= 0 && sIdx < subItems.length) {
+            const sub = subItems[sIdx];
+            const subLbl = typeof sub === 'string' ? sub : (sub.label || '');
+            const subPath = typeof sub === 'string' ? '' : (sub.folderPath || '');
+            if (subPath) {
+              store.setRoleSession(decision.phone, { stage: 'client-upload-file', contactId: session.contactId, name: session.name, uploadCategory: subLbl, uploadFolderPath: subPath });
+              await replyText(jid, store.uploadSelectedText(subLbl));
+            } else {
+              store.setRoleSession(decision.phone, { stage: 'client-request', contactId: session.contactId, name: session.name, kind: session.parentKind || 'enquiry', subLabel: subLbl });
+              await replyText(jid, `你已選擇「${subLbl}」，請輸入你嘅資料或問題（輸入「取消」返回主選單）。`);
+            }
+            return;
+          }
+          await replyText(jid, [`請選擇「${session.parentLabel || ''}」子項目：`, ...subItems.map((x, i) => `${i + 1}. ${typeof x === 'string' ? x : x.label}`), '0. 返回主選單'].join('\n'));
+          return;
+        }
+        if (session.stage === 'client-upload-cat') {
+          if (text === '0' || /^(取消|cancel|menu|選單)$/i.test(text)) {
+            store.setRoleSession(decision.phone, { stage: 'client', contactId: session.contactId, name: session.name });
+            await replyText(jid, store.clientMenuText());
+            return;
+          }
+          const upOpts = store.get().roleMenu?.uploadOptions || [];
+          const idx = /^\d+$/.test(text) ? Number(text) - 1 : -1;
+          if (idx >= 0 && idx < upOpts.length) {
+            const item = upOpts[idx];
+            const cat = typeof item === 'string' ? item : item.label;
+            const folderPath = typeof item === 'string' ? '' : (item.folderPath || '');
+            const filePrefix = typeof item === 'string' ? '' : (item.filePrefix || '');
+            store.setRoleSession(decision.phone, { stage: 'client-upload-file', contactId: session.contactId, name: session.name, uploadCategory: cat, uploadFolderPath: folderPath, uploadFilePrefix: filePrefix });
+            await replyText(jid, store.uploadSelectedText(cat));
+            return;
+          }
+          await replyText(jid, store.uploadMenuText());
+          return;
+        }
+        if (session.stage === 'client-upload-file') {
+          if (text === '0' || /^(類別|category)$/i.test(text)) {
+            store.setRoleSession(decision.phone, { stage: 'client-upload-cat', contactId: session.contactId, name: session.name });
+            await replyText(jid, store.uploadMenuText());
+            return;
+          }
+          if (/^(取消|cancel|menu|選單)$/i.test(text)) {
+            store.setRoleSession(decision.phone, { stage: 'client', contactId: session.contactId, name: session.name });
+            await replyText(jid, store.clientMenuText());
+            return;
+          }
+          await replyText(jid, store.uploadSelectedText(session.uploadCategory || '文件'));
+          return;
+        }
         if (session.stage === 'client-request') {
           if (/^(取消|cancel)$/i.test(text)) { store.setRoleSession(decision.phone,{stage:'client',contactId:session.contactId,name:session.name}); await replyText(jid,'已取消。\n\n'+store.clientMenuText()); return; }
           if (!text || text.length>4000) { await replyText(jid,'請輸入內容（最多 4000 字）。'); return; }
@@ -208,12 +268,53 @@ export function createBridge({ store, omb, sessionDir, onState, connectFactory, 
           catch { await replyText(jid,'暫時未能儲存，請稍後再試。'); }
           return;
         }
-        if (text === '1') { await replyText(jid,'請直接上載相片、PDF 或 DOCX；暫不支援影片。'); return; }
-        if (text === '2' || text === '4') { store.setRoleSession(decision.phone,{...session,stage:'client-request',kind:text === '2' ? 'application' : 'enquiry'}); await replyText(jid,text === '2' ? '請輸入新申請嘅資料。' : '請輸入你嘅問題。'); return; }
-        if (text === '3') { try { const rows=await books('/whatsapp-requests?contact='+encodeURIComponent(session.contactId)); await replyText(jid,rows.length ? '你最近嘅記錄：\n'+rows.map(r=>`#${r.id} · ${r.kind === 'application' ? '申請' : '查詢'} · ${r.status}`).join('\n') : '暫時冇你嘅申請或查詢記錄。'); } catch { await replyText(jid,'暫時未能查詢，請稍後再試。'); } return; }
-        if (text === '5' || /^(logout|登出)$/i.test(text)) {
+        const visOpts = store.visibleClientOptions();
+        const pickedIdx = /^\d+$/.test(text) ? Number(text) - 1 : -1;
+        const picked = pickedIdx >= 0 && pickedIdx < visOpts.length ? visOpts[pickedIdx] : null;
+        const pickedLabel = picked ? String(picked.label || '').trim() : '';
+        if (/^(logout|登出)$/i.test(text) || (pickedLabel && /^(logout|登出)$/i.test(pickedLabel))) {
           store.logoutPhone(decision.phone);
           await replyText(jid, store.isClientPasswordRequired() ? '你已成功登出。下次使用請重新輸入密碼。' : '你已成功登出。下次發送訊息即可重新開始。');
+          return;
+        }
+        if (picked && picked.origIndex === 0) {
+          const upOpts = store.get().roleMenu?.uploadOptions || [];
+          if (upOpts.length) {
+            store.setRoleSession(decision.phone, { stage: 'client-upload-cat', contactId: session.contactId, name: session.name });
+            await replyText(jid, store.uploadMenuText());
+          } else {
+            await replyText(jid,'請直接上載相片、PDF 或 DOCX；暫不支援影片。');
+          }
+          return;
+        }
+        if (picked && picked.origIndex !== 0) {
+          const allSubs = store.get().roleMenu?.clientOptionSubmenus || [];
+          const customSubs = Array.isArray(allSubs[picked.origIndex]) ? allSubs[picked.origIndex] : [];
+          if (customSubs.length) {
+            store.setRoleSession(decision.phone, {
+              stage: 'client-submenu',
+              contactId: session.contactId,
+              name: session.name,
+              parentLabel: pickedLabel,
+              parentKind: picked.origIndex === 1 ? 'application' : 'enquiry',
+              subItems: customSubs,
+            });
+            await replyText(jid, [`請選擇「${pickedLabel}」子項目：`, ...customSubs.map((x, i) => `${i + 1}. ${typeof x === 'string' ? x : x.label}`), '0. 返回主選單'].join('\n'));
+            return;
+          }
+        }
+        if (picked && (picked.origIndex === 1 || picked.origIndex === 3)) {
+          store.setRoleSession(decision.phone,{...session,stage:'client-request',kind:picked.origIndex === 1 ? 'application' : 'enquiry'});
+          await replyText(jid,picked.origIndex === 1 ? '請輸入新申請嘅資料。' : '請輸入你嘅問題。');
+          return;
+        }
+        if (picked && picked.origIndex === 2) {
+          try { const rows=await books('/whatsapp-requests?contact='+encodeURIComponent(session.contactId)); await replyText(jid,rows.length ? '你最近嘅記錄：\n'+rows.map(r=>`#${r.id} · ${r.kind === 'application' ? '申請' : '查詢'} · ${r.status}`).join('\n') : '暫時冇你嘅申請或查詢記錄。'); } catch { await replyText(jid,'暫時未能查詢，請稍後再試。'); }
+          return;
+        }
+        if (picked && pickedLabel) {
+          store.setRoleSession(decision.phone, { ...session, stage: 'client-request', kind: 'enquiry' });
+          await replyText(jid, `你已選擇「${pickedLabel}」，請輸入你嘅資料或問題。`);
           return;
         }
         if (!store.getAiConfig().enableClientAi || /^(menu|選單)$/i.test(text)) {
@@ -287,10 +388,36 @@ export function createBridge({ store, omb, sessionDir, onState, connectFactory, 
           const data = attachment.data;
           const valid = image ? (image.mime === 'image/jpeg' ? data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff : image.mime === 'image/png' ? data.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])) : data.toString('ascii',0,4) === 'RIFF' && data.toString('ascii',8,12) === 'WEBP') : (document.mime === 'application/pdf' ? data.subarray(0,5).toString() === '%PDF-' : data[0] === 0x50 && data[1] === 0x4b && data[2] === 0x03 && data[3] === 0x04 && data.includes(Buffer.from('[Content_Types].xml')) && data.includes(Buffer.from('word/')));
           if (!valid) { await replyText(jid, '檔案格式唔符合標示，請重新上載有效嘅相片、PDF 或 DOCX。'); return; }
-          const name = document?.name || `whatsapp-photo-${Date.now()}.${image.mime === 'image/png' ? 'png' : image.mime === 'image/webp' ? 'webp' : 'jpg'}`;
-          const params = new URLSearchParams({client:String(selected?.id || 'unassigned'),name,source:'whatsapp',...(session.contactId ? {contact:session.contactId} : {})});
+          const rawName = document?.name || `whatsapp-photo.${image.mime === 'image/png' ? 'png' : image.mime === 'image/webp' ? 'webp' : 'jpg'}`;
+          const upCat = session.uploadCategory ? String(session.uploadCategory).trim() : '';
+          const upPath = session.uploadFolderPath ? String(session.uploadFolderPath).trim().replace(/^\/+|\/+$/g, '') : '';
+          const extMatch = rawName.match(/(\.[a-zA-Z0-9]{1,8})$/);
+          const ext = extMatch ? extMatch[1].toLowerCase() : (image ? (image.mime === 'image/png' ? '.png' : image.mime === 'image/webp' ? '.webp' : '.jpg') : '.pdf');
+          const globalPrefix = String(store.get().roleMenu?.uploadFilePrefix || '').trim();
+          const prefixSrc = globalPrefix || (upPath ? upPath.split('/').pop() : '') || upCat || 'UPLOAD';
+          const filePrefix = prefixSrc.toUpperCase().replace(/[^A-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'UPLOAD';
+          const hkDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Hong_Kong', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()).replace(/-/g, '');
+          const shortId = randomBytes(5).toString('base64url').replace(/[^a-zA-Z0-9]/g, '').toLowerCase().slice(0, 7) || String(Date.now()).slice(-7);
+          const name = `${filePrefix}_${hkDate}_${shortId}${ext}`;
+          const clientFolder = !selected && session.name
+            ? String(session.name).trim().replace(/[\\/\x00-\x1f]/g, '_').slice(0, 80)
+            : '';
+          const effectiveSubpath = [clientFolder, upPath].filter(Boolean).join('/');
+          const params = new URLSearchParams({
+            client: String(selected?.id || 'unassigned'),
+            name,
+            source: 'whatsapp',
+            ...(session.contactId ? { contact: session.contactId } : {}),
+            ...(effectiveSubpath ? { subpath: effectiveSubpath } : {}),
+          });
           await books('/files?' + params, {method:'POST',data:attachment.data,mime:attachment.mime});
-          await replyText(jid, selected ? `檔案已上載到「${selected.name}」資料夾。` : '檔案已上載到「未分類」資料夾。');
+          if (upCat) {
+            const locLabel = selected ? `${selected.name}${upPath ? ' / ' + upPath : ''}` : `Unassigned${effectiveSubpath ? ' / ' + effectiveSubpath.replace(/\//g, ' / ') : ''}`;
+            await replyText(jid, `已收到「${upCat}」文件：${name} ✅\n儲存路徑：${locLabel}\n可繼續傳送同類文件，或輸入「0」轉選其他類別、「menu」返回主選單。`);
+          } else {
+            const locLabel = selected ? selected.name : (clientFolder ? `Unassigned / ${clientFolder}` : '未分類');
+            await replyText(jid, `檔案已上載：${name}\n儲存路徑：${locLabel}`);
+          }
           return;
         }
         const result = await omb.sendAndWait(store, greeting.text || decision.text, {

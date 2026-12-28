@@ -507,12 +507,46 @@
     const net = Number(pl.net_profit ?? (inc - exp));
     const margin = inc > 0 ? ` · ${L("利潤率", "Margin")} ${(net / inc * 100).toFixed(1)}%` : "";
 
+    const hr = (typeof hkHour === "function") ? hkHour() : new Date().getHours();
+    const rawUser = (document.querySelector("#profileToggle .profile-name")?.textContent || "").trim();
+    const userName = rawUser && !/^(account|帳戶)$/i.test(rawUser) ? rawUser : "";
+    const greetWord = hr < 12
+      ? L("早安", "Good morning")
+      : hr < 18
+        ? L("午安", "Good afternoon")
+        : L("晚上好", "Good evening");
+    const greetingTitle = userName ? `${greetWord}, ${userName}` : greetWord;
+
+    const fmtStatVal = (val) => {
+      const n = Number(val || 0);
+      const abs = Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const sign = n < 0 ? "-" : "";
+      return `<span class="ov-stat-cur">${esc(currency || "HKD")}</span>${sign}${abs}`;
+    };
+
     const kpis = `
-      <div class="ios-tiles">
-        <div class="ios-tile ok" data-jump="pl"><div class="lbl">${esc(L("總收入", "Total Income"))}</div><strong>${esc(fmtFull(currency, inc))}</strong></div>
-        <div class="ios-tile" data-jump="pl"><div class="lbl">${esc(L("總支出", "Total Expenses"))}</div><strong>${esc(fmtFull(currency, exp))}</strong></div>
-        <div class="ios-tile ${net >= 0 ? "ok" : "overdue"}" data-jump="pl"><div class="lbl">${esc(L("淨利潤 / (虧損)", "Net Profit / (Loss)"))}</div><strong>${esc(fmtFull(currency, net))}</strong></div>
-        <div class="ios-tile" data-jump="bank"><div class="lbl">${esc(L("銀行及現金結餘", "Bank & Cash Balance"))}</div><strong>${esc(fmtFull(currency, totalBank))}</strong></div>
+      <div class="ov-hero-header">
+        <div class="ov-hero-greet">
+          <h1>${esc(greetingTitle)}</h1>
+        </div>
+        <div class="ov-hero-stats">
+          <button type="button" class="ov-hero-stat" data-jump="pl">
+            <span class="ov-hero-stat-val">${fmtStatVal(inc)}</span>
+            <span class="ov-hero-stat-lbl">${esc(L("總收入", "Total Income"))}</span>
+          </button>
+          <button type="button" class="ov-hero-stat" data-jump="pl">
+            <span class="ov-hero-stat-val">${fmtStatVal(exp)}</span>
+            <span class="ov-hero-stat-lbl">${esc(L("總支出", "Total Expenses"))}</span>
+          </button>
+          <button type="button" class="ov-hero-stat${net < 0 ? " is-neg" : ""}" data-jump="pl">
+            <span class="ov-hero-stat-val">${fmtStatVal(net)}</span>
+            <span class="ov-hero-stat-lbl">${esc(L("淨利潤 / (虧損)", "Net Profit / (Loss)"))}</span>
+          </button>
+          <button type="button" class="ov-hero-stat" data-jump="bank">
+            <span class="ov-hero-stat-val">${fmtStatVal(totalBank)}</span>
+            <span class="ov-hero-stat-lbl">${esc(L("銀行及現金結餘", "Bank & Cash Balance"))}</span>
+          </button>
+        </div>
       </div>`;
 
     const chartCards = [];
@@ -605,17 +639,21 @@
         </section>`);
     }
 
-    main.innerHTML = `
-      <div class="ios-sales ios-accounting">
-        <div class="ios-title-row">
-          <div>
-            <h1>${esc(L("主頁", "Home"))}</h1>
-          </div>
-        </div>
-        ${kpis}
-        ${chartCards.length ? `<div class="ov-grid-2">${chartCards.join("")}</div>` : ""}
-        ${lowerCards.length ? `<div class="ov-grid-3">${lowerCards.join("")}</div>` : ""}
-      </div>`;
+    const homeBody = `
+      ${kpis}
+      ${chartCards.length ? `<div class="ov-grid-2">${chartCards.join("")}</div>` : ""}
+      ${lowerCards.length ? `<div class="ov-grid-3">${lowerCards.join("")}</div>` : ""}`;
+
+    main.innerHTML = `<div class="ios-sales ios-accounting">${
+      window.jbPdShell
+        ? window.jbPdShell.render({
+            parent: L("會計", "Accounting"),
+            title: L("主頁", "Home"),
+            bodyHtml: homeBody,
+          })
+        : `<div class="ios-title-row"><div><h1>${esc(L("主頁", "Home"))}</h1></div></div>${homeBody}`
+    }</div>`;
+    if (window.jbPdShell) window.jbPdShell.wire(() => { if (typeof render === "function") render(); });
 
     wireTooltips(main);
   }

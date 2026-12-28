@@ -13,9 +13,15 @@
     st.textContent = `
       @keyframes jbBellPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.14); } }
       .jb-bell-wrap { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; }
-      .jb-bell-btn { position: relative; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line, #cbd5e1); border-radius: 999px; background: var(--card, #fff); color: var(--ink, #0f172a); box-shadow: 0 2px 8px rgba(0,0,0,.08); cursor: pointer; transition: background .15s, border-color .15s; }
-      .jb-bell-btn:hover { background: var(--bg-subtle, #f1f5f9); }
+      .jb-bell-btn { position: relative; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line, #cbd5e1); border-radius: 999px; background: var(--card, #fff); color: var(--ink, #0f172a); box-shadow: 0 2px 8px rgba(0,0,0,.08); cursor: pointer; transition: background .15s, border-color .15s, box-shadow .15s; }
+      .jb-bell-btn:hover { background: var(--bg-subtle, #f1f5f9); border-color: rgba(148, 163, 184, 0.45); box-shadow: 0 3px 10px rgba(15, 23, 42, 0.1); }
       .jb-bell-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+      .pd-topbar > .jb-bell-wrap { margin-left: -6px; }
+      .pd-topbar:not(:has(.pd-topbar-center)) > .jb-bell-wrap { margin-left: auto; }
+      .pd-topbar .jb-bell-btn { border: 1px solid rgba(148, 163, 184, 0.28); background: #ffffff; color: #334155; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06); }
+      .pd-topbar .jb-bell-btn:hover { background: #ffffff; color: #0f172a; border-color: rgba(148, 163, 184, 0.48); }
+      html[data-theme="dark"] .pd-topbar .jb-bell-btn { background: #1e293b; border-color: rgba(255, 255, 255, 0.14); color: #f8fafc; }
+      html[data-theme="dark"] .pd-topbar .jb-bell-btn:hover { background: #334155; color: #ffffff; }
       .jb-bell-badge { position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; color: #fff; background: var(--accent, #2563eb); box-shadow: 0 0 0 2px var(--card, #fff); pointer-events: none; }
       .jb-bell-badge.running { background: #168351; animation: jbBellPulse 1.6s infinite; }
       .jb-bell-badge.done { background: #168351; min-width: 9px; height: 9px; padding: 0; top: 3px; right: 3px; }
@@ -48,6 +54,35 @@
   let latestJobs = [];
   let latestCrmRem = { overdue: [], due_today: [], upcoming: [], counts: { overdue: 0, due_today: 0, upcoming: 0, urgent: 0 } };
   let panelOpen = false;
+  let bellWrapEl = null;
+  let bellBtnEl = null;
+  let bellBadgeEl = null;
+  let bellPanelEl = null;
+  let bellHomeParent = null;
+  let bellHomeNext = null;
+
+  function syncBellMount() {
+    if (!bellWrapEl) return;
+    const pdTopbar = document.querySelector("#main .pd-topbar");
+    if (pdTopbar) {
+      if (bellWrapEl.parentNode !== pdTopbar) {
+        const center = pdTopbar.querySelector(":scope > .pd-topbar-center");
+        if (center) {
+          center.insertAdjacentElement("afterend", bellWrapEl);
+        } else {
+          pdTopbar.appendChild(bellWrapEl);
+        }
+      }
+      return;
+    }
+    if (bellHomeParent && bellWrapEl.parentNode !== bellHomeParent) {
+      if (bellHomeNext && bellHomeNext.parentNode === bellHomeParent) {
+        bellHomeParent.insertBefore(bellWrapEl, bellHomeNext);
+      } else {
+        bellHomeParent.appendChild(bellWrapEl);
+      }
+    }
+  }
 
   const getActiveClient = () => document.getElementById("client")?.value || "";
 
@@ -67,8 +102,8 @@
   }
 
   function renderBellUi() {
-    const badge = document.getElementById("aiJobsBellBadge");
-    const panel = document.getElementById("aiJobsBellPanel");
+    const badge = bellBadgeEl || document.getElementById("aiJobsBellBadge");
+    const panel = bellPanelEl || document.getElementById("aiJobsBellPanel");
     if (!badge || !panel) return;
 
     const activeCount = latestJobs.filter((j) => j.status === "queued" || j.status === "running").length;
@@ -233,6 +268,12 @@
     const btn = document.getElementById("aiJobsBellBtn");
     const wrap = document.getElementById("aiJobsBellWrap");
     if (!btn || !wrap) return;
+    bellWrapEl = wrap;
+    bellBtnEl = btn;
+    bellBadgeEl = document.getElementById("aiJobsBellBadge");
+    bellPanelEl = document.getElementById("aiJobsBellPanel");
+    bellHomeParent = wrap.parentNode;
+    bellHomeNext = wrap.nextSibling;
 
     btn.addEventListener("click", (ev) => {
       ev.stopPropagation();
@@ -251,6 +292,13 @@
       }
     });
 
+    const mainEl = document.getElementById("main");
+    if (mainEl && typeof MutationObserver !== "undefined") {
+      const obs = new MutationObserver(() => syncBellMount());
+      obs.observe(mainEl, { childList: true, subtree: true });
+    }
+    syncBellMount();
+
     window.addEventListener("jb-batch-job-started", (ev) => {
       const j = ev?.detail?.job;
       if (j?.id) knownStatuses.set(j.id, j.status || "queued");
@@ -268,6 +316,8 @@
 
     // Initial check once clients load
     window.jbNotificationsRefresh = pollNow;
+    window.jbRefreshAiJobsBell = pollNow;
+    window.jbSyncBellMount = syncBellMount;
     setTimeout(pollNow, 1200);
   }
 

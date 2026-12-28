@@ -8,7 +8,7 @@ function syncChatPanel() {
   document.querySelector('.content').classList.toggle('has-chat-control', !full);
   document.querySelector('.content').classList.toggle('invoice-page', tab === 'invoices');
   const titleKey = full ? 'nav.chat' : tab === 'dashboard' ? 'nav.dashboard' : sections.flatMap(section => section.tabs).find(([id]) => id === tab)?.[1];
-  $('pageTitle').hidden = full || tab === 'files';
+  $('pageTitle').hidden = full || ['dashboard', 'files', 'clients', 'projects', 'time_entries', 'staff_time', 'project_settings'].includes(tab);
   $('pageTitle').textContent = titleKey ? t(titleKey) : '';
   const searchable = ['bank','journal','ledger','coa','pl','bs','tb','ar','ap'].includes(tab);
   $('moduleSearch').hidden = !searchable;
@@ -253,7 +253,7 @@ async function render() {
 
     const activeCount = clState.tab === "wa" ? filteredWa.length : clState.tab === "requests" ? filteredReq.length : filteredClients.length;
     const countLabel = clState.tab === "wa" ? "WhatsApp contacts" : clState.tab === "requests" ? "inquiries" : "clients";
-    const hasFilters = Boolean(clState.search || (clState.tab === "clients" && clState.currency) || (clState.tab === "requests" && clState.reqStatus));
+    const hasFilters = Boolean(clState.search || (clState.tab === "requests" && clState.reqStatus));
 
     const clSel = clState.selected || (clState.selected = new Set());
     let tableHtml = "";
@@ -326,10 +326,6 @@ async function render() {
         '<button type="button" class="hs-seg-tab' + (clState.tab === "requests" ? " active" : "") + '" data-cl-tab="requests">申請及查詢 (' + whatsappRequests.length + ')</button>' +
       '</nav>';
     const clFiltersHtml =
-      (clState.tab === "clients"
-        ? '<select class="crm-filter-pill' + (clState.currency ? ' active' : '') + '" id="crmClientsFCur"><option value="">Currency</option>' +
-          currencies.map((cur) => '<option value="' + esc(cur) + '"' + (clState.currency === cur ? ' selected' : '') + '>' + esc(cur) + '</option>').join('') + '</select>'
-        : '') +
       (clState.tab === "requests"
         ? '<select class="crm-filter-pill' + (clState.reqStatus ? ' active' : '') + '" id="crmClientsFReqSt"><option value="">狀態</option>' +
           ['收到', '處理中', '已完成'].map((st) => '<option value="' + esc(st) + '"' + (clState.reqStatus === st ? ' selected' : '') + '>' + esc(st) + '</option>').join('') + '</select>'
@@ -1416,6 +1412,7 @@ loadClients().then((ok) => ok && render());
     const category = button.dataset.appCategory;
     if (category === 'admin') { $('adminToggle').click(); return; }
     if (category === 'chat') selectTab('chat', 'chat');
+    else if (category === 'audit') selectTab('audit_banking', 'audit_banking');
     else if (category === 'crm') selectTab('crm_overview', 'crm_overview');
     else selectTab('dashboard', 'home');
   });

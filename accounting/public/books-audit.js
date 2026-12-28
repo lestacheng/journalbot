@@ -11,6 +11,38 @@
   const isTc = () => typeof language === "undefined" || language !== "en";
   const L = (tc, en) => (isTc() ? tc : en);
 
+  function fmtDateTime(raw, short = false) {
+    if (!raw) return "—";
+    const s = String(raw).trim();
+    if (!s) return "—";
+    // Treat timezone-less DB timestamps ("YYYY-MM-DD HH:MM:SS" or "YYYY-MM-DDTHH:MM:SS") as UTC
+    const normalized = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(s) && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(s)
+      ? s.replace(" ", "T") + "Z"
+      : s;
+    const d = new Date(normalized);
+    if (Number.isNaN(d.getTime())) return s.slice(short ? 5 : 0, 16).replace("T", " ");
+    try {
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Hong_Kong",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).formatToParts(d);
+      const get = (t) => parts.find((p) => p.type === t)?.value || "";
+      const hh = get("hour") === "24" ? "00" : get("hour");
+      return short
+        ? `${get("month")}-${get("day")} ${hh}:${get("minute")}`
+        : `${get("year")}-${get("month")}-${get("day")} ${hh}:${get("minute")}`;
+    } catch {
+      const pad = (n) => String(n).padStart(2, "0");
+      const base = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      return short ? base.slice(5) : base;
+    }
+  }
+
   const AUDIT_STAGES = [
     {
       num: 1,
@@ -18,9 +50,9 @@
       bucket: "bank_cash",
       category: "02_BANKING",
       folderMatch: /02_銀行|bank\s*&\s*cash|banking/i,
-      title_en: "Bank Statements",
+      title_en: "Banking",
       title_tc: "銀行月結單",
-      short_en: "Bank Statements",
+      short_en: "Banking",
       short_tc: "銀行月結單",
       desc_en: "Collect 12+1 months of HKD/FX bank statements, verify opening-to-closing balance continuity, and import statement lines.",
       desc_tc: "收集全年 12+1 個月港幣/外幣銀行月結單、核對期初期末結餘連貫性，並匯入銀行流水。",
@@ -184,7 +216,7 @@
       .aud-doc-tiles { display: flex; gap: 10px; padding: 14px 18px 16px; overflow-x: auto; }
       .aud-doc-tiles .aud-month-tile { flex: 0 0 156px; padding: 10px 10px; }
       .aud-doc-tiles .aud-month-ym { max-width: 136px; overflow: hidden; text-overflow: ellipsis; }
-      .aud-month-tile { border: 1px solid var(--border, #e5e7eb); border-radius: 12px; padding: 10px 6px; text-align: center; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; background: var(--card, #fff); cursor: pointer; font-family: inherit; transition: border-color .15s, box-shadow .15s, transform .12s; }
+      .aud-month-tile { position: relative; user-select: none; border: 1px solid var(--border, #e5e7eb); border-radius: 12px; padding: 10px 6px; text-align: center; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; background: var(--card, #fff); cursor: pointer; font-family: inherit; transition: border-color .15s, box-shadow .15s, transform .12s; }
       .aud-month-tile:hover { transform: translateY(-1px); box-shadow: 0 3px 10px rgba(15, 23, 42, .07); }
       .aud-month-tile.ok { border-color: #86efac; background: #f0fdf4; }
       .aud-month-tile.imported { border-color: #cbd5e1; background: #f1f5f9; }
@@ -193,6 +225,18 @@
       .aud-month-tile.missing { border-style: dashed; border-color: #cbd5e1; background: var(--bg-subtle, #f8fafc); }
       .aud-month-tile.post-ye { box-shadow: inset 0 0 0 1px rgba(37, 99, 235, .25); }
       .aud-month-tile.selected { border-color: var(--accent, #2563eb); border-style: solid; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #2563eb) 28%, transparent); }
+      .aud-month-tile.multi-selected { border-color: #2563eb; border-style: solid; background: #eff6ff; box-shadow: 0 0 0 2px rgba(37, 99, 235, .22); }
+      .aud-month-tile.ok.multi-selected { background: #ecfdf5; border-color: #16a34a; box-shadow: 0 0 0 2px rgba(22, 163, 74, .22); }
+      .aud-month-chk { position: absolute; top: 5px; right: 5px; width: 14px; height: 14px; margin: 0; accent-color: var(--accent, #2563eb); cursor: pointer; opacity: 0; transition: opacity .12s; }
+      .aud-month-tile:hover .aud-month-chk,
+      .aud-month-tile.multi-selected .aud-month-chk,
+      .aud-months.has-multi .aud-month-chk,
+      .aud-month-chk:checked,
+      .aud-month-chk:focus-visible { opacity: 1; }
+      .aud-month-bulk-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 0 18px 14px; padding: 8px 14px; border-radius: 12px; border: 1px solid #bfdbfe; background: #eff6ff; font-size: 12.5px; color: #1e3a8a; }
+      .aud-month-bulk-bar .aud-bulk-info { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+      .aud-month-bulk-bar .aud-bulk-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .aud-month-bulk-bar .btn.sm { height: 28px; padding: 0 12px; font-size: 12px; border-radius: 999px; }
       .aud-month-ym { font-size: 12px; font-weight: 700; color: var(--fg, #0f172a); white-space: nowrap; }
       .aud-month-tag { font-size: 10px; font-weight: 700; color: #2563eb; background: #dbeafe; padding: 1px 6px; border-radius: 5px; }
       .aud-month-icon { width: 22px; height: 22px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; }
@@ -376,7 +420,11 @@
       .aud-pdf-link-btn { border: 0; background: transparent; padding: 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--accent, #2563eb); cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
       .aud-pdf-link-btn:hover { text-decoration: underline; }
 
-      .content.aud-pdf-panel-open { padding-right: var(--aud-pdf-width, 46vw); transition: padding-right .2s ease; }
+      .content.aud-pdf-panel-open { padding-right: var(--aud-pdf-width, 46vw) !important; box-sizing: border-box; overflow-x: auto !important; transition: padding-right .2s ease; }
+      .content.aud-pdf-panel-open .pd-page { min-width: 0; overflow-x: auto; }
+      .content.aud-pdf-panel-open .pd-table-area,
+      .content.aud-pdf-panel-open .ios-table-wrap,
+      .content.aud-pdf-panel-open .ios-card { min-width: 0; overflow-x: auto !important; }
       .content.aud-pdf-resizing { transition: none; }
       .content.aud-pdf-resizing iframe { pointer-events: none; }
       .aud-pdf-drawer { position: fixed; top: 0; right: 0; bottom: 0; width: var(--aud-pdf-width, 46vw); z-index: 45; background: var(--card, #fff); border-left: 1px solid var(--border, #e5e7eb); box-shadow: -8px 0 28px rgba(15, 23, 42, .10); display: flex; flex-direction: column; }
@@ -441,11 +489,18 @@
       stageFolderIds.set(s.tab, [...ids]);
     }
 
-    const allFolderIdsToFetch = [...new Set([...stageFolderIds.values()].flat())];
+    const generatedReportFolderIds = new Set(
+      clientFolders.filter((f) => /07_審計報告|audit\s*reports?/i.test(String(f.name || ""))).map((f) => f.id)
+    );
+    const allFolderIdsToFetch = [...new Set([...stageFolderIds.values()].flat().concat([...generatedReportFolderIds]))];
     const folderFilesEntries = await Promise.all(
       allFolderIdsToFetch.map(async (fid) => [fid, await fetchJson("/books/files?folder=" + encodeURIComponent(fid)).catch(() => [])])
     );
     const filesByFolder = new Map(folderFilesEntries);
+    const generatedReportFileIds = new Set();
+    for (const fid of generatedReportFolderIds) {
+      for (const f of filesByFolder.get(fid) || []) generatedReportFileIds.add(f.id);
+    }
 
     const reviewByFileId = new Map((regRes.documents || []).map((d) => [d.file_id, d]));
 
@@ -457,12 +512,15 @@
           seen.set(f.id, { ...f, folder_name: folderMap.get(fid)?.name || "", review: reviewByFileId.get(f.id) || null });
         }
       }
-      // Also include any analysed documents matching this stage's doc category even if stored in another folder
+      // Also include any analysed documents matching this stage's doc category even if stored in another folder,
+      // but never pull generated current-year draft audit reports from 07_審計報告 (Audit Reports) into Prior Audit & Tax.
       for (const d of regRes.documents || []) {
+        if (s.tab === "audit_prior_tax" && generatedReportFileIds.has(d.file_id)) continue;
         if (d.category === s.category && !seen.has(d.file_id)) {
           seen.set(d.file_id, {
             id: d.file_id,
             name: d.file_name,
+            size: d.file_size,
             created_at: d.created_at,
             folder_name: "",
             review: d,
@@ -570,7 +628,7 @@
                 else badgeHtml = `<span class="ios-badge draft">${h(L("待覆核", "Pending review"))}</span>`;
               }
               const exCount = rev ? Number(rev.exceptions_count || 0) : 0;
-              const dateStr = f.created_at ? String(f.created_at).slice(0, 16).replace("T", " ") : "—";
+              const dateStr = fmtDateTime(f.created_at);
               return `
                 <tr>
                   <td>
@@ -752,6 +810,9 @@
   const bankParseCache = new Map();
   let bankingActiveAccIdx = 0;
   let bankingSelectedYm = "";
+  let bankingMultiSelectedYms = new Set();
+  let bankingLastClickedYm = "";
+  let bankingMultiClientKey = "";
   let bankingPdfOpen = false;
   let bankingPdfWidthPx = null;
   let bankingSelectedVersionId = "";
@@ -777,7 +838,7 @@
       content.style.setProperty("--aud-pdf-width", widthVal);
       content.classList.add("aud-pdf-panel-open");
     }
-    const pdfUrl = `/books/files/${encodeURIComponent(fileId)}?inline=1`;
+    const pdfUrl = `/books/files/${encodeURIComponent(fileId)}?inline=1#navpanes=0&pagemode=none&toolbar=1&view=FitH`;
     let drawer = document.getElementById("audPdfDrawer");
     if (!drawer) {
       drawer = document.createElement("aside");
@@ -1305,8 +1366,18 @@
             </div>`
           : `<div class="aud-bank-tabs"><span class="muted" style="font-size:13px;">${h(L("尚未偵測到銀行月結單，請先匯入 PDF 月結單。", "No bank statements detected yet. Import a PDF statement to get started."))}</span></div>`;
 
+        if (bankingMultiClientKey !== client) {
+          bankingMultiClientKey = client;
+          bankingMultiSelectedYms.clear();
+          bankingLastClickedYm = "";
+        }
+        const validTimelineYms = new Set(timeline.map((m) => m.ym));
+        for (const ym of Array.from(bankingMultiSelectedYms)) {
+          if (!validTimelineYms.has(ym)) bankingMultiSelectedYms.delete(ym);
+        }
+        const multiCnt = bankingMultiSelectedYms.size;
         const monthsGridHtml = timeline.length
-          ? `<div class="aud-months">
+          ? `<div class="aud-months${multiCnt > 0 ? " has-multi" : ""}">
               ${timeline.map((m) => {
                 const isAudVerified = Boolean(verifiedMap[verifiedMonthKey(activeAcc.account_key, m.ym)]);
                 const cls = isAudVerified ? "ok"
@@ -1322,21 +1393,36 @@
                 const stLabel = isAudVerified ? L("已核對", "Checked")
                   : m.status === "verified" ? L("已匯入", "Imported")
                   : m.status === "mismatch" ? L("結餘不符", "Break")
-                  : m.status === "imported_only" ? L(`${m.imported_lines}筆`, `${m.imported_lines} lines`)
+                  : m.status === "imported_only" ? L("缺漏", "Missing")
                   : m.status === "partial" ? L("缺結餘", "Partial")
                   : L("缺漏", "Missing");
                 const isSel = selectedMonth && m.ym === selectedMonth.ym;
+                const isMulti = bankingMultiSelectedYms.has(m.ym);
                 const attnCnt = countAttentionForMonth(client, m.file_id, bankingActiveAccIdx);
                 return `
-                  <button type="button" class="aud-month-tile ${cls}${m.is_post_ye ? " post-ye" : ""}${isSel ? " selected" : ""}" data-aud-month="${h(m.ym)}" title="${h(m.file_name || m.ym)}">
+                  <div role="button" tabindex="0" class="aud-month-tile ${cls}${m.is_post_ye ? " post-ye" : ""}${isSel ? " selected" : ""}${isMulti ? " multi-selected" : ""}" data-aud-month="${h(m.ym)}" title="${h(m.file_name || m.ym)}">
+                    <input type="checkbox" class="aud-month-chk" data-aud-month-chk="${h(m.ym)}"${isMulti ? " checked" : ""} aria-label="${h(L(`選擇 ${m.ym}`, `Select ${m.ym}`))}" />
                     <span class="aud-month-ym">${h(m.ym)}</span>
                     ${m.is_post_ye ? `<span class="aud-month-tag">${h(L("期後", "Post-YE"))}</span>` : ""}
                     <span class="aud-month-icon ${cls}">${icon}</span>
                     <span class="aud-month-st">${h(stLabel)}</span>
                     <span class="aud-month-attn" data-aud-month-attn="${h(m.ym)}"${attnCnt > 0 ? "" : " hidden"}>⚠ ${attnCnt}</span>
-                  </button>`;
+                  </div>`;
               }).join("")}
-            </div>`
+            </div>
+            ${multiCnt > 0
+              ? `<div class="aud-month-bulk-bar" id="audMonthBulkBar">
+                  <div class="aud-bulk-info">
+                    <span>${h(L(`已選擇 ${multiCnt} 個月份`, `${multiCnt} ${multiCnt === 1 ? "month" : "months"} selected`))}</span>
+                  </div>
+                  <div class="aud-bulk-actions">
+                    <button type="button" class="btn sm aud-btn-verified" id="audBulkCheckBtn">${TICK_SVG} ${h(L("標記已核對", "Check"))}</button>
+                    <button type="button" class="btn sm" id="audBulkUncheckBtn">${h(L("取消核對", "Uncheck"))}</button>
+                    <button type="button" class="btn sm" id="audBulkSelectAllBtn">${h(L("全選", "Select all"))}</button>
+                    <button type="button" class="btn sm" id="audBulkClearBtn">${h(L("清除", "Clear"))}</button>
+                  </div>
+                </div>`
+              : ""}`
           : "";
 
         let selectedSummaryHtml = "";
@@ -1364,7 +1450,7 @@
                 : `<span class="aud-pill na">${h(selectedMonth.prev_ym ? "—" : L("首月基準", "Baseline"))}</span>`;
 
           const activeVerLabel = activeVersion && bankingSelectedVersionId !== "__live__"
-            ? `v${activeVersion.version} (${String(activeVersion.created_at || "").slice(5, 16).replace("T", " ")})`
+            ? `v${activeVersion.version} (${fmtDateTime(activeVersion.created_at, true)})`
             : L("即時解析 (Live)", "Live Parsed");
 
           const verPickerHtml = selectedVersions.length
@@ -1375,7 +1461,7 @@
                 </button>
                 <div class="aud-ver-menu" id="audVerMenu" hidden>
                   ${selectedVersions.map((v) => {
-                    const ts = v.created_at ? String(v.created_at).slice(5, 16).replace("T", " ") : "";
+                    const ts = v.created_at ? fmtDateTime(v.created_at, true) : "";
                     const metaBits = [ts, v.model || "", v.note || ""].filter(Boolean).join(" · ");
                     const isOn = v.id === bankingSelectedVersionId;
                     return `
@@ -1413,6 +1499,8 @@
                 ${selectedMonth.file_id && selectedMonth.file_name
                   ? `<button type="button" class="aud-pdf-link-btn" id="audTogglePdfBtn" title="${h(L("點擊於右側預覽 PDF 月結單", "Click to preview PDF statement in right panel"))}">📄 ${h(selectedMonth.file_name)} <span style="font-size:11px;font-weight:500;opacity:.8;">${h(bankingPdfOpen ? L("(隱藏預覽)", "(Hide preview)") : L("(右側檢視)", "(Side preview)"))}</span></button>`
                   : `<span class="muted" style="font-size:12.5px;">${h(L("未附月結單檔案", "No statement file"))}</span>`}
+                <button type="button" class="btn small" id="audReplaceStmtBtn" style="height:28px;min-height:28px;padding:0 12px;font-size:12px;" title="${h(L("匯入新月結單並覆蓋現有檔案", "Import a new statement file to overwrite the current one"))}">${h(L("匯入", "Import"))}</button>
+                <input type="file" id="audReplaceStmtInput" accept=".pdf,.png,.jpg,.jpeg,.webp" hidden />
                 ${verPickerHtml}
               </div>
             </div>
@@ -1455,7 +1543,7 @@
           <div class="ios-sales ios-accounting">
             <div class="ios-title-row">
               <div>
-                <h1>${h(L("銀行月結單", "Bank Statements"))}</h1>
+                <h1>${h(L("銀行月結單", "Banking"))}</h1>
               </div>
               <div class="ios-actions ios-inv-title-actions">
                 <div class="ios-popover ios-inv-new">
@@ -1485,16 +1573,113 @@
           btn.addEventListener("click", () => {
             bankingActiveAccIdx = Number(btn.dataset.audBankIdx) || 0;
             bankingSelectedVersionId = "";
+            bankingMultiSelectedYms.clear();
+            bankingLastClickedYm = "";
             draw();
           });
         });
 
-        main.querySelectorAll("[data-aud-month]").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            bankingSelectedYm = btn.dataset.audMonth || "";
-            bankingSelectedVersionId = "";
+        main.querySelectorAll("[data-aud-month-chk]").forEach((chk) => {
+          chk.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            const ym = chk.dataset.audMonthChk || "";
+            if (!ym) return;
+            if (ev.shiftKey && bankingLastClickedYm && timeline.length) {
+              const yms = timeline.map((m) => m.ym);
+              const i1 = yms.indexOf(bankingLastClickedYm);
+              const i2 = yms.indexOf(ym);
+              if (i1 !== -1 && i2 !== -1) {
+                const [lo, hi] = i1 <= i2 ? [i1, i2] : [i2, i1];
+                for (let k = lo; k <= hi; k += 1) bankingMultiSelectedYms.add(yms[k]);
+              }
+            } else if (chk.checked) {
+              bankingMultiSelectedYms.add(ym);
+            } else {
+              bankingMultiSelectedYms.delete(ym);
+            }
+            bankingLastClickedYm = ym;
             draw();
           });
+        });
+
+        main.querySelectorAll("[data-aud-month]").forEach((tile) => {
+          const handleTileActivate = (ev) => {
+            if (ev.target && ev.target.closest("[data-aud-month-chk]")) return;
+            const ym = tile.dataset.audMonth || "";
+            if (!ym) return;
+            if (ev.shiftKey && timeline.length) {
+              const anchor = bankingLastClickedYm || bankingSelectedYm || ym;
+              const yms = timeline.map((m) => m.ym);
+              const i1 = yms.indexOf(anchor);
+              const i2 = yms.indexOf(ym);
+              if (i1 !== -1 && i2 !== -1) {
+                const [lo, hi] = i1 <= i2 ? [i1, i2] : [i2, i1];
+                for (let k = lo; k <= hi; k += 1) bankingMultiSelectedYms.add(yms[k]);
+              } else {
+                bankingMultiSelectedYms.add(ym);
+              }
+              bankingLastClickedYm = ym;
+              draw();
+              return;
+            }
+            if (ev.metaKey || ev.ctrlKey) {
+              if (bankingMultiSelectedYms.has(ym)) bankingMultiSelectedYms.delete(ym);
+              else bankingMultiSelectedYms.add(ym);
+              bankingLastClickedYm = ym;
+              draw();
+              return;
+            }
+            bankingSelectedYm = ym;
+            bankingLastClickedYm = ym;
+            bankingSelectedVersionId = "";
+            draw();
+          };
+          tile.addEventListener("click", handleTileActivate);
+          tile.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter" || ev.key === " ") {
+              ev.preventDefault();
+              handleTileActivate(ev);
+            }
+          });
+        });
+
+        main.querySelector("#audBulkCheckBtn")?.addEventListener("click", () => {
+          if (!activeAcc || !bankingMultiSelectedYms.size) return;
+          const nowIso = new Date().toISOString();
+          const count = bankingMultiSelectedYms.size;
+          for (const ym of bankingMultiSelectedYms) {
+            verifiedMap[verifiedMonthKey(activeAcc.account_key, ym)] = nowIso;
+          }
+          saveVerifiedMonths(client, verifiedMap);
+          bankingMultiSelectedYms.clear();
+          if (typeof showNotice === "function") {
+            showNotice(L(`已標記 ${count} 個月份為已核對。`, `Marked ${count} ${count === 1 ? "month" : "months"} as Checked.`), true);
+          }
+          draw();
+        });
+
+        main.querySelector("#audBulkUncheckBtn")?.addEventListener("click", () => {
+          if (!activeAcc || !bankingMultiSelectedYms.size) return;
+          const count = bankingMultiSelectedYms.size;
+          for (const ym of bankingMultiSelectedYms) {
+            delete verifiedMap[verifiedMonthKey(activeAcc.account_key, ym)];
+          }
+          saveVerifiedMonths(client, verifiedMap);
+          bankingMultiSelectedYms.clear();
+          if (typeof showNotice === "function") {
+            showNotice(L(`已取消 ${count} 個月份的核對狀態。`, `Unchecked ${count} ${count === 1 ? "month" : "months"}.`), true);
+          }
+          draw();
+        });
+
+        main.querySelector("#audBulkSelectAllBtn")?.addEventListener("click", () => {
+          timeline.forEach((m) => bankingMultiSelectedYms.add(m.ym));
+          draw();
+        });
+
+        main.querySelector("#audBulkClearBtn")?.addEventListener("click", () => {
+          bankingMultiSelectedYms.clear();
+          draw();
         });
 
         const verBtn = main.querySelector("#audVerTriggerBtn");
@@ -1594,6 +1779,323 @@
           }
         });
 
+        const replaceBtn = main.querySelector("#audReplaceStmtBtn");
+        const replaceInput = main.querySelector("#audReplaceStmtInput");
+
+        const extractYmFromParsed = (parsed, fname) => {
+          const yms = new Set();
+          const addDate = (d) => {
+            const m = String(d || "").match(/\b(20\d{2})[-/](\d{1,2})\b/);
+            if (m) yms.add(`${m[1]}-${String(Number(m[2])).padStart(2, "0")}`);
+          };
+          addDate(parsed?.statement_date);
+          addDate(parsed?.period_end);
+          addDate(parsed?.period_start);
+          const allLines = [
+            ...(Array.isArray(parsed?.lines) ? parsed.lines : []),
+            ...((Array.isArray(parsed?.sections) ? parsed.sections : []).flatMap((s) => Array.isArray(s.lines) ? s.lines : [])),
+          ];
+          for (const l of allLines) addDate(l?.date);
+          if (!yms.size && fname) {
+            const fm = String(fname).match(/(20\d{2})[-_.]?(\d{1,2})(?!\d)/);
+            if (fm && Number(fm[2]) >= 1 && Number(fm[2]) <= 12) {
+              yms.add(`${fm[1]}-${String(Number(fm[2])).padStart(2, "0")}`);
+            }
+          }
+          return [...yms];
+        };
+
+        const validateUploadedStatement = async (newFileId, newFileName, isNewUpload) => {
+          const targetYm = selectedMonth?.ym || "";
+          const pr = await fetch("/books/bank-statement/parse", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ client: String(client), file_id: newFileId }),
+          });
+          const parsed = pr.ok ? await pr.json().catch(() => null) : null;
+          const allLines = [
+            ...(Array.isArray(parsed?.lines) ? parsed.lines : []),
+            ...((Array.isArray(parsed?.sections) ? parsed.sections : []).flatMap((s) => Array.isArray(s.lines) ? s.lines : [])),
+          ];
+          const looksLikeStmt = Boolean(
+            parsed && (
+              allLines.length > 0 ||
+              parsed.opening_balance != null ||
+              parsed.closing_balance != null ||
+              (Array.isArray(parsed.sections) && parsed.sections.some((s) => s.opening_balance != null || s.closing_balance != null))
+            )
+          );
+          const detectedYms = extractYmFromParsed(parsed, newFileName);
+          const ymMatches = !targetYm || detectedYms.includes(targetYm);
+          if (!looksLikeStmt || !ymMatches) {
+            if (isNewUpload && newFileId) {
+              await fetch("/books/files", {
+                method: "DELETE",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ ids: [newFileId], unlink_records: true }),
+              }).catch(() => {});
+            }
+            const detectedNote = detectedYms.length
+              ? L(`（偵測到月份：${detectedYms.join(", ")}）`, ` (detected: ${detectedYms.join(", ")})`)
+              : "";
+            throw new Error(
+              L(
+                `上載的銀行月結單不正確${detectedNote}，請上載 ${targetYm} 的銀行月結單。`,
+                `Incorrect bank statement uploaded${detectedNote}. Please upload the ${targetYm} bank statement.`
+              )
+            );
+          }
+        };
+
+        const openOverwriteConfirm = ({ newFileName, onConfirm }) => {
+          if (!selectedMonth) return;
+          const oldName = selectedMonth.file_name || selectedMonth.ym;
+          const hasOld = Boolean(selectedMonth.file_id);
+          const bg = document.createElement("div");
+          bg.className = "aud-modal-bg";
+          bg.style.cssText = "align-items:center;justify-content:center;padding:16px;";
+          bg.innerHTML = `
+            <div style="width:min(440px,100%);background:#fff;border-radius:16px;border:1px solid #e2e8f0;box-shadow:0 20px 50px rgba(15,23,42,.22);overflow:hidden;">
+              <div style="padding:16px 20px;border-bottom:1px solid #f1f5f9;display:flex;align-items:center;justify-content:space-between;">
+                <strong style="font-size:15px;color:#0f172a;">${h(L("確認覆蓋月結單", "Confirm Overwrite"))}</strong>
+                <button type="button" class="btn small" data-cancel style="height:26px;min-height:26px;width:26px;padding:0;">&times;</button>
+              </div>
+              <div style="padding:16px 20px;font-size:13.5px;color:#334155;line-height:1.5;">
+                ${hasOld
+                  ? h(L(`確定要以「${newFileName}」覆蓋「${oldName}」（${selectedMonth.ym}）嗎？原有的月結單檔案將會被取代。`, `Overwrite "${oldName}" (${selectedMonth.ym}) with "${newFileName}"? The existing statement file will be replaced.`))
+                  : h(L(`確定要匯入「${newFileName}」至 ${selectedMonth.ym} 嗎？`, `Import "${newFileName}" for ${selectedMonth.ym}?`))}
+                <div data-err style="display:none;margin-top:12px;padding:10px 12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px;font-weight:500;"></div>
+              </div>
+              <div style="padding:12px 20px;border-top:1px solid #f1f5f9;background:#fafbfc;display:flex;justify-content:flex-end;gap:8px;">
+                <button type="button" class="btn small" data-cancel>${h(L("取消", "Cancel"))}</button>
+                <button type="button" class="btn small primary" data-confirm>${h(L("確認覆蓋", "Overwrite"))}</button>
+              </div>
+            </div>`;
+          document.body.appendChild(bg);
+          const closeConfirm = () => bg.remove();
+          bg.querySelectorAll("[data-cancel]").forEach((b) => b.addEventListener("click", closeConfirm));
+          bg.addEventListener("click", (ev) => { if (ev.target === bg) closeConfirm(); });
+          bg.querySelector("[data-confirm]")?.addEventListener("click", async (ev) => {
+            const btn = ev.currentTarget;
+            const errBox = bg.querySelector("[data-err]");
+            if (errBox) { errBox.style.display = "none"; errBox.textContent = ""; }
+            btn.disabled = true;
+            btn.textContent = L("驗證並匯入中…", "Validating…");
+            try {
+              await onConfirm();
+              closeConfirm();
+              if (typeof showNotice === "function") {
+                showNotice(L(`已成功覆蓋並匯入「${newFileName}」。`, `Statement replaced with "${newFileName}".`), true);
+              }
+              closeAuditPdfDrawer();
+              bankingPdfOpen = false;
+              await renderAuditBankingPage(client);
+            } catch (err) {
+              btn.disabled = false;
+              btn.textContent = L("確認覆蓋", "Overwrite");
+              const msg = err.message || String(err);
+              if (errBox) { errBox.textContent = msg; errBox.style.display = "block"; }
+              if (typeof showNotice === "function") showNotice(msg, false);
+            }
+          });
+        };
+
+        const openFilesPickerModal = async () => {
+          const bg = document.createElement("div");
+          bg.className = "aud-modal-bg";
+          bg.style.cssText = "align-items:center;justify-content:center;padding:16px;";
+          bg.innerHTML = `
+            <div style="width:min(580px,100%);max-height:82vh;background:#fff;border-radius:16px;border:1px solid #e2e8f0;box-shadow:0 20px 50px rgba(15,23,42,.22);display:flex;flex-direction:column;overflow:hidden;">
+              <div style="padding:14px 18px;border-bottom:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;">
+                <strong style="font-size:15px;color:#0f172a;">📁 ${h(L("從 Files 模組選擇月結單", "Import from Files"))}</strong>
+                <button type="button" class="btn small" data-close style="height:26px;min-height:26px;width:26px;padding:0;">&times;</button>
+              </div>
+              <div style="padding:10px 18px;border-bottom:1px solid #f1f5f9;background:#f8fafc;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <select id="audImpClientSel" style="padding:6px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:12.5px;"></select>
+                <div id="audImpCrumb" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;font-size:12.5px;"></div>
+              </div>
+              <div id="audImpList" style="flex:1 1 auto;overflow-y:auto;padding:8px 14px;min-height:240px;">
+                <p class="muted" style="text-align:center;padding:24px;">${h(L("載入檔案中…", "Loading files…"))}</p>
+              </div>
+              <div style="padding:10px 18px;border-top:1px solid #f1f5f9;background:#fafbfc;display:flex;justify-content:flex-end;">
+                <button type="button" class="btn small" data-close>${h(L("取消", "Cancel"))}</button>
+              </div>
+            </div>`;
+          document.body.appendChild(bg);
+          const closeMe = () => bg.remove();
+          bg.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", closeMe));
+          bg.addEventListener("click", (ev) => { if (ev.target === bg) closeMe(); });
+
+          const [folders, clients] = await Promise.all([
+            fetch("/books/file-folders").then((r) => r.ok ? r.json() : []).catch(() => []),
+            fetch("/books/api/list_clients").then((r) => r.ok ? r.json() : []).catch(() => []),
+          ]);
+          const allFolders = Array.isArray(folders) ? folders : [];
+          const allClients = Array.isArray(clients) ? clients : [];
+          let curClientVal = String(client || "unassigned");
+          let stack = [];
+
+          const selEl = bg.querySelector("#audImpClientSel");
+          const crumbEl = bg.querySelector("#audImpCrumb");
+          const listEl = bg.querySelector("#audImpList");
+          if (selEl) {
+            selEl.innerHTML = `<option value="unassigned">${h(L("未分類 (Unassigned)", "Unassigned"))}</option>` +
+              allClients.map((c) => `<option value="${c.id}">${h(c.name)}</option>`).join("");
+            selEl.value = allClients.some((c) => String(c.id) === curClientVal) ? curClientVal : "unassigned";
+            curClientVal = selEl.value;
+          }
+
+          const renderDir = async () => {
+            if (crumbEl) {
+              crumbEl.innerHTML = `<button type="button" class="btn small" data-depth="0" style="height:24px;min-height:24px;padding:0 8px;font-size:12px;">Root</button>` +
+                stack.map((s, idx) => `<span style="color:#94a3b8;">/</span><button type="button" class="btn small" data-depth="${idx + 1}" style="height:24px;min-height:24px;padding:0 8px;font-size:12px;">${h(s.name)}</button>`).join("");
+            }
+            const curFolderId = stack.length ? stack[stack.length - 1].id : null;
+            const cidNum = curClientVal === "unassigned" ? null : Number(curClientVal);
+            const subFolders = allFolders.filter((f) => (f.parent_id || null) === curFolderId && (f.client_id == null ? null : Number(f.client_id)) === cidNum);
+            const qs = curFolderId ? ("folder=" + encodeURIComponent(curFolderId)) : ("client=" + encodeURIComponent(curClientVal));
+            const files = await fetch("/books/files?" + qs).then((r) => r.ok ? r.json() : []).catch(() => []);
+            const fileList = Array.isArray(files) ? files : [];
+
+            if (!subFolders.length && !fileList.length) {
+              listEl.innerHTML = `<p class="muted" style="text-align:center;padding:24px;">${h(L("此資料夾暫無檔案或子資料夾。", "No files or folders here."))}</p>`;
+              return;
+            }
+            const fHtml = subFolders.map((f) => `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-bottom:1px solid #f1f5f9;">
+                <button type="button" data-open-folder="${h(f.id)}" style="flex:1;text-align:left;border:0;background:transparent;font:inherit;font-size:13px;font-weight:500;color:#0f172a;cursor:pointer;display:flex;align-items:center;gap:8px;"><span>📁</span><span>${h(f.name)}</span></button>
+                <span class="muted" style="font-size:12px;">›</span>
+              </div>`).join("");
+            const docHtml = fileList.map((f) => `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-bottom:1px solid #f1f5f9;">
+                <span style="flex:1;font-size:13px;color:#0f172a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📄 ${h(f.name)}</span>
+                <button type="button" class="btn small primary" data-pick-file="${h(f.id)}" data-pick-name="${h(f.name)}" data-pick-mime="${h(f.mime || "application/pdf")}" style="height:26px;min-height:26px;padding:0 12px;font-size:12px;">${h(L("選擇", "Select"))}</button>
+              </div>`).join("");
+            listEl.innerHTML = fHtml + docHtml;
+          };
+
+          selEl?.addEventListener("change", () => { curClientVal = selEl.value; stack = []; renderDir(); });
+          crumbEl?.addEventListener("click", (ev) => {
+            const b = ev.target.closest("[data-depth]");
+            if (!b) return;
+            stack = stack.slice(0, Number(b.dataset.depth));
+            renderDir();
+          });
+          listEl?.addEventListener("click", (ev) => {
+            const fo = ev.target.closest("[data-open-folder]");
+            if (fo) {
+              const hit = allFolders.find((x) => x.id === fo.dataset.openFolder);
+              if (hit) { stack.push({ id: hit.id, name: hit.name }); renderDir(); }
+              return;
+            }
+            const pk = ev.target.closest("[data-pick-file]");
+            if (pk) {
+              const pickedId = pk.dataset.pickFile;
+              const pickedName = pk.dataset.pickName || "statement.pdf";
+              const pickedMime = pk.dataset.pickMime || "application/pdf";
+              closeMe();
+              openOverwriteConfirm({
+                newFileName: pickedName,
+                onConfirm: async () => {
+                  const fileResp = await fetch("/books/files/" + encodeURIComponent(pickedId) + "?inline=1");
+                  if (!fileResp.ok) throw new Error("Failed to read selected file from Files");
+                  const blob = await fileResp.blob();
+                  const qs = new URLSearchParams({ client: String(client), bucket: "02_BANKING", name: pickedName });
+                  const ur = await fetch("/books/files/smart-upload?" + qs.toString(), {
+                    method: "POST",
+                    headers: { "content-type": pickedMime },
+                    body: blob,
+                  });
+                  const uj = await ur.json().catch(() => ({}));
+                  if (!ur.ok) throw new Error(uj.error || "Import failed");
+                  await validateUploadedStatement(uj.id, pickedName, !uj.duplicate);
+                  if (uj.duplicate && uj.id) {
+                    await fetch("/books/files/recategorize", {
+                      method: "POST",
+                      headers: { "content-type": "application/json" },
+                      body: JSON.stringify({ file_id: uj.id, bucket_key: "02_BANKING" }),
+                    }).catch(() => {});
+                  }
+                  if (selectedMonth.file_id && String(selectedMonth.file_id) !== String(uj.id)) {
+                    await fetch("/books/files", {
+                      method: "DELETE",
+                      headers: { "content-type": "application/json" },
+                      body: JSON.stringify({ ids: [selectedMonth.file_id], unlink_records: true }),
+                    }).catch(() => {});
+                  }
+                },
+              });
+            }
+          });
+          renderDir();
+        };
+
+        replaceBtn?.addEventListener("click", () => {
+          const bg = document.createElement("div");
+          bg.className = "aud-modal-bg";
+          bg.style.cssText = "align-items:center;justify-content:center;padding:16px;";
+          bg.innerHTML = `
+            <div style="width:min(420px,100%);background:#fff;border-radius:16px;border:1px solid #e2e8f0;box-shadow:0 20px 50px rgba(15,23,42,.22);overflow:hidden;">
+              <div style="padding:16px 20px;border-bottom:1px solid #f1f5f9;display:flex;align-items:center;justify-content:space-between;">
+                <strong style="font-size:15px;color:#0f172a;">${h(L("選擇匯入來源", "Import Statement From"))}</strong>
+                <button type="button" class="btn small" data-cancel style="height:26px;min-height:26px;width:26px;padding:0;">&times;</button>
+              </div>
+              <div style="padding:18px 20px;display:flex;flex-direction:column;gap:10px;">
+                <button type="button" class="btn" data-src="files" style="justify-content:flex-start;height:44px;padding:0 16px;gap:10px;font-size:13.5px;">
+                  <span>📁</span><span>${h(L("從 Files 模組匯入", "Import from Files"))}</span>
+                </button>
+                <button type="button" class="btn" data-src="local" style="justify-content:flex-start;height:44px;padding:0 16px;gap:10px;font-size:13.5px;">
+                  <span>💻</span><span>${h(L("從本機電腦上載", "Import from Local Computer"))}</span>
+                </button>
+              </div>
+              <div style="padding:10px 20px;border-top:1px solid #f1f5f9;background:#fafbfc;display:flex;justify-content:flex-end;">
+                <button type="button" class="btn small" data-cancel>${h(L("取消", "Cancel"))}</button>
+              </div>
+            </div>`;
+          document.body.appendChild(bg);
+          const closeSrc = () => bg.remove();
+          bg.querySelectorAll("[data-cancel]").forEach((b) => b.addEventListener("click", closeSrc));
+          bg.addEventListener("click", (ev) => { if (ev.target === bg) closeSrc(); });
+          bg.querySelector('[data-src="files"]')?.addEventListener("click", () => { closeSrc(); openFilesPickerModal(); });
+          bg.querySelector('[data-src="local"]')?.addEventListener("click", () => {
+            closeSrc();
+            if (replaceInput) { replaceInput.value = ""; replaceInput.click(); }
+          });
+        });
+
+        replaceInput?.addEventListener("change", () => {
+          const file = replaceInput.files && replaceInput.files[0];
+          if (!file || !selectedMonth) return;
+          openOverwriteConfirm({
+            newFileName: file.name,
+            onConfirm: async () => {
+              const qs = new URLSearchParams({ client: String(client), bucket: "02_BANKING", name: file.name });
+              const ur = await fetch("/books/files/smart-upload?" + qs.toString(), {
+                method: "POST",
+                headers: { "content-type": file.type || "application/pdf" },
+                body: file,
+              });
+              const uj = await ur.json().catch(() => ({}));
+              if (!ur.ok) throw new Error(uj.error || "Upload failed");
+              await validateUploadedStatement(uj.id, file.name, !uj.duplicate);
+              if (uj.duplicate && uj.id) {
+                await fetch("/books/files/recategorize", {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({ file_id: uj.id, bucket_key: "02_BANKING" }),
+                }).catch(() => {});
+              }
+              if (selectedMonth.file_id && String(selectedMonth.file_id) !== String(uj.id)) {
+                await fetch("/books/files", {
+                  method: "DELETE",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({ ids: [selectedMonth.file_id], unlink_records: true }),
+                }).catch(() => {});
+              }
+            },
+          });
+        });
+
         // Load selected month's statement transactions as a table list
         const stmtBody = main.querySelector("#audBankStmtBody");
         if (!selectedMonth) {
@@ -1646,8 +2148,8 @@
             const incChkKey = `in:${rowKey}`;
             const expChkKey = `out:${rowKey}`;
             const attnChkKey = `attn:${rowKey}`;
-            const incChecked = Boolean(auditChecks[incChkKey]);
-            const expChecked = Boolean(auditChecks[expChkKey]);
+            const incChecked = auditChecks[incChkKey] !== false;
+            const expChecked = auditChecks[expChkKey] !== false;
             const attnChecked = Boolean(auditChecks[attnChkKey]);
 
             const selectedTypeId = overrides[rowKey] || classifyTxnType(l, txnTypes, relatedParties);
@@ -1874,8 +2376,7 @@
             cb.addEventListener("change", () => {
               const next = loadAuditChecks(client, selectedMonth.file_id);
               const key = cb.dataset.audChkKey;
-              if (cb.checked) next[key] = true;
-              else delete next[key];
+              next[key] = Boolean(cb.checked);
               saveAuditChecks(client, selectedMonth.file_id, next);
               updateAuditSums();
               applyBankFilters();
@@ -1887,8 +2388,7 @@
             const next = loadAuditChecks(client, selectedMonth.file_id);
             stmtBody.querySelectorAll('input[data-aud-chk="in"]').forEach((cb) => {
               cb.checked = on;
-              if (on) next[cb.dataset.audChkKey] = true;
-              else delete next[cb.dataset.audChkKey];
+              next[cb.dataset.audChkKey] = Boolean(on);
             });
             saveAuditChecks(client, selectedMonth.file_id, next);
             updateAuditSums();
@@ -1899,8 +2399,7 @@
             const next = loadAuditChecks(client, selectedMonth.file_id);
             stmtBody.querySelectorAll('input[data-aud-chk="out"]').forEach((cb) => {
               cb.checked = on;
-              if (on) next[cb.dataset.audChkKey] = true;
-              else delete next[cb.dataset.audChkKey];
+              next[cb.dataset.audChkKey] = Boolean(on);
             });
             saveAuditChecks(client, selectedMonth.file_id, next);
             updateAuditSums();
@@ -2117,7 +2616,7 @@
                       const stPill = isChecked
                         ? `<span class="aud-pill ok">${TICK_SVG} ${h(L("已核對", "Checked"))}</span>`
                         : `<span class="aud-pill na">${h(L("已匯入", "Imported"))}</span>`;
-                      const dateStr = f.created_at ? String(f.created_at).slice(0, 16).replace("T", " ") : "—";
+                      const dateStr = fmtDateTime(f.created_at);
                       return `
                         <tr data-aud-prior-row="1" data-aud-status="${isChecked ? "checked" : "imported"}" data-aud-ai="${analysis ? "analysed" : "not_analysed"}" data-aud-search="${h(`${f.name || ""} ${f.folder_name || ""} ${isChecked ? "checked" : "imported"} ${revStatus}`.toLowerCase())}">
                           <td>
@@ -2447,7 +2946,7 @@
                     const stPill = isChecked
                       ? `<span class="aud-pill ok">${TICK_SVG} ${h(L("已核對", "Checked"))}</span>`
                       : `<span class="aud-pill na">${h(L("已匯入", "Imported"))}</span>`;
-                    const dateStr = f.created_at ? String(f.created_at).slice(0, 16).replace("T", " ") : "—";
+                    const dateStr = fmtDateTime(f.created_at);
                     return `
                       <tr data-aud-personal-row="1" data-aud-status="${isChecked ? "checked" : "imported"}" data-aud-ai="${analysis ? "analysed" : "not_analysed"}" data-aud-search="${h(`${f.name || ""} ${f.folder_name || ""} ${isChecked ? "checked" : "imported"} ${revStatus}`.toLowerCase())}">
                         <td>
@@ -2705,7 +3204,7 @@
                     const stPill = isChecked
                       ? `<span class="aud-pill ok">${TICK_SVG} ${h(L("已核對", "Checked"))}</span>`
                       : `<span class="aud-pill na">${h(L("已匯入", "Imported"))}</span>`;
-                    const dateStr = f.created_at ? String(f.created_at).slice(0, 16).replace("T", " ") : "—";
+                    const dateStr = fmtDateTime(f.created_at);
                     return `
                       <tr data-aud-loans-row="1" data-aud-status="${isChecked ? "checked" : "imported"}" data-aud-ai="${analysis ? "analysed" : "not_analysed"}" data-aud-search="${h(`${f.name || ""} ${f.folder_name || ""} ${isChecked ? "checked" : "imported"} ${revStatus}`.toLowerCase())}">
                         <td>
@@ -4442,7 +4941,7 @@
                     ${reports.length ? reports.map((r) => {
                       const stCls = r.status === "final" ? "" : "draft";
                       const stLbl = r.status === "final" ? L("定稿", "Final") : L("草稿", "Draft");
-                      const genAt = r.generated_at ? String(r.generated_at).slice(0, 16).replace("T", " ") : "—";
+                      const genAt = fmtDateTime(r.generated_at);
                       const periodStr = r.period_from && r.period_to ? `${r.period_from} – ${r.period_to}` : (r.period_to || "—");
                       const isRowActive = r.id === editingReportId;
                       return `
@@ -4963,9 +5462,9 @@
     const pageTitle = (h1?.textContent || "Audit").trim();
     const isCollapsed = !!document.getElementById("topbar")?.classList.contains("rail-collapsed");
     const railSvg =
-      '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-      (isCollapsed ? '<path d="M4 8l4 4-4 4"/>' : '<path d="M8 8l-4 4 4 4"/>') +
-      '<line x1="11" y1="6" x2="21" y2="6"/><line x1="13" y1="12" x2="21" y2="12"/><line x1="11" y1="18" x2="21" y2="18"/></svg>';
+      '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      (isCollapsed ? '<path d="M9 18l6-6-6-6"/>' : '<path d="M15 18l-6-6 6-6"/>') +
+      "</svg>";
 
     const pdPage = document.createElement("div");
     pdPage.className = "pd-page";

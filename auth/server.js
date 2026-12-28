@@ -321,6 +321,22 @@ async function handleWhatsapp(req, res) {
   const flashOk = url.searchParams.get("ok");
   const flashErr = url.searchParams.get("error");
 
+  if (path === "/whatsapp/api/status" && req.method === "GET") {
+    const st = await fetchWhatsappJson("/status");
+    const state = st.ok && st.json ? st.json : offlineWhatsappState();
+    return send(res, st.ok ? 200 : 503, JSON.stringify(state), { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  }
+  if (path.startsWith("/whatsapp/api/") && req.method === "POST") {
+    const sub = path.slice("/whatsapp/api/".length);
+    const allowed = new Set(["password-policy", "access-password", "admin-password", "password-messages", "role-menu", "profile", "ai-config", "chatwoot", "chatwoot/resume-ai", "pairing/new", "unlink", "allowlist/remove", "module"]);
+    if (!allowed.has(sub)) return send(res, 404, JSON.stringify({ error: "Unknown endpoint" }), { "content-type": "application/json; charset=utf-8" });
+    let body = {};
+    try { const raw = await readBody(req); body = raw ? JSON.parse(raw) : {}; }
+    catch { return send(res, 400, JSON.stringify({ error: "Invalid JSON body" }), { "content-type": "application/json; charset=utf-8" }); }
+    const st = await fetchWhatsappJson("/" + sub, { method: "POST", body });
+    return send(res, st.ok ? 200 : (st.status || 400), JSON.stringify(st.json || { error: "Request failed" }), { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  }
+
   if (path === "/whatsapp" && req.method === "GET") {
     const st = await fetchWhatsappJson("/status");
     const state = st.ok && st.json ? st.json : offlineWhatsappState();
@@ -339,7 +355,13 @@ async function handleWhatsapp(req, res) {
   if (path === '/whatsapp/role-menu' || path === '/whatsapp/admin-password') {
     let form; try { form=parseForm(await readBody(req)); } catch { return go('Could not read the form.',true); }
     const isPassword=path.endsWith('admin-password');
-    const body=isPassword ? {password:form.password} : {prompt:form.prompt,admin:form.admin,client:form.client,namePrompt:form.namePrompt,clientPrompt:form.clientPrompt,clientOptions:String(form.clientOptions || '').split(/\r?\n/)};
+    let uploadOptions;
+    if (form.uploadOptionsJson) {
+      try { uploadOptions = JSON.parse(String(form.uploadOptionsJson)); } catch { uploadOptions = []; }
+    } else {
+      uploadOptions = String(form.uploadOptions || '').split(/\r?\n/);
+    }
+    const body=isPassword ? {password:form.password} : {prompt:form.prompt,admin:form.admin,client:form.client,greetingMessage:form.greetingMessage,namePrompt:form.namePrompt,clientPrompt:form.clientPrompt,clientOptions:String(form.clientOptions || '').split(/\r?\n/),uploadPrompt:form.uploadPrompt,uploadOptions,uploadReply:form.uploadReply,uploadFilePrefix:form.uploadFilePrefix};
     const result=await fetchWhatsappJson(isPassword ? '/admin-password' : '/role-menu',{method:'POST',body});
     if (!result.ok) return go(result.json?.error || 'Could not save settings.',true);
     return go(isPassword ? 'Admin password saved. Choose a role again to continue.' : 'Role menu saved.',false);
@@ -369,6 +391,15 @@ async function handleWhatsapp(req, res) {
     return go("New link code ready. Send it from your phone to the spare number.", false);
   }
 
+  if (path === "/whatsapp/module") {
+    let form;
+    try { form = parseForm(await readBody(req)); }
+    catch { return go("Could not read the form.", true); }
+    const mod = String(form.module || "").trim().toLowerCase() === "crm" ? "crm" : "accounting";
+    const st = await fetchWhatsappJson("/module", { method: "POST", body: { module: mod } });
+    if (!st.ok) return go(st.json?.error || "Could not switch module.", true);
+    return go("Switched WhatsApp Gateway module to " + (mod === "crm" ? "CRM" : "Accounting") + ".", false);
+  }
   if (path === "/whatsapp/ai-config") {
     let form;
     try { form = parseForm(await readBody(req)); }
@@ -398,6 +429,24 @@ async function handleWhatsapp(req, res) {
     const st = await fetchWhatsappJson("/password-policy", { method: "POST", body });
     if (!st.ok) return go(st.json?.error || "Could not save password settings.", true);
     return go("Password settings saved.", false);
+  }
+  if (path === "/whatsapp/password-messages") {
+    let form;
+    try { form = parseForm(await readBody(req)); }
+    catch { return go("Could not read the form.", true); }
+    const st = await fetchWhatsappJson("/password-messages", {
+      method: "POST",
+      body: {
+        expiryMinutes: form.expiryMinutes,
+        prompt: form.prompt,
+        verified: form.verified,
+        adminPrompt: form.adminPrompt,
+        adminInvalid: form.adminInvalid,
+        locked: form.locked,
+      },
+    });
+    if (!st.ok) return go(st.json?.error || "Could not save response texts.", true);
+    return go("WhatsApp password response texts saved.", false);
   }
 
   if (path === "/whatsapp/allow-admin-menu") {

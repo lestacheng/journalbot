@@ -231,8 +231,8 @@
     drawer?.setAttribute("aria-hidden", "true");
     overlay?.classList.remove("open");
   }
-  function ctOpenDrawer(title, contentHtml) {
-    if (window.JBCrm?.openCrmDrawer) return window.JBCrm.openCrmDrawer(title, contentHtml);
+  function ctOpenDrawer(title, contentHtml, opts) {
+    if (window.JBCrm?.openCrmDrawer) return window.JBCrm.openCrmDrawer(title, contentHtml, opts || {});
     let overlay = document.getElementById("crmRightDrawerOverlay");
     let drawer = document.getElementById("crmRightDrawer");
     if (!drawer) {
@@ -252,6 +252,8 @@
         if (ev.key === "Escape" && drawer?.classList.contains("open")) ctCloseDrawer();
       });
     }
+    drawer.classList.toggle("is-wide-75", Boolean(opts && opts.wide75));
+    drawer.classList.toggle("has-custom-head", Boolean(opts && opts.customHeader));
     const titleEl = document.getElementById("crmRightDrawerTitle");
     const contentEl = document.getElementById("crmRightDrawerContent");
     if (titleEl) titleEl.textContent = title;
@@ -264,72 +266,57 @@
     return drawer;
   }
 
-  function ctContactForm(c, defaultType) {
+  function ctContactForm(c, defaultType, headingTitle) {
     c = c || {};
     const sd = c.sales_defaults || {};
     const pd = c.purchase_defaults || {};
     const bill = c.billing_address || {};
     const del = c.delivery_address || {};
-    const card = (heading, fieldsHtml) =>
-      '<div class="crm-drawer-card"><div class="crm-drawer-sec-h">' + ctEsc(heading) + '</div><div class="ios-form-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:0;">' + fieldsHtml + '</div></div>';
-    return '<form id="ctForm" class="crm-drawer-form"><div class="crm-drawer-body">' +
-      card("Identity",
-        '<div style="grid-column:1/-1;">' + ctField("Contact name *", ctInput("name", c.name || "", "required")) + '</div>' +
-        ctField("Type", ctSelect("type", [{ id: "customer", label: "Customer" }, { id: "supplier", label: "Supplier" }, { id: "both", label: "Customer and supplier" }], c.type || defaultType || "customer")) +
-        ctField("Account number", ctInput("account_number", c.account_number || "")) +
-        ctField("Primary first name", ctInput("primary_first", c.primary_first || "")) +
-        ctField("Primary last name", ctInput("primary_last", c.primary_last || "")) +
-        ctField("Primary email", ctInput("primary_email", c.primary_email || "", 'type="email"')) +
-        ctField("Email", ctInput("email", c.email || "", 'type="email"')) +
-        ctField("Phone", ctInput("phone", c.phone || "")) +
-        ctField("Mobile", ctInput("mobile", c.mobile || "")) +
-        ctField("Website", ctInput("website", c.website || "")) +
-        ctField("Business registration number", ctInput("business_reg_number", c.business_reg_number || "")) +
-        '<div style="grid-column:1/-1;">' + ctField("Notes", ctTextarea("notes", c.notes || "")) + '</div>'
-      ) +
-      card("Billing Address",
-        ctField("Attention", ctInput("billing_attention", bill.attention || "")) +
-        ctField("Street", ctInput("billing_street", bill.street || "")) +
-        ctField("City", ctInput("billing_city", bill.city || "")) +
-        ctField("State / region", ctInput("billing_state", bill.state || "")) +
-        ctField("Postal", ctInput("billing_postal", bill.postal || "")) +
-        ctField("Country", ctInput("billing_country", bill.country || ""))
-      ) +
-      card("Delivery Address",
-        ctField("Attention", ctInput("delivery_attention", del.attention || "")) +
-        ctField("Street", ctInput("delivery_street", del.street || "")) +
-        ctField("City", ctInput("delivery_city", del.city || "")) +
-        ctField("State / region", ctInput("delivery_state", del.state || "")) +
-        ctField("Postal", ctInput("delivery_postal", del.postal || "")) +
-        ctField("Country", ctInput("delivery_country", del.country || ""))
-      ) +
-      card("Financial Details",
-        ctField("Bank account name", ctInput("bank_account_name", c.bank_account_name || "")) +
-        ctField("Bank account number", ctInput("bank_account_number", c.bank_account_number || "")) +
-        '<div style="grid-column:1/-1;">' + ctField("Bank details / payment ref", ctInput("bank_details", c.bank_details || "")) + '</div>' +
-        ctField("Tax ID", ctInput("tax_id", c.tax_id || "")) +
-        ctField("Currency", ctInput("currency", c.currency || ""))
-      ) +
-      card("Sales Defaults",
-        ctField("Sales account", ctInput("default_sales_account", sd.account || c.default_sales_account || "")) +
-        ctField("Invoice due days", ctInput("sales_due_days", sd.due_days ?? "", 'type="number"')) +
-        ctField("Amounts are", ctInput("sales_amounts_are", sd.amounts_are || "")) +
-        ctField("Sales tax", ctInput("sales_tax", sd.tax || "")) +
-        ctField("Discount %", ctInput("discount_pct", sd.discount_pct ?? "", 'type="number" step="0.01"')) +
-        ctField("Credit limit", ctInput("credit_limit", sd.credit_limit ?? "", 'type="number" step="0.01"')) +
-        '<label class="ios-field ct-check" style="grid-column:1/-1;display:flex;align-items:center;gap:8px;cursor:pointer;"><input type="checkbox" name="block_on_credit_limit" value="1"' + (sd.block_on_credit_limit ? " checked" : "") + ' style="width:15px;height:15px;min-height:0;"><span>Block new invoices when credit limit is reached</span></label>'
-      ) +
-      card("Purchase Defaults",
-        ctField("Purchase account", ctInput("default_purchase_account", pd.account || c.default_purchase_account || "")) +
-        ctField("Bill due days", ctInput("purchase_due_days", pd.due_days ?? "", 'type="number"')) +
-        ctField("Amounts are", ctInput("purchase_amounts_are", pd.amounts_are || "")) +
-        ctField("Purchase tax", ctInput("purchase_tax", pd.tax || ""))
-      ) +
-      '</div><div class="crm-drawer-foot"><button type="button" class="btn" id="ctDrawerCancel">Cancel</button><button type="submit" class="btn primary">Save</button></div></form>';
+    const row = (l1, v1, l2, v2) =>
+      '<tr><td class="crm-vt-lbl">' + l1 + '</td><td class="crm-vt-val">' + v1 + '</td><td class="crm-vt-lbl">' + l2 + '</td><td class="crm-vt-val">' + v2 + "</td></tr>";
+    return '<form id="ctForm" class="crm-drawer-form crm-vt-form">' +
+      '<div class="crm-vt-topbar">' +
+        '<h2>' + ctEsc(headingTitle || (c.id ? "Edit Contact" : "Creating New Contact")) + "</h2>" +
+        '<div class="crm-vt-top-actions">' +
+          '<button type="submit" class="crm-vt-save">Save</button>' +
+          '<button type="button" class="crm-vt-cancel" id="ctDrawerCancel">Cancel</button>' +
+        "</div>" +
+      "</div>" +
+      '<div class="crm-drawer-body crm-vt-body">' +
+        '<section class="crm-vt-sec"><div class="crm-vt-sec-h">Contact Details</div><table class="crm-vt-table"><tbody>' +
+          row('<span class="crm-vt-req">*</span> Contact Name', ctInput("name", c.name || "", "required"), "Type", ctSelect("type", [{ id: "customer", label: "Customer" }, { id: "supplier", label: "Supplier" }, { id: "both", label: "Customer and supplier" }], c.type || defaultType || "customer")) +
+          row("Primary First Name", ctInput("primary_first", c.primary_first || ""), "Primary Last Name", ctInput("primary_last", c.primary_last || "")) +
+          row("Primary Email", ctInput("primary_email", c.primary_email || "", 'type="email"'), "Email", ctInput("email", c.email || "", 'type="email"')) +
+          row("Phone", ctInput("phone", c.phone || ""), "Mobile", ctInput("mobile", c.mobile || "")) +
+          row("Account Number", ctInput("account_number", c.account_number || ""), "Business Reg. No.", ctInput("business_reg_number", c.business_reg_number || "")) +
+          row("Website", ctInput("website", c.website || ""), "Currency", ctInput("currency", c.currency || "")) +
+        "</tbody></table></section>" +
+        '<section class="crm-vt-sec"><div class="crm-vt-sec-h">Address Details</div><table class="crm-vt-table"><tbody>' +
+          row("Billing Attention", ctInput("billing_attention", bill.attention || ""), "Delivery Attention", ctInput("delivery_attention", del.attention || "")) +
+          row("Billing Street", ctInput("billing_street", bill.street || ""), "Delivery Street", ctInput("delivery_street", del.street || "")) +
+          row("Billing City", ctInput("billing_city", bill.city || ""), "Delivery City", ctInput("delivery_city", del.city || "")) +
+          row("Billing State", ctInput("billing_state", bill.state || ""), "Delivery State", ctInput("delivery_state", del.state || "")) +
+          row("Billing Postal", ctInput("billing_postal", bill.postal || ""), "Delivery Postal", ctInput("delivery_postal", del.postal || "")) +
+          row("Billing Country", ctInput("billing_country", bill.country || ""), "Delivery Country", ctInput("delivery_country", del.country || "")) +
+        "</tbody></table></section>" +
+        '<section class="crm-vt-sec"><div class="crm-vt-sec-h">Financial &amp; Defaults</div><table class="crm-vt-table"><tbody>' +
+          row("Bank Account Name", ctInput("bank_account_name", c.bank_account_name || ""), "Bank Account No.", ctInput("bank_account_number", c.bank_account_number || "")) +
+          row("Bank Details / Ref", ctInput("bank_details", c.bank_details || ""), "Tax ID", ctInput("tax_id", c.tax_id || "")) +
+          row("Sales Account", ctInput("default_sales_account", sd.account || c.default_sales_account || ""), "Purchase Account", ctInput("default_purchase_account", pd.account || c.default_purchase_account || "")) +
+          row("Invoice Due Days", ctInput("sales_due_days", sd.due_days ?? "", 'type="number"'), "Bill Due Days", ctInput("purchase_due_days", pd.due_days ?? "", 'type="number"')) +
+          row("Sales Amounts Are", ctInput("sales_amounts_are", sd.amounts_are || ""), "Purchase Amounts Are", ctInput("purchase_amounts_are", pd.amounts_are || "")) +
+          row("Sales Tax", ctInput("sales_tax", sd.tax || ""), "Purchase Tax", ctInput("purchase_tax", pd.tax || "")) +
+          row("Discount %", ctInput("discount_pct", sd.discount_pct ?? "", 'type="number" step="0.01"'), "Credit Limit", ctInput("credit_limit", sd.credit_limit ?? "", 'type="number" step="0.01"')) +
+          '<tr><td class="crm-vt-lbl">Credit Limit Rule</td><td class="crm-vt-val" colspan="3"><label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;"><input type="checkbox" name="block_on_credit_limit" value="1" class="crm-vt-chk"' + (sd.block_on_credit_limit ? " checked" : "") + '><span>Block new invoices when credit limit is reached</span></label></td></tr>' +
+        "</tbody></table></section>" +
+        '<section class="crm-vt-sec"><div class="crm-vt-sec-h">Description Details</div><table class="crm-vt-table"><tbody>' +
+          '<tr><td class="crm-vt-lbl">Notes</td><td class="crm-vt-val" colspan="3">' + ctTextarea("notes", c.notes || "") + "</td></tr>" +
+        "</tbody></table></section>" +
+      "</div></form>";
   }
 
   async function ctOpenNew(defaultType) {
-    ctOpenDrawer("New contact", ctContactForm(null, defaultType));
+    ctOpenDrawer("Creating New Contact", ctContactForm(null, defaultType, "Creating New Contact"), { wide75: true, customHeader: true });
     setTimeout(() => document.querySelector('#ctForm input[name="name"]')?.focus(), 120);
     document.getElementById("ctDrawerCancel")?.addEventListener("click", ctCloseDrawer);
     const form = document.getElementById("ctForm");
@@ -350,7 +337,7 @@
     let c;
     try { c = await ctApi("get_contact", { client: ctClient(), id: Number(id) }); }
     catch (e) { ctNotice(e.message || String(e), false); return; }
-    ctOpenDrawer("Edit contact", ctContactForm(c, c.type));
+    ctOpenDrawer("Edit Contact", ctContactForm(c, c.type, "Edit Contact"), { wide75: true, customHeader: true });
     setTimeout(() => document.querySelector('#ctForm input[name="name"]')?.focus(), 120);
     document.getElementById("ctDrawerCancel")?.addEventListener("click", ctCloseDrawer);
     const form = document.getElementById("ctForm");

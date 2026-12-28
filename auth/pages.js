@@ -326,13 +326,155 @@ export function whatsappPage({ user, state, error, ok } = {}) {
   const requireClientPassword = st.requireClientPassword !== false;
   const allowAdminInMenu = Boolean(st.allowAdminInMenu);
   const adminMenuEffective = requirePassword && allowAdminInMenu;
+  const greetingMsgVal = (st.greeting && st.greeting.message) || '你好，歡迎使用 JournalBot！請問有咩可以幫到你？';
   const roleFieldDefs = adminMenuEffective
-    ? [['prompt','身份選擇提示'],['admin','管理員選項'],['client','客戶選項'],['namePrompt','詢問姓名'],['clientPrompt','客戶選單提示']]
-    : [['namePrompt','詢問姓名'],['clientPrompt','客戶選單提示']];
-  const roleFields = roleFieldDefs.map(([name,label]) => '<label for="role-'+name+'">'+label+'</label><input id="role-'+name+'" name="'+name+'" maxlength="300" required value="'+escapeHtml(roleMenu[name])+'"/>').join('');
+    ? [['prompt','身份選擇提示'],['admin','管理員選項'],['client','客戶選項'],['greetingMessage','歡迎訊息（免密碼首次對話時顯示）'],['namePrompt','詢問姓名'],['clientPrompt','客戶選單提示']]
+    : [['greetingMessage','歡迎訊息（免密碼首次對話時顯示）'],['namePrompt','詢問姓名'],['clientPrompt','客戶選單提示']];
+  const roleFields = roleFieldDefs.map(([name,label]) => {
+    const val = name === 'greetingMessage' ? greetingMsgVal : roleMenu[name];
+    const req = name === 'greetingMessage' ? '' : ' required';
+    return '<label for="role-'+name+'">'+label+'</label><input id="role-'+name+'" name="'+name+'" maxlength="300"'+req+' value="'+escapeHtml(val)+'"/>';
+  }).join('');
   const roleFormTitle = adminMenuEffective ? '身份及客戶選單' : '客戶選單';
   const roleClientOpts = Array.isArray(roleMenu.clientOptions) ? (roleMenu.clientOptions.length === 4 ? [...roleMenu.clientOptions, 'Logout'] : roleMenu.clientOptions) : ['上載文件','新申請','查詢進度','其他查詢','Logout'];
-  const roleForm = '<div class="card" style="margin-top:16px"><h2 style="font-size:16px;margin:16px 0">'+roleFormTitle+'</h2><form method="post" action="/whatsapp/role-menu">'+roleFields+'<label for="clientOptions">客戶選項（每行一項，依次為上載、新申請、查詢進度、其他查詢、Logout）</label><textarea id="clientOptions" name="clientOptions" rows="5" required style="width:100%;font:inherit;border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:14px">'+escapeHtml(roleClientOpts.join('\n'))+'</textarea><button type="submit" style="margin-bottom:16px">儲存選單</button></form></div>';
+  const defaultUploadOpts = [
+    { label: 'Statutory doc', filePrefix: '01_STATUTORY', folderPath: '01_STATUTORY' },
+    { label: 'Banking doc', filePrefix: '02_BANKING', folderPath: '02_BANKING' },
+    { label: 'Revenue doc', filePrefix: '03_REVENUE', folderPath: '03_REVENUE' },
+    { label: 'Expense receipt', filePrefix: '04_EXPENSE', folderPath: '04_EXPENSES' },
+    { label: 'Payroll (IR56B/IR56M/MPF/Payroll receipt)', filePrefix: '05_PAYROLL', folderPath: '05_PAYROLL' },
+    { label: 'Fixed asset', filePrefix: '06_FIXED_ASSET', folderPath: '06_FIXED_ASSETS' },
+    { label: 'Prior year audit report', filePrefix: '07_PRIOR_AUDIT', folderPath: '07_PRIOR_AUDIT' },
+  ];
+  const uploadPromptVal = roleMenu.uploadPrompt || '請選擇要上載嘅文件類別：';
+  const rawUpOpts = Array.isArray(roleMenu.uploadOptions) && roleMenu.uploadOptions.length ? roleMenu.uploadOptions : defaultUploadOpts;
+  const uploadOptsVal = rawUpOpts.map((o) => typeof o === 'string'
+    ? { label: o, filePrefix: '', folderPath: '' }
+    : { label: String(o?.label || ''), filePrefix: String(o?.filePrefix || ''), folderPath: String(o?.folderPath || '') }
+  ).filter((o) => o.label);
+  const uploadReplyVal = roleMenu.uploadReply || '已選擇「{category}」📁\n請直接傳送相片、PDF 或 DOCX 文件；完成後可輸入「0」轉選其他類別，或輸入「menu」返回主選單。';
+  const uploadFilePrefixVal = roleMenu.uploadFilePrefix || '';
+  const uploadRowsHtml = uploadOptsVal.map((item, i) =>
+    '<tr class="up-cat-row">' +
+      '<td style="width:32px;color:#64748b;font-weight:600;text-align:center">' + (i + 1) + '</td>' +
+      '<td><input type="text" class="up-cat-label" value="' + escapeHtml(item.label) + '" placeholder="e.g. Expense receipt" style="margin:0;width:100%" /></td>' +
+      '<td><div style="display:flex;gap:6px;align-items:center">' +
+        '<input type="text" class="up-cat-path" value="' + escapeHtml(item.folderPath) + '" placeholder="e.g. 04_EXPENSES" style="margin:0;flex:1;min-width:0;font-family:ui-monospace,monospace;font-size:12px" />' +
+        '<button type="button" class="secondary" style="flex:0 0 auto;padding:6px 10px;font-size:12px;white-space:nowrap" onclick="jbOpenFolderPicker(this)">📁 Browse</button>' +
+      '</div></td>' +
+      '<td style="width:36px;text-align:center"><button type="button" class="gw-banner-close" title="Remove" onclick="jbUpCatDel(this)">✕</button></td>' +
+    '</tr>'
+  ).join('');
+  const folderPickerModal =
+    '<div id="jbFolderPickerBg" style="display:none;position:fixed;inset:0;z-index:999;background:rgba(15,23,42,.38);align-items:center;justify-content:center;padding:16px">' +
+      '<div style="width:min(560px,100%);max-height:82vh;background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(15,23,42,.22);display:flex;flex-direction:column;overflow:hidden;border:1px solid #e2e8f0">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid #e2e8f0">' +
+          '<strong style="font-size:15px;color:#0f172a">📁 Select Files Folder</strong>' +
+          '<button type="button" class="gw-banner-close" onclick="jbCloseFolderPicker()" aria-label="Close">✕</button>' +
+        '</div>' +
+        '<div style="padding:12px 18px;border-bottom:1px solid #f1f5f9;display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#f8fafc">' +
+          '<select id="jbFpClientSel" style="margin:0;width:auto;min-width:170px;font-size:12.5px" onchange="jbFpSwitchClient(this.value)"></select>' +
+          '<div id="jbFpCrumb" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;font-size:12.5px;color:#475569"></div>' +
+        '</div>' +
+        '<div id="jbFpList" style="flex:1 1 auto;overflow-y:auto;padding:8px 12px;min-height:200px"></div>' +
+        '<div style="padding:10px 18px;border-top:1px solid #f1f5f9;background:#f8fafc;display:flex;gap:8px;align-items:center">' +
+          '<input type="text" id="jbFpNewName" placeholder="New folder name…" style="margin:0;flex:1;font-size:12.5px" onkeydown="if(event.key===\'Enter\'){event.preventDefault();jbFpCreateFolder();}" />' +
+          '<button type="button" class="secondary" style="white-space:nowrap;font-size:12.5px" onclick="jbFpCreateFolder()">+ New Folder</button>' +
+        '</div>' +
+        '<div style="padding:12px 18px;border-top:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;gap:10px;background:#fff">' +
+          '<span id="jbFpCurPath" style="font-size:12px;color:#64748b;font-family:ui-monospace,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>' +
+          '<div style="display:flex;gap:8px;flex-shrink:0">' +
+            '<button type="button" class="secondary" onclick="jbCloseFolderPicker()">Cancel</button>' +
+            '<button type="button" onclick="jbFpConfirmCurrent()">Select Folder</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  const roleForm =
+    '<div class="card" style="margin-top:16px">' +
+      '<h2 style="font-size:16px;margin:16px 0">' + roleFormTitle + '</h2>' +
+      '<form method="post" action="/whatsapp/role-menu" id="roleMenuForm" onsubmit="jbUpCatSerialize()">' +
+        roleFields +
+        '<label for="clientOptions">客戶選項（每行一項，依次為上載、新申請、查詢進度、其他查詢、Logout）</label>' +
+        '<textarea id="clientOptions" name="clientOptions" rows="5" required style="width:100%;font:inherit;border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:14px">' + escapeHtml(roleClientOpts.join('\n')) + '</textarea>' +
+        '<div style="margin:12px 0 14px;padding:14px 16px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc">' +
+          '<h3 style="margin:0 0 8px;font-size:14px;color:#0f172a">選項 1：上載文件子選單（Upload Sub-menu &amp; Files Folder Path）</h3>' +
+          '<p class="hint" style="margin:0 0 12px">客戶揀「1. 上載文件」後，Bot 會先顯示以下子選單；每個類別可點擊 <strong>📁 Browse</strong> 瀏覽或建立 <strong>Files 模組資料夾</strong>（亦支援直接輸入路徑，例如 <code>02_BANKING/2026</code>）。</p>' +
+          '<label for="uploadPrompt">子選單提示</label>' +
+          '<input id="uploadPrompt" name="uploadPrompt" type="text" maxlength="300" value="' + escapeHtml(uploadPromptVal) + '" />' +
+          '<label style="margin-bottom:6px">文件類別選項及 Files 儲存路徑</label>' +
+          '<input type="hidden" name="uploadOptionsJson" id="uploadOptionsJson" value="" />' +
+          '<table style="width:100%;border-collapse:collapse;background:#fff;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;margin-bottom:10px">' +
+            '<thead><tr style="background:#f1f5f9"><th style="width:32px;text-align:center;padding:6px">#</th><th style="text-align:left;padding:6px 8px">文件類別名稱（WhatsApp 顯示）</th><th style="text-align:left;padding:6px 8px">Files 儲存資料夾路徑（Folder Path）</th><th style="width:36px"></th></tr></thead>' +
+            '<tbody id="upCatTbody">' + uploadRowsHtml + '</tbody>' +
+          '</table>' +
+          '<div style="margin-bottom:12px"><button type="button" class="secondary" onclick="jbUpCatAdd()">+ 新增類別</button></div>' +
+          '<label for="uploadFilePrefix">上載檔名前綴（File Prefix） <span class="hint" style="font-weight:400">(格式：<code>&lt;PREFIX&gt;_YYYYMMDD_5645g54.jpg</code>；留空則自動以資料夾名稱作前綴)</span></label>' +
+          '<input id="uploadFilePrefix" name="uploadFilePrefix" type="text" maxlength="40" value="' + escapeHtml(uploadFilePrefixVal) + '" placeholder="留空＝自動使用資料夾名稱（例如 04_EXPENSES）" style="font-family:ui-monospace,monospace;font-size:12.5px" />' +
+          '<label for="uploadReply">選擇類別後回覆訊息 <span class="hint" style="font-weight:400">(可用 <code>{category}</code> 代表已選類別)</span></label>' +
+          '<textarea id="uploadReply" name="uploadReply" rows="2" maxlength="500" style="width:100%;font:inherit;border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:4px">' + escapeHtml(uploadReplyVal) + '</textarea>' +
+        '</div>' +
+        '<button type="submit" style="margin-bottom:16px">儲存選單</button>' +
+      '</form>' +
+      folderPickerModal +
+      '<script>' +
+        'function jbUpCatRenumber(){document.querySelectorAll("#upCatTbody .up-cat-row").forEach(function(tr,i){var td=tr.querySelector("td");if(td)td.textContent=String(i+1);});}' +
+        'function jbUpCatDel(btn){var tr=btn.closest("tr");if(tr)tr.remove();jbUpCatRenumber();}' +
+        'function jbUpCatAdd(){var tb=document.getElementById("upCatTbody");if(!tb)return;var tr=document.createElement("tr");tr.className="up-cat-row";tr.innerHTML=\'<td style="width:32px;color:#64748b;font-weight:600;text-align:center"></td><td><input type="text" class="up-cat-label" value="" placeholder="e.g. Tax return" style="margin:0;width:100%" /></td><td><div style="display:flex;gap:6px;align-items:center"><input type="text" class="up-cat-path" value="" placeholder="e.g. 08_TAX" style="margin:0;flex:1;min-width:0;font-family:ui-monospace,monospace;font-size:12px" /><button type="button" class="secondary" style="flex:0 0 auto;padding:6px 10px;font-size:12px;white-space:nowrap" onclick="jbOpenFolderPicker(this)">📁 Browse</button></div></td><td style="width:36px;text-align:center"><button type="button" class="gw-banner-close" title="Remove" onclick="jbUpCatDel(this)">✕</button></td>\';tb.appendChild(tr);jbUpCatRenumber();tr.querySelector(".up-cat-label")?.focus();}' +
+        'function jbUpCatSerialize(){var items=[];document.querySelectorAll("#upCatTbody .up-cat-row").forEach(function(tr){var lbl=(tr.querySelector(".up-cat-label")?.value||"").trim();var fp=(tr.querySelector(".up-cat-path")?.value||"").trim();if(lbl)items.push({label:lbl,folderPath:fp});});var h=document.getElementById("uploadOptionsJson");if(h)h.value=JSON.stringify(items);}' +
+        'var _fpTarget=null,_fpFolders=[],_fpClients=[],_fpClientId="",_fpStack=[];' +
+        'function jbCloseFolderPicker(){var bg=document.getElementById("jbFolderPickerBg");if(bg)bg.style.display="none";_fpTarget=null;}' +
+        'function jbFpEsc(s){return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}' +
+        'function jbFpPathFor(id){var parts=[];var cur=_fpFolders.find(function(f){return f.id===id;});var guard=0;while(cur&&guard++<20){parts.unshift(cur.name);cur=cur.parent_id?_fpFolders.find(function(f){return f.id===cur.parent_id;}):null;}return parts.join("/");}' +
+        'function jbFpCurParentId(){return _fpStack.length?_fpStack[_fpStack.length-1].id:null;}' +
+        'function jbFpCurPathStr(){return _fpStack.map(function(x){return x.name;}).join("/");}' +
+        'function jbFpRender(){' +
+          'var crumb=document.getElementById("jbFpCrumb");var list=document.getElementById("jbFpList");var curLbl=document.getElementById("jbFpCurPath");' +
+          'if(crumb){var h=\'<button type="button" class="gw-cmd-link" style="padding:2px 4px!important" onclick="jbFpGoDepth(0)">Root</button>\';_fpStack.forEach(function(s,idx){h+=\'<span style="color:#94a3b8">/</span><button type="button" class="gw-cmd-link" style="padding:2px 4px!important" onclick="jbFpGoDepth(\'+(idx+1)+\')">\'+jbFpEsc(s.name)+\'</button>\';});crumb.innerHTML=h;}' +
+          'if(curLbl){var p=jbFpCurPathStr();curLbl.textContent=p?("Path: "+p):"Root (no subfolder)";}' +
+          'var pid=jbFpCurParentId();' +
+          'var cid=_fpClientId?Number(_fpClientId):null;' +
+          'var kids=_fpFolders.filter(function(f){var fCid=f.client_id==null?null:Number(f.client_id);return (f.parent_id||null)===pid && fCid===cid;});' +
+          'if(!list)return;' +
+          'if(!kids.length){list.innerHTML=\'<p class="hint" style="padding:24px 8px;text-align:center;margin:0">No folders here yet. Create one below.</p>\';return;}' +
+          'list.innerHTML=kids.map(function(f){' +
+            'var full=jbFpPathFor(f.id);' +
+            'return \'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-bottom:1px solid #f1f5f9">\'+' +
+              '\'<button type="button" style="flex:1;text-align:left;border:0;background:transparent;color:#0f172a;font:inherit;font-size:13px;font-weight:500;cursor:pointer;padding:2px 4px;display:flex;align-items:center;gap:8px" onclick="jbFpOpen(\\\'\'+jbFpEsc(f.id)+\'\\\')"><span>📁</span><span>\'+jbFpEsc(f.name)+\'</span></button>\'+' +
+              '\'<button type="button" class="secondary" style="padding:4px 10px;font-size:12px" onclick="jbFpPick(\\\'\'+jbFpEsc(full)+\'\\\')">Select</button>\'+' +
+            '\'</div>\';' +
+          '}).join("");' +
+        '}' +
+        'function jbFpGoDepth(d){_fpStack=_fpStack.slice(0,d);jbFpRender();}' +
+        'function jbFpOpen(id){var f=_fpFolders.find(function(x){return x.id===id;});if(!f)return;_fpStack.push({id:f.id,name:f.name});jbFpRender();}' +
+        'function jbFpPick(pathStr){if(_fpTarget)_fpTarget.value=pathStr;jbCloseFolderPicker();}' +
+        'function jbFpConfirmCurrent(){jbFpPick(jbFpCurPathStr());}' +
+        'function jbFpSwitchClient(val){_fpClientId=val;_fpStack=[];jbFpRender();}' +
+        'async function jbFpLoad(){' +
+          'var list=document.getElementById("jbFpList");if(list)list.innerHTML=\'<p class="hint" style="padding:20px;text-align:center">Loading folders…</p>\';' +
+          'try{' +
+            'var res=await Promise.all([fetch("/books/file-folders",{credentials:"same-origin"}).then(function(r){return r.ok?r.json():[];}),fetch("/books/api/list_clients",{credentials:"same-origin"}).then(function(r){return r.ok?r.json():[];})]);' +
+            '_fpFolders=Array.isArray(res[0])?res[0]:[];_fpClients=Array.isArray(res[1])?res[1]:[];' +
+            'var sel=document.getElementById("jbFpClientSel");' +
+            'if(sel){var opts=\'<option value="">Global (All Clients)</option>\'+_fpClients.map(function(c){return \'<option value="\'+c.id+\'">\'+jbFpEsc(c.name)+\'</option>\';}).join("");sel.innerHTML=opts;if(!_fpClientId&&_fpClients.length){_fpClientId=String(_fpClients[0].id);}sel.value=_fpClientId;}' +
+            'jbFpRender();' +
+          '}catch(e){if(list)list.innerHTML=\'<p class="error">Failed to load folders.</p>\';}' +
+        '}' +
+        'async function jbFpCreateFolder(){' +
+          'var inp=document.getElementById("jbFpNewName");var name=(inp?.value||"").trim();if(!name){inp?.focus();return;}' +
+          'try{' +
+            'var r=await fetch("/books/file-folders",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:JSON.stringify({name:name,parent_id:jbFpCurParentId(),client_id:_fpClientId?Number(_fpClientId):null})});' +
+            'var d=await r.json();if(!r.ok)throw new Error(d.error||"Failed to create folder");' +
+            'if(inp)inp.value="";_fpFolders.push(d);_fpFolders.sort(function(a,b){return String(a.name).localeCompare(String(b.name));});jbFpRender();' +
+          '}catch(e){alert(e.message||String(e));}' +
+        '}' +
+        'function jbOpenFolderPicker(btn){' +
+          'var tr=btn.closest("tr");_fpTarget=tr?tr.querySelector(".up-cat-path"):null;_fpStack=[];' +
+          'var bg=document.getElementById("jbFolderPickerBg");if(bg)bg.style.display="flex";' +
+          'jbFpLoad();' +
+        '}' +
+      '</script>' +
+    '</div>';
   const passwordPolicyCard =
     '<div class="card" style="margin-top:16px">' +
       '<form method="post" action="/whatsapp/password-policy" id="pwPolicyForm">' +
@@ -351,10 +493,58 @@ export function whatsappPage({ user, state, error, ok } = {}) {
           '</label>' +
         '</div>' +
       '</form>' +
-      '<script>function jbSyncPwPolicy(f){var req=document.getElementById("reqPwChk").checked;var cl=document.getElementById("reqClientPwChk").checked;var ad=document.getElementById("reqAdminPwChk").checked;var rw=document.getElementById("pwRolesWrap");if(rw)rw.hidden=!req;var cc=document.getElementById("clientPasswordCard");if(cc)cc.hidden=!(req&&cl);var ac=document.getElementById("adminPasswordCard");if(ac)ac.hidden=!(req&&ad);f.submit();}</script>' +
+      '<script>function jbSyncPwPolicy(f){var req=document.getElementById("reqPwChk").checked;var cl=document.getElementById("reqClientPwChk").checked;var ad=document.getElementById("reqAdminPwChk").checked;var rw=document.getElementById("pwRolesWrap");if(rw)rw.hidden=!req;var cc=document.getElementById("clientPasswordCard");if(cc)cc.hidden=!(req&&cl);var ac=document.getElementById("adminPasswordCard");if(ac)ac.hidden=!(req&&ad);var mc=document.getElementById("pwMessagesCard");if(mc)mc.hidden=!req;f.submit();}</script>' +
+    '</div>';
+  const pwExpiryMin = Math.max(1, Math.round(Number(st.passwordExpiryMinutes) || 720));
+  const pwExpiryLbl = st.passwordExpiryLabel || (pwExpiryMin < 60 ? `${pwExpiryMin} 分鐘` : (pwExpiryMin % 60 === 0 ? `${pwExpiryMin / 60} 小時` : `${Math.floor(pwExpiryMin / 60)} 小時 ${pwExpiryMin % 60} 分鐘`));
+  const pwExpiryPresets = [
+    [15, "15 minutes"],
+    [30, "30 minutes"],
+    [60, "1 hour"],
+    [120, "2 hours"],
+    [360, "6 hours"],
+    [720, "12 hours"],
+    [1440, "24 hours (1 day)"],
+    [10080, "7 days"],
+  ];
+  const isPreset = pwExpiryPresets.some(([m]) => m === pwExpiryMin);
+  const pwMsg = st.passwordMessages || {
+    prompt: "你好！請輸入管理員提供嘅密碼以繼續。",
+    verified: "驗證成功，有效期為 {expiry}。",
+    adminPrompt: "請輸入管理員密碼。",
+    adminInvalid: "管理員密碼不正確，請再試。",
+    locked: "驗證次數過多，請 15 分鐘後再試。",
+  };
+  const verifiedVal = pwMsg.verified === "驗證成功，有效期為 12 小時。" ? "驗證成功，有效期為 {expiry}。" : (pwMsg.verified || "");
+  const passwordMessagesCard =
+    '<div class="card" id="pwMessagesCard" style="margin-top:16px"' + (requirePassword ? '' : ' hidden') + '>' +
+      '<h2 style="font-size:16px;margin:16px 0">Password expiry &amp; WhatsApp response text</h2>' +
+      '<p class="hint">Set how long verification stays valid and customize the WhatsApp messages sent to users.</p>' +
+      '<form method="post" action="/whatsapp/password-messages">' +
+        '<label for="pwExpiryPreset">Password expiry period</label>' +
+        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px">' +
+          '<select id="pwExpiryPreset" style="width:auto;min-width:190px;margin:0" onchange="var inp=document.getElementById(\'pwExpiryMin\');if(this.value!==\'custom\'){inp.value=this.value;}else{inp.focus();inp.select();}">' +
+            pwExpiryPresets.map(([m, lbl]) => '<option value="' + m + '"' + (pwExpiryMin === m ? ' selected' : '') + '>' + lbl + '</option>').join('') +
+            '<option value="custom"' + (!isPreset ? ' selected' : '') + '>Custom (minutes)…</option>' +
+          '</select>' +
+          '<input id="pwExpiryMin" name="expiryMinutes" type="number" min="1" max="43200" required value="' + pwExpiryMin + '" style="width:120px;margin:0" oninput="var s=document.getElementById(\'pwExpiryPreset\');var opt=[...s.options].find(function(o){return o.value===this.value;}.bind(this));s.value=opt?opt.value:\'custom\';" />' +
+          '<span class="hint" style="margin:0">minutes (currently: <strong>' + escapeHtml(pwExpiryLbl) + '</strong>)</span>' +
+        '</div>' +
+        '<label for="pwMsgPrompt">Ask for password</label>' +
+        '<input id="pwMsgPrompt" name="prompt" type="text" maxlength="500" required value="' + escapeHtml(pwMsg.prompt || "") + '" />' +
+        '<label for="pwMsgVerified">Password verified <span class="hint" style="font-weight:400">(use <code>{expiry}</code> for dynamic expiry, e.g. ' + escapeHtml(pwExpiryLbl) + ')</span></label>' +
+        '<input id="pwMsgVerified" name="verified" type="text" maxlength="500" required value="' + escapeHtml(verifiedVal) + '" />' +
+        '<label for="pwMsgAdminPrompt">Ask for admin password</label>' +
+        '<input id="pwMsgAdminPrompt" name="adminPrompt" type="text" maxlength="500" required value="' + escapeHtml(pwMsg.adminPrompt || "") + '" />' +
+        '<label for="pwMsgAdminInvalid">Incorrect admin password</label>' +
+        '<input id="pwMsgAdminInvalid" name="adminInvalid" type="text" maxlength="500" required value="' + escapeHtml(pwMsg.adminInvalid || "") + '" />' +
+        '<label for="pwMsgLocked">Too many failed attempts</label>' +
+        '<input id="pwMsgLocked" name="locked" type="text" maxlength="500" required value="' + escapeHtml(pwMsg.locked || "") + '" />' +
+        '<button type="submit" style="margin-bottom:16px">Save expiry &amp; response text</button>' +
+      '</form>' +
     '</div>';
   const adminPasswordForm = '<div class="card" id="adminPasswordCard" style="margin-top:16px"' + (adminMenuEffective ? '' : ' hidden') + '><h2 style="font-size:16px;margin:16px 0">管理員選單密碼</h2><p class="hint">'+(st.adminAccessConfigured ? '已設定。修改後所有人需要重新選擇身份。' : '請設定與客戶密碼不同的管理員密碼。')+'</p><form method="post" action="/whatsapp/admin-password"><label for="adminMenuPassword">管理員密碼</label><input id="adminMenuPassword" name="password" type="text" autocomplete="off" minlength="12" maxlength="128" required/><button type="button" class="secondary" onclick="const a=new Uint8Array(18);crypto.getRandomValues(a);document.getElementById(&quot;adminMenuPassword&quot;).value=Array.from(a,x=>x.toString(16).padStart(2,&quot;0&quot;)).join(&quot;&quot;)">產生密碼</button> <button type="submit">儲存密碼</button><p class="hint">請私下分享，並在儲存前複製密碼。</p></form></div>';
-  const accessForm = '<div class="card" id="clientPasswordCard" style="margin-top:16px"' + (requirePassword && requireClientPassword ? '' : ' hidden') + '><h2 style="font-size:16px;margin:16px 0">Client access password</h2><p class="hint">' + (st.accessConfigured ? 'A client password is configured. Changing it requires all client phones to verify again.' : 'Set a password before clients can use the WhatsApp bot.') + '</p><form method="post" action="/whatsapp/access-password"><label for="gatewayPassword">Client password</label><input id="gatewayPassword" name="password" type="text" autocomplete="off" minlength="12" maxlength="128" required placeholder="At least 12 characters" /><button type="button" class="secondary" onclick="const a=new Uint8Array(18);crypto.getRandomValues(a);document.getElementById(&quot;gatewayPassword&quot;).value=Array.from(a,x=>x.toString(16).padStart(2,&quot;0&quot;)).join(&quot;&quot;)">Generate</button> <button type="submit">Save password</button><p class="hint">Share this client password privately. Do not use a portal sign-in password. Verification lasts 12 hours.</p></form></div>';
+  const accessForm = '<div class="card" id="clientPasswordCard" style="margin-top:16px"' + (requirePassword && requireClientPassword ? '' : ' hidden') + '><h2 style="font-size:16px;margin:16px 0">Client access password</h2><p class="hint">' + (st.accessConfigured ? 'A client password is configured. Changing it requires all client phones to verify again.' : 'Set a password before clients can use the WhatsApp bot.') + '</p><form method="post" action="/whatsapp/access-password"><label for="gatewayPassword">Client password</label><input id="gatewayPassword" name="password" type="text" autocomplete="off" minlength="12" maxlength="128" required placeholder="At least 12 characters" /><button type="button" class="secondary" onclick="const a=new Uint8Array(18);crypto.getRandomValues(a);document.getElementById(&quot;gatewayPassword&quot;).value=Array.from(a,x=>x.toString(16).padStart(2,&quot;0&quot;)).join(&quot;&quot;)">Generate</button> <button type="submit">Save password</button><p class="hint">Share this client password privately. Do not use a portal sign-in password. Verification lasts ' + escapeHtml(pwExpiryLbl) + '.</p></form></div>';
   const aiCfg = st.aiConfig || { botId: "", enableClientAi: false };
   const aiBots = Array.isArray(st.aiBots) ? st.aiBots : [];
   const aiInstances = Array.isArray(st.aiInstances) ? st.aiInstances : [];
@@ -529,6 +719,9 @@ export function whatsappPage({ user, state, error, ok } = {}) {
     ".gw-pane[hidden]{display:none}" +
     ".gw-tabbar-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 14px}" +
     ".gw-tabbar-row .gw-seg-tabs{margin:0}" +
+    ".gw-mod-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 12px}" +
+    ".gw-mod-row form{margin:0;display:inline-flex}" +
+    ".gw-mod-hint{font-size:12px;color:#64748b}" +
     ".gw-cmd-link{border:0!important;background:transparent!important;color:#0b72b9!important;font:inherit;font-size:13px;font-weight:600;padding:4px 6px!important;cursor:pointer;text-decoration:none;border-radius:6px!important}" +
     ".gw-cmd-link:hover{text-decoration:underline;background:rgba(11,114,185,.08)!important}" +
     ".gw-cmd-card{margin:0 0 14px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px 16px}" +
@@ -560,13 +753,25 @@ export function whatsappPage({ user, state, error, ok } = {}) {
       "</tbody></table>" +
     "</div>";
 
+  const activeMod = st.activeModule === "crm" ? "crm" : "accounting";
+  const gwModuleRow =
+    "<div class=\"gw-mod-row\">" +
+      "<form method=\"POST\" action=\"/whatsapp/module\" role=\"tablist\" aria-label=\"WhatsApp module\" class=\"gw-seg-tabs\">" +
+        "<button type=\"submit\" name=\"module\" value=\"accounting\" role=\"tab\" class=\"gw-seg-tab" + (activeMod === "accounting" ? " active" : "") + "\" aria-selected=\"" + (activeMod === "accounting" ? "true" : "false") + "\">Accounting</button>" +
+        "<button type=\"submit\" name=\"module\" value=\"crm\" role=\"tab\" class=\"gw-seg-tab" + (activeMod === "crm" ? " active" : "") + "\" aria-selected=\"" + (activeMod === "crm" ? "true" : "false") + "\">CRM</button>" +
+      "</form>" +
+      "<span class=\"gw-mod-hint\">WhatsApp settings below apply to <strong>" + (activeMod === "crm" ? "CRM" : "Accounting") + "</strong>.</span>" +
+    "</div>";
+
   const gwTabRow =
+    gwModuleRow +
     "<div class=\"gw-tabbar-row\">" +
       "<nav class=\"gw-seg-tabs\" role=\"tablist\" aria-label=\"Gateway sections\">" +
         "<button type=\"button\" role=\"tab\" class=\"gw-seg-tab active\" data-gw-tab=\"connection\" aria-selected=\"true\">Connection</button>" +
+        "<button type=\"button\" role=\"tab\" class=\"gw-seg-tab\" data-gw-tab=\"ai\" aria-selected=\"false\">AI Provider</button>" +
         "<button type=\"button\" role=\"tab\" class=\"gw-seg-tab\" data-gw-tab=\"chatwoot\" aria-selected=\"false\">Chatwoot</button>" +
         "<button type=\"button\" role=\"tab\" class=\"gw-seg-tab\" data-gw-tab=\"access\" aria-selected=\"false\">Access &amp; Passwords</button>" +
-        "<button type=\"button\" role=\"tab\" class=\"gw-seg-tab\" data-gw-tab=\"menus\" aria-selected=\"false\">Menus &amp; AI Profile</button>" +
+        "<button type=\"button\" role=\"tab\" class=\"gw-seg-tab\" data-gw-tab=\"csbot\" aria-selected=\"false\">CS bot</button>" +
       "</nav>" +
       "<button type=\"button\" class=\"gw-cmd-link\" id=\"gwCmdListBtn\" onclick=\"var c=document.getElementById('gwCmdListCard');if(c)c.hidden=!c.hidden;\">Command list</button>" +
     "</div>" +
@@ -616,9 +821,10 @@ export function whatsappPage({ user, state, error, ok } = {}) {
       "</div>" +
       pairBlock + allowedCard +
     "</div>" +
+    "<div class=\"gw-pane\" data-gw-pane=\"ai\" hidden>" + aiProviderCard + profileForm + "</div>" +
     "<div class=\"gw-pane\" data-gw-pane=\"chatwoot\" hidden>" + chatwootCard + "</div>" +
-    "<div class=\"gw-pane\" data-gw-pane=\"access\" hidden>" + passwordPolicyCard + accessForm + adminPasswordForm + "</div>" +
-    "<div class=\"gw-pane\" data-gw-pane=\"menus\" hidden>" + aiProviderCard + profileForm + roleForm + greetingForm + "</div>" +
+    "<div class=\"gw-pane\" data-gw-pane=\"access\" hidden>" + passwordPolicyCard + accessForm + adminPasswordForm + passwordMessagesCard + "</div>" +
+    "<div class=\"gw-pane\" data-gw-pane=\"csbot\" hidden>" + roleForm + "</div>" +
     gwScript;
 
   // Inject refresh into layout by rebuilding with meta — layout() doesn't take head extras, so patch title path.

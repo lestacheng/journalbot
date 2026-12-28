@@ -703,7 +703,7 @@ function jbRptReportingMenuHtml() {
 renderTopnav = function renderTopnav() {
   const nav = document.getElementById("topnav");
   if (!nav || typeof sections === "undefined") return;
-  const mainIds = ["home", "sales", "purchases", "reporting", "accounting", "tax", "audit", "files", "crm_overview", "crm_leads", "crm_deals", "crm_companies", "contacts", "crm_activities", "crm_settings", "projects", "clients", "chat"];
+  const mainIds = ["home", "sales", "purchases", "reporting", "accounting", "tax", "files", "audit_banking", "audit_prior_tax", "audit_personal", "audit_loans", "audit_statutory", "audit_report", "audit_bot_settings", "crm_overview", "crm_leads", "crm_deals", "crm_activities", "crm_companies", "contacts", "clients", "projects", "crm_settings", "chat"];
   nav.innerHTML = sections.filter((s) => mainIds.includes(s.id)).map((section) => {
     const on = activeSection === section.id ? " on" : "";
     let ddInner;
@@ -737,6 +737,13 @@ renderTopnav = function renderTopnav() {
     accounting:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h5"/>',
     tax:'<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>',
     audit:'<path d="M12 3 4 6v5c0 5 3 8 8 10 5-2 8-5 8-10V6z"/><path d="m9 12 2 2 4-4"/>',
+    audit_banking:'<path d="M3 10h18M5 10v8M9 10v8M15 10v8M19 10v8M2 18h20M12 3 2 8v2h20V8z"/>',
+    audit_prior_tax:'<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>',
+    audit_personal:'<circle cx="12" cy="8" r="3"/><path d="M5 20v-2a7 7 0 0 1 14 0v2"/>',
+    audit_loans:'<circle cx="12" cy="12" r="9"/><path d="M12 7v10M15 9c-1-2-6-2-6 1s6 1 6 4-5 3-6 1"/>',
+    audit_statutory:'<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6"/>',
+    audit_report:'<path d="M6 3h8l4 4v14H6zM14 3v5h4"/><path d="m9 14 2 2 4-4"/>',
+    audit_bot_settings:'<rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9 16h6"/>',
     files:'<path d="M3 6h7l2 2h9v11H3z"/>',
     crm_overview:'<rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/>',
     crm_leads:'<circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.8 3.1-6 7-6s7 2.2 7 6"/><path d="M18 4l1.2 2.4L22 7.5l-2 1.8.5 2.7L18 10.7 15.5 12l.5-2.7-2-1.8 2.8-1.1z"/>',

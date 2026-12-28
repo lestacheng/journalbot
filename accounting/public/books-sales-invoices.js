@@ -992,9 +992,8 @@ window.jbPdShell = (function () {
 
     const isRailCollapsed = () => !!document.getElementById("topbar")?.classList.contains("rail-collapsed");
     const railToggleSvg = (collapsed) =>
-      '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-      (collapsed ? '<path d="M4 8l4 4-4 4"/>' : '<path d="M8 8l-4 4 4 4"/>') +
-      '<line x1="11" y1="6" x2="21" y2="6"/><line x1="13" y1="12" x2="21" y2="12"/><line x1="11" y1="18" x2="21" y2="18"/>' +
+      '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      (collapsed ? '<path d="M9 18l6-6-6-6"/>' : '<path d="M15 18l-6-6 6-6"/>') +
       "</svg>";
     const collapsed = isRailCollapsed();
 
@@ -1110,9 +1109,8 @@ window.jbPdShell = (function () {
         b.setAttribute("aria-label", nowCollapsed ? "Expand navigation" : "Collapse navigation");
         b.setAttribute("title", nowCollapsed ? "Expand navigation" : "Collapse navigation");
         b.innerHTML =
-          '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-          (nowCollapsed ? '<path d="M4 8l4 4-4 4"/>' : '<path d="M8 8l-4 4 4 4"/>') +
-          '<line x1="11" y1="6" x2="21" y2="6"/><line x1="13" y1="12" x2="21" y2="12"/><line x1="11" y1="18" x2="21" y2="18"/>' +
+          '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          (nowCollapsed ? '<path d="M9 18l6-6-6-6"/>' : '<path d="M15 18l-6-6 6-6"/>') +
           "</svg>";
       });
     });

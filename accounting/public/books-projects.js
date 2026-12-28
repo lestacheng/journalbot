@@ -138,6 +138,7 @@
     if (window.jbPdShell) {
       return '<div class="ios-sales ios-projects">' + window.jbPdShell.render({
         parent: "CRM",
+        parentJump: "crm_overview",
         title: heading,
         moreHtml: actionsHtml || "",
         condBarHtml: tabsHtml,
@@ -183,51 +184,41 @@
   async function renderProjectsList(client) {
     __prjView = "list";
     const data = await prApi("list_projects", { client }).catch(function () { return { projects: [], counts: { draft: 0, in_progress: 0, closed: 0 } }; });
+    const allProjects = data.projects || [];
     const counts = data.counts || { draft: 0, in_progress: 0, closed: 0 };
-    let rows = (data.projects || []).filter(function (p) { return p.tab_status === __prjStatus; });
+    let rows = __prjStatus === "all"
+      ? allProjects
+      : allProjects.filter(function (p) { return p.tab_status === __prjStatus; });
     if (__prjFilter === "me") rows = rows.filter(function (p) { return Number(p.assigned_to_me) === 1; });
     const q = (__prjSearch || "").trim().toLowerCase();
     if (q) rows = rows.filter(function (p) { return [p.name, p.contact].join(" ").toLowerCase().indexOf(q) >= 0; });
-    const ph = __prjStatus === "draft" ? "Search draft projects" : (__prjStatus === "closed" ? "Search closed projects" : "Search in progress projects");
-    const actions = prJoin([
-      '<div class="ios-actions ios-inv-title-actions">',
+    const moreHtml = prJoin([
       '<div class="ios-popover ios-inv-new">',
-      '<button type="button" class="btn" data-prj="kebab-list" aria-haspopup="menu" aria-label="More actions">⋮</button>',
+      '<button type="button" class="pd-outline-icon-btn" data-prj="kebab-list" aria-haspopup="menu" aria-label="More actions">⋯</button>',
       '<div class="ios-popover-menu" hidden data-prj-menu="list-kebab">',
       '<button type="button" data-prj="timer-open">Timer</button>',
       '<button type="button" data-jump="staff_time">Staff time overview</button>',
       '<button type="button" data-jump="time_entries">Time entries</button>',
       '<button type="button" data-prj="open-settings">Projects settings</button>',
-      '</div></div>',
-      '<div class="ios-popover">',
-      '<button type="button" class="btn primary prj-primary" data-prj="new-menu">+ New project ▾</button>',
-      '<div class="ios-popover-menu" hidden data-prj-menu="new">',
-      '<button type="button" data-prj="new-project" data-status="draft">Draft</button>',
-      '<button type="button" data-prj="new-project" data-status="in_progress">In progress</button>',
-      '</div></div>',
-      '</div>'
+      '</div></div>'
     ]);
-    const tabs = prJoin([
-      '<div class=prj-tabs role=tablist>',
-      '<button type=button role=tab class="' + (__prjStatus === "draft" ? "on" : "") + '" data-prj=status data-status=draft>Draft' + (counts.draft ? " (" + counts.draft + ")" : "") + "</button>",
-      '<button type=button role=tab class="' + (__prjStatus === "in_progress" ? "on" : "") + '" data-prj=status data-status=in_progress>In progress' + (counts.in_progress ? " (" + counts.in_progress + ")" : "") + "</button>",
-      '<button type=button role=tab class="' + (__prjStatus === "closed" ? "on" : "") + '" data-prj=status data-status=closed>Closed' + (counts.closed ? " (" + counts.closed + ")" : "") + "</button>",
-      '</div>'
-    ]);
-    const filters = prJoin([
-      '<div class="ios-inv-filters">',
-      '<label class="ios-inv-select"><select data-prj="filter" aria-label="Filter projects">',
-      '<option value="all"' + (__prjFilter === "all" ? " selected" : "") + '>All projects (' + rows.length + ')</option>',
+    const statusFilterHtml = prJoin([
+      '<label class="hs-status-wrap"><select id="prjStatusFilter" aria-label="Filter projects by status" style="height:34px;border-radius:6px;">',
+      '<option value="all"' + (__prjStatus === "all" ? " selected" : "") + '>All (' + allProjects.length + ')</option>',
+      '<option value="in_progress"' + (__prjStatus === "in_progress" ? " selected" : "") + '>In progress (' + (counts.in_progress || 0) + ')</option>',
+      '<option value="draft"' + (__prjStatus === "draft" ? " selected" : "") + '>Draft (' + (counts.draft || 0) + ')</option>',
+      '<option value="closed"' + (__prjStatus === "closed" ? " selected" : "") + '>Closed (' + (counts.closed || 0) + ')</option>',
+      '</select></label>',
+      '<label class="hs-status-wrap"><select data-prj="filter" aria-label="Filter projects by owner" style="height:34px;border-radius:6px;">',
+      '<option value="all"' + (__prjFilter === "all" ? " selected" : "") + '>All owners</option>',
       '<option value="me"' + (__prjFilter === "me" ? " selected" : "") + '>Assigned to me</option>',
-      '</select><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></label>',
-      '<label class="ios-inv-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" data-prj="search" aria-label="Search" placeholder="' + prEsc(ph) + '" autocomplete="off" value="' + prEsc(__prjSearch) + '"></label>',
-      '</div>'
+      '</select></label>'
     ]);
     let body;
     const __prjSel = window.__jbPrjSelected || (window.__jbPrjSelected = new Set());
     if (!rows.length) {
-      const emptyTitle = __prjStatus === "draft" ? "No draft projects" : (__prjStatus === "closed" ? "No closed projects" : "No projects in progress");
-      body = tabs + filters + '<div class="crm-grid-wrap">' + prEmpty(emptyTitle, 'Create a project to track tasks, time and expenses for a customer.') + '</div>';
+      const emptyTitle = __prjStatus === "draft" ? "No draft projects" : (__prjStatus === "closed" ? "No closed projects" : (__prjStatus === "all" ? "No projects yet" : "No projects in progress"));
+      body = '<div class="crm-grid-wrap">' + prEmpty(emptyTitle, 'Create a project to track tasks, time and expenses for a customer.') + '</div>';
     } else {
       const visiblePrjIds = new Set(rows.map(function (p) { return Number(p.id); }));
       [...__prjSel].forEach(function (id) { if (!visiblePrjIds.has(id)) __prjSel.delete(id); });
@@ -254,13 +245,43 @@
           '</tr>'
         ]);
       }).join("");
-      body = tabs + filters + selBar +
+      body = selBar +
         '<div class="crm-grid-wrap"><table class="crm-grid-table"><thead><tr>' +
         '<th class="crm-chk-col"><input type="checkbox" id="prjCheckAll" aria-label="Select all"></th>' +
         '<th>Project</th><th>Customer</th><th>Deadline</th><th class="num">Estimate</th><th class="num">Spent</th><th>Progress</th>' +
         '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>';
     }
-    prMain().innerHTML = prShell("Projects", body, actions, [{ jump: "projects", label: "Projects" }]);
+    ensurePrjStyle();
+    const rendered = window.jbPdShell
+      ? '<div class="ios-sales ios-projects">' + window.jbPdShell.render({
+          parent: "CRM",
+          parentJump: "crm_overview",
+          title: "Projects",
+          searchId: "prjTopSearch",
+          searchPlaceholder: "Search Projects",
+          searchValue: __prjSearch || "",
+          splitBtn: {
+            label: "+ Project",
+            attrs: 'data-prj="new-project" data-status="in_progress"',
+            menuItems: [
+              { label: "New in progress project", attrs: 'data-prj="new-project" data-status="in_progress"' },
+              { label: "New draft project", attrs: 'data-prj="new-project" data-status="draft"' },
+            ],
+          },
+          countText: rows.length + (rows.length === 1 ? " project" : " projects"),
+          refreshId: "prjRefreshBtn",
+          filterHtml: statusFilterHtml,
+          moreHtml,
+          condBarHtml: prSectionTabs(),
+          bodyHtml: body + timerPanelHtml(),
+        }).replace('id="prjTopSearch"', 'id="prjTopSearch" data-prj="search"') + '</div>'
+      : prShell("Projects", body, moreHtml, [{ jump: "projects", label: "Projects" }]);
+    prMain().innerHTML = rendered;
+    if (window.jbPdShell) window.jbPdShell.wire(function () { renderProjectsList(client); });
+    document.getElementById("prjStatusFilter")?.addEventListener("change", function (ev) {
+      __prjStatus = ev.target.value || "in_progress";
+      renderProjectsList(client);
+    });
     wireProjects();
     startTimerTick();
 
@@ -327,24 +348,53 @@
   async function openProjectDialog(client, statusOrEdit) {
     const edit = statusOrEdit && typeof statusOrEdit === "object" ? statusOrEdit : null;
     const status = edit ? edit.status : (statusOrEdit || "in_progress");
-    const title = edit ? "Edit project" : (status === "draft" ? "New draft project" : "New in progress project");
+    const title = edit ? "Edit Project" : (status === "draft" ? "Creating New Draft Project" : "Creating New In Progress Project");
     const opts = await contactOptions(client, edit ? edit.contact_id : "");
+    const useDrawer = Boolean(window.JBCrm && typeof window.JBCrm.openCrmDrawer === "function");
     const body = prJoin([
-      '<form id=prjForm class="form-grid prj-form">',
-      '<label><span class=prj-lab>Contact<span class=req>*</span></span><select name=contact required>' + opts + '</select></label>',
-      '<label><span class=prj-lab>Project name<span class=req>*</span></span><input name=name required value="' + prEsc(edit ? edit.name : '') + '"></label>',
-      '<label><span class=prj-lab>Deadline</span><input type=date name=deadline value="' + prEsc(edit && edit.deadline ? edit.deadline : '') + '"></label>',
-      '<label class=prj-check><input type=checkbox name=estimate_from_tasks' + (edit && edit.estimate_from_tasks ? ' checked' : '') + '> Calculate from tasks &amp; estimated expenses</label>',
-      '<label><span class=prj-lab>Estimate (excl. tax)</span><input type=number step=0.01 name=estimate_amount value="' + prEsc(edit && edit.estimate_amount != null ? edit.estimate_amount : '0') + '"></label>',
-      '<fieldset class=prj-vis><legend>Who can view this project</legend>',
-      '<label><input type=radio name=visibility value=public' + (!edit || edit.visibility !== 'private' ? ' checked' : '') + '> Public</label>',
-      '<label><input type=radio name=visibility value=private' + (edit && edit.visibility === 'private' ? ' checked' : '') + '> Private</label>',
-      '</fieldset>',
+      '<form id=prjForm class="crm-drawer-form crm-vt-form prj-form">',
+      '<div class="crm-vt-topbar">',
+        '<h2>' + prEsc(title) + '</h2>',
+        '<div class="crm-vt-top-actions">',
+          '<button class="crm-vt-save" type=submit' + (edit ? '' : ' disabled') + ' id=prjCreateBtn>' + (edit ? 'Save' : 'Save') + '</button>',
+          '<button type=button class="crm-vt-cancel" id=prjDrawerCancel data-crud-cancel=1>Cancel</button>',
+        '</div>',
+      '</div>',
+      '<div class="crm-drawer-body crm-vt-body">',
+        '<section class="crm-vt-sec">',
+          '<div class="crm-vt-sec-h">Project Details</div>',
+          '<table class="crm-vt-table"><tbody>',
+            '<tr>',
+              '<td class="crm-vt-lbl"><span class="crm-vt-req">*</span> Contact</td>',
+              '<td class="crm-vt-val"><select name=contact required>' + opts + '</select></td>',
+              '<td class="crm-vt-lbl"><span class="crm-vt-req">*</span> Project Name</td>',
+              '<td class="crm-vt-val"><input name=name required value="' + prEsc(edit ? edit.name : '') + '" placeholder="e.g. FY26 Statutory Audit"></td>',
+            '</tr>',
+            '<tr>',
+              '<td class="crm-vt-lbl">Deadline</td>',
+              '<td class="crm-vt-val"><input type=date name=deadline value="' + prEsc(edit && edit.deadline ? edit.deadline : '') + '"></td>',
+              '<td class="crm-vt-lbl">Estimate (excl. tax)</td>',
+              '<td class="crm-vt-val"><input type=number step=0.01 name=estimate_amount value="' + prEsc(edit && edit.estimate_amount != null ? edit.estimate_amount : '0') + '"></td>',
+            '</tr>',
+            '<tr>',
+              '<td class="crm-vt-lbl">Estimate Mode</td>',
+              '<td class="crm-vt-val"><label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;"><input type=checkbox class="crm-vt-chk" name=estimate_from_tasks' + (edit && edit.estimate_from_tasks ? ' checked' : '') + '><span>Calculate from tasks &amp; estimated expenses</span></label></td>',
+              '<td class="crm-vt-lbl">Visibility</td>',
+              '<td class="crm-vt-val"><div style="display:inline-flex;align-items:center;gap:16px;font-size:13px;">' +
+                '<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type=radio name=visibility value=public style="width:auto;min-height:0;"' + (!edit || edit.visibility !== 'private' ? ' checked' : '') + '> Public</label>' +
+                '<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type=radio name=visibility value=private style="width:auto;min-height:0;"' + (edit && edit.visibility === 'private' ? ' checked' : '') + '> Private</label>' +
+              '</div></td>',
+            '</tr>',
+          '</tbody></table>',
+        '</section>',
+      '</div>',
       '<input type=hidden name=status value="' + prEsc(edit ? (edit.tab_status === 'closed' ? 'completed' : edit.status) : status) + '">',
-      '<div class=form-actions><button type=button class=btn data-crud-cancel=1>Cancel</button>',
-      '<button class="btn primary prj-primary" type=submit' + (edit ? '' : ' disabled') + ' id=prjCreateBtn>' + (edit ? 'Save' : 'Create') + '</button></div></form>'
+      '</form>'
     ]);
-    openDialog(title, body, true);
+    if (useDrawer) window.JBCrm.openCrmDrawer(title, body, { wide75: true, customHeader: true });
+    else openDialog(title, body, true);
+    const closeMe = () => { if (useDrawer && window.JBCrm?.closeCrmDrawer) window.JBCrm.closeCrmDrawer(); else closeDialog(); };
+    document.getElementById("prjDrawerCancel")?.addEventListener("click", closeMe);
     const form = document.getElementById("prjForm");
     const btn = document.getElementById("prjCreateBtn");
     const sync = function () {
@@ -366,7 +416,7 @@
       try {
         if (edit) await prWrite("update_project", Object.assign({ id: edit.id }, payload));
         else await prWrite("add_project", payload);
-        closeDialog();
+        closeMe();
         prNotice(edit ? "Project saved." : "Project created.", true);
         if (typeof render === "function") render();
       } catch (e) { prNotice(e.message || String(e), false); }

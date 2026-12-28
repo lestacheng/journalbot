@@ -366,6 +366,7 @@ async function renderGenericList(client, tab) {
   if (tab === "payroll_ir56b") return typeof window.renderPayrollIr56bPage === "function" ? window.renderPayrollIr56bPage(client) : null;
   if (tab === "statutory_docs") return typeof window.renderStatutoryDocsPage === "function" ? window.renderStatutoryDocsPage(client) : null;
   if (tab === "audit_overview") { tab = "audit_banking"; return typeof window.renderAuditStagePage === "function" ? window.renderAuditStagePage(client, "audit_banking") : null; }
+  if (tab === "audit_bot_settings") { return typeof window.renderAuditBotSettings === "function" ? window.renderAuditBotSettings(client) : null; }
   if (tab === "audit_banking" || tab === "audit_prior_tax" || tab === "audit_personal" || tab === "audit_loans" || tab === "audit_statutory" || tab === "audit_report") {
     return typeof window.renderAuditStagePage === "function" ? window.renderAuditStagePage(client, tab) : null;
   }
@@ -406,7 +407,7 @@ async function booksHandleTab(client) {
   if (tab === "contacts_archived") return renderContactsPage(client, "archived");
   if (tab === "reports_home") return renderReportsHome();
   if (tab === "settings_hub") return renderSettingsHub();
-  const extras = new Set(["bank_accounts","bank_rules","fixed_assets","projects","time_entries","staff_time","project_settings","expenses","tax_rates","tax_settings","sales_tax","sales_tax_audit","tax_returns","profits_tax","repeating_invoices","repeating_bills","repeating_journals","statements","contact_groups","business_snapshot","cash_summary","short_cash","journal_report","org_details","financial_settings","invoice_settings","currencies","tracking","conversion_balances","year_end_close","audit_log","document_register","payroll_ir56b","statutory_docs","audit_banking","audit_prior_tax","audit_personal","audit_loans","audit_statutory","audit_report"]);
+  const extras = new Set(["bank_accounts","bank_rules","fixed_assets","projects","time_entries","staff_time","project_settings","expenses","tax_rates","tax_settings","sales_tax","sales_tax_audit","tax_returns","profits_tax","repeating_invoices","repeating_bills","repeating_journals","statements","contact_groups","business_snapshot","cash_summary","short_cash","journal_report","org_details","financial_settings","invoice_settings","currencies","tracking","conversion_balances","year_end_close","audit_log","document_register","payroll_ir56b","statutory_docs","audit_banking","audit_prior_tax","audit_personal","audit_loans","audit_statutory","audit_report","audit_bot_settings"]);
   if (extras.has(tab)) return renderGenericList(client, tab);
   return false;
 }

@@ -57,7 +57,15 @@ export function startControlServer({
           }));
           aiInstances = instances || [];
         } catch { /* OMB may still be starting */ }
-        return send(res, 200, { ...bridge.getState(), greeting: st.greeting, persona: st.persona, accessConfigured: st.accessConfigured, adminAccessConfigured: st.adminAccessConfigured, requirePassword: st.requirePassword, requireClientPassword: st.requireClientPassword, allowAdminInMenu: st.allowAdminInMenu, aiConfig: st.aiConfig, aiBots, aiInstances, roleMenu: st.roleMenu, chatwoot: st.chatwoot, humanHandoffPhones: st.humanHandoffPhones });
+        return send(res, 200, { ...bridge.getState(), activeModule: st.activeModule || "accounting", greeting: st.greeting, persona: st.persona, accessConfigured: st.accessConfigured, adminAccessConfigured: st.adminAccessConfigured, requirePassword: st.requirePassword, requireClientPassword: st.requireClientPassword, allowAdminInMenu: st.allowAdminInMenu, passwordExpiryMinutes: st.passwordExpiryMinutes, passwordExpiryLabel: st.passwordExpiryLabel, passwordMessages: st.passwordMessages, aiConfig: st.aiConfig, aiBots, aiInstances, roleMenu: st.roleMenu, chatwoot: st.chatwoot, humanHandoffPhones: st.humanHandoffPhones });
+      }
+      if (path === "/module" && req.method === "POST") {
+        try {
+          const body = JSON.parse(await readBody(req) || "{}");
+          return send(res, 200, { ok: true, activeModule: store.setActiveModule(body.module) });
+        } catch (e) {
+          return send(res, 400, { error: e.message });
+        }
       }
       if (path === "/ai-config" && req.method === "POST") {
         try {
@@ -82,6 +90,14 @@ export function startControlServer({
         try {
           const body = JSON.parse(await readBody(req) || "{}");
           return send(res, 200, { ok: true, ...store.setPasswordPolicy(body) });
+        } catch (e) {
+          return send(res, 400, { error: e.message });
+        }
+      }
+      if (path === "/password-messages" && req.method === "POST") {
+        try {
+          const body = JSON.parse(await readBody(req) || "{}");
+          return send(res, 200, { ok: true, ...store.setPasswordMessages(body) });
         } catch (e) {
           return send(res, 400, { error: e.message });
         }

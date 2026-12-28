@@ -188,52 +188,193 @@
 
   async function openLeadModal(lead = null) {
     const cfDefs = typeof window.jbCrmLoadCustomFields === "function" ? await window.jbCrmLoadCustomFields(client(), "lead") : [];
-    const cfHtml = typeof window.jbCrmRenderCustomFieldInputs === "function" ? window.jbCrmRenderCustomFieldInputs(cfDefs, lead?.custom_fields || {}) : "";
+    const existingCf = (lead && lead.custom_fields && typeof lead.custom_fields === "object") ? lead.custom_fields : {};
+    const cfHtml = typeof window.jbCrmRenderCustomFieldInputs === "function" ? window.jbCrmRenderCustomFieldInputs(cfDefs, existingCf) : "";
     const isEdit = Boolean(lead && lead.id);
     const cur = (lead && lead.currency) || currency();
+
+    // Split existing lead.name into first / last if not already stored in custom_fields
+    let initFirst = existingCf.first_name || "";
+    let initLast = existingCf.last_name || "";
+    if (!initFirst && !initLast && lead?.name) {
+      const parts = String(lead.name).trim().split(/\s+/);
+      if (parts.length > 1) {
+        initFirst = parts.slice(0, -1).join(" ");
+        initLast = parts[parts.length - 1];
+      } else {
+        initLast = parts[0] || "";
+      }
+    }
+    const salOpts = ["", "Mr.", "Ms.", "Mrs.", "Dr.", "Prof."];
+    const sourceOpts = ["", "Cold Call", "Website", "Referral", "WhatsApp", "LinkedIn", "Cold Outreach", "Event", "Partner"];
+    const industryOpts = ["", "Accounting & Finance", "Shipping", "Logistics", "Retail", "Technology", "SaaS", "Manufacturing", "Real Estate", "Healthcare", "Consulting", "Other"];
+
     const html =
-      '<form id="crmLeadForm" class="crm-drawer-form"><div class="crm-drawer-body">' +
-      '<div class="crm-drawer-card"><div class="crm-drawer-sec-h">Contact &amp; Company</div><div class="crm-form-grid">' +
-      '<div class="crm-form-field"><label>Lead name *</label><input name="name" required value="' + esc(lead?.name || "") + '" placeholder="e.g. Emily Chan"></div>' +
-      '<div class="crm-form-field"><label>Company</label><input name="company_name" value="' + esc(lead?.company_name || "") + '" placeholder="e.g. Harbour Logistics Ltd"></div>' +
-      '<div class="crm-form-field"><label>Job title</label><input name="job_title" value="' + esc(lead?.job_title || "") + '" placeholder="e.g. Finance Director"></div>' +
-      '<div class="crm-form-field"><label>Email</label><input name="email" type="email" value="' + esc(lead?.email || "") + '" placeholder="emily@company.hk"></div>' +
-      '<div class="crm-form-field full"><label>Phone</label><input name="phone" value="' + esc(lead?.phone || "") + '" placeholder="+852 9123 4567"></div>' +
-      '</div></div>' +
-      '<div class="crm-drawer-card"><div class="crm-drawer-sec-h">Qualification &amp; Value</div><div class="crm-form-grid">' +
-      '<div class="crm-form-field"><label>Source</label><select name="source">' +
-      ["", "Website", "Referral", "WhatsApp", "LinkedIn", "Cold Outreach", "Event", "Partner"].map((s) =>
-        '<option value="' + esc(s) + '"' + ((lead?.source || "") === s ? " selected" : "") + ">" + (s || "— Select source —") + "</option>"
-      ).join("") + "</select></div>" +
-      '<div class="crm-form-field"><label>Status</label><select name="status">' +
-      ["new", "contacted", "qualified", "unqualified"].map((s) =>
-        '<option value="' + s + '"' + ((lead?.status || "new") === s ? " selected" : "") + ">" + esc(LEAD_STATUS_META[s].label) + "</option>"
-      ).join("") + "</select></div>" +
-      '<div class="crm-form-field"><label>Rating</label><select name="rating">' +
-      ["hot", "warm", "cold"].map((r) =>
-        '<option value="' + r + '"' + ((lead?.rating || "warm") === r ? " selected" : "") + ">" + esc(RATING_META[r].label) + "</option>"
-      ).join("") + "</select></div>" +
-      '<div class="crm-form-field"><label>Estimated value (' + esc(cur) + ')</label><input name="estimated_value" type="number" step="0.01" min="0" value="' + esc(lead?.estimated_value ?? "") + '" placeholder="50000"></div>' +
-      '<div class="crm-form-field full"><label>Owner</label><input name="owner_name" value="' + esc(lead?.owner_name || "") + '" placeholder="e.g. Edwin"></div>' +
-      '</div></div>' +
-      '<div class="crm-drawer-card"><div class="crm-drawer-sec-h">Notes</div><div class="crm-form-grid">' +
-      cfHtml + '<div class="crm-form-field full"><label>Notes</label><textarea name="notes" rows="3" placeholder="Key context, needs, timeline...">' + esc(lead?.notes || "") + "</textarea></div>" +
-      '</div></div></div>' +
-      '<div class="crm-drawer-foot">' +
-      '<button type="button" class="btn" id="crmModalCancel">Cancel</button>' +
-      '<button type="submit" class="btn primary">' + (isEdit ? "Save changes" : "Create lead") + "</button>" +
+      '<form id="crmLeadForm" class="crm-drawer-form crm-vt-form">' +
+      '<div class="crm-vt-topbar">' +
+        '<h2>' + (isEdit ? "Edit Lead" : "Creating New Lead") + "</h2>" +
+        '<div class="crm-vt-top-actions">' +
+          '<button type="submit" class="crm-vt-save">Save</button>' +
+          '<button type="button" class="crm-vt-cancel" id="crmModalCancel">Cancel</button>' +
+        "</div>" +
+      "</div>" +
+      '<div class="crm-drawer-body crm-vt-body">' +
+        // Section 1: Lead Details
+        '<section class="crm-vt-sec">' +
+          '<div class="crm-vt-sec-h">Lead Details</div>' +
+          '<table class="crm-vt-table"><tbody>' +
+            '<tr>' +
+              '<td class="crm-vt-lbl">First Name</td>' +
+              '<td class="crm-vt-val"><div class="crm-vt-name-pair">' +
+                '<select name="salutation" class="crm-vt-sal">' +
+                  salOpts.map((s) => '<option value="' + esc(s) + '"' + ((existingCf.salutation || "") === s ? " selected" : "") + ">" + (s || "—") + "</option>").join("") +
+                "</select>" +
+                '<input name="first_name" value="' + esc(initFirst) + '" placeholder="Daniel">' +
+              "</div></td>" +
+              '<td class="crm-vt-lbl"><span class="crm-vt-req">*</span> Last Name</td>' +
+              '<td class="crm-vt-val"><input name="last_name" required value="' + esc(initLast) + '" placeholder="Smith"></td>' +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Primary Phone</td>' +
+              '<td class="crm-vt-val"><input name="phone" value="' + esc(lead?.phone || "") + '" placeholder="+852 2123 4567"></td>' +
+              '<td class="crm-vt-lbl">Company</td>' +
+              '<td class="crm-vt-val"><input name="company_name" value="' + esc(lead?.company_name || "") + '" placeholder="Harbour Logistics Ltd"></td>' +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Mobile Phone</td>' +
+              '<td class="crm-vt-val"><input name="mobile_phone" value="' + esc(existingCf.mobile_phone || "") + '" placeholder="+852 9123 4567"></td>' +
+              '<td class="crm-vt-lbl">Designation</td>' +
+              '<td class="crm-vt-val"><input name="job_title" value="' + esc(lead?.job_title || "") + '" placeholder="Finance Director"></td>' +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Fax</td>' +
+              '<td class="crm-vt-val"><input name="fax" value="' + esc(existingCf.fax || "") + '"></td>' +
+              '<td class="crm-vt-lbl">Lead Source</td>' +
+              '<td class="crm-vt-val"><select name="source">' +
+                sourceOpts.map((s) => '<option value="' + esc(s) + '"' + ((lead?.source || "") === s ? " selected" : "") + ">" + (s || "— Select —") + "</option>").join("") +
+              "</select></td>" +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Primary Email</td>' +
+              '<td class="crm-vt-val"><input name="email" type="email" value="' + esc(lead?.email || "") + '" placeholder="name@company.hk"></td>' +
+              '<td class="crm-vt-lbl">Industry</td>' +
+              '<td class="crm-vt-val"><select name="industry">' +
+                industryOpts.map((ind) => '<option value="' + esc(ind) + '"' + ((existingCf.industry || "") === ind ? " selected" : "") + ">" + (ind || "— Select —") + "</option>").join("") +
+              "</select></td>" +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Website</td>' +
+              '<td class="crm-vt-val"><input name="website" value="' + esc(existingCf.website || "") + '" placeholder="https://"></td>' +
+              '<td class="crm-vt-lbl">Annual Revenue</td>' +
+              '<td class="crm-vt-val"><div class="crm-vt-money-pair">' +
+                '<span class="crm-vt-cur">' + esc(cur === "HKD" ? "HK$" : cur) + "</span>" +
+                '<input name="estimated_value" type="number" step="0.01" min="0" value="' + esc(lead?.estimated_value ?? "") + '">' +
+              "</div></td>" +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Lead Status</td>' +
+              '<td class="crm-vt-val"><select name="status">' +
+                ["new", "contacted", "qualified", "unqualified"].map((s) =>
+                  '<option value="' + s + '"' + ((lead?.status || "new") === s ? " selected" : "") + ">" + esc(LEAD_STATUS_META[s].label) + "</option>"
+                ).join("") +
+              "</select></td>" +
+              '<td class="crm-vt-lbl">Number of Employees</td>' +
+              '<td class="crm-vt-val"><input name="employees" type="number" min="0" value="' + esc(existingCf.employees ?? "") + '"></td>' +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Rating</td>' +
+              '<td class="crm-vt-val"><select name="rating">' +
+                ["hot", "warm", "cold"].map((r) =>
+                  '<option value="' + r + '"' + ((lead?.rating || "warm") === r ? " selected" : "") + ">" + esc(RATING_META[r].label) + "</option>"
+                ).join("") +
+              "</select></td>" +
+              '<td class="crm-vt-lbl">Secondary Email</td>' +
+              '<td class="crm-vt-val"><input name="secondary_email" type="email" value="' + esc(existingCf.secondary_email || "") + '"></td>' +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl"><span class="crm-vt-req">*</span> Assigned To</td>' +
+              '<td class="crm-vt-val"><input name="owner_name" value="' + esc(lead?.owner_name || "") + '" placeholder="e.g. Edwin"></td>' +
+              '<td class="crm-vt-lbl">Email Opt Out</td>' +
+              '<td class="crm-vt-val"><input type="checkbox" name="email_opt_out" class="crm-vt-chk"' + (existingCf.email_opt_out ? " checked" : "") + "></td>" +
+            "</tr>" +
+          "</tbody></table>" +
+        "</section>" +
+
+        // Section 2: Address Details
+        '<section class="crm-vt-sec">' +
+          '<div class="crm-vt-sec-h">Address Details</div>' +
+          '<table class="crm-vt-table"><tbody>' +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Street</td>' +
+              '<td class="crm-vt-val"><textarea name="street" rows="2">' + esc(existingCf.street || "") + "</textarea></td>" +
+              '<td class="crm-vt-lbl">PO Box</td>' +
+              '<td class="crm-vt-val"><input name="po_box" value="' + esc(existingCf.po_box || "") + '"></td>' +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Postal Code</td>' +
+              '<td class="crm-vt-val"><input name="postal_code" value="' + esc(existingCf.postal_code || "") + '"></td>' +
+              '<td class="crm-vt-lbl">City</td>' +
+              '<td class="crm-vt-val"><input name="city" value="' + esc(existingCf.city || "") + '"></td>' +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Country</td>' +
+              '<td class="crm-vt-val"><input name="country" value="' + esc(existingCf.country || "") + '"></td>' +
+              '<td class="crm-vt-lbl">State</td>' +
+              '<td class="crm-vt-val"><input name="state" value="' + esc(existingCf.state || "") + '"></td>' +
+            "</tr>" +
+          "</tbody></table>" +
+        "</section>" +
+
+        // Section 3: Description Details
+        '<section class="crm-vt-sec">' +
+          '<div class="crm-vt-sec-h">Description Details</div>' +
+          '<table class="crm-vt-table crm-vt-desc-table"><tbody>' +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Description</td>' +
+              '<td class="crm-vt-val" colspan="3"><textarea name="notes" rows="3" placeholder="Key context, needs, timeline...">' + esc(lead?.notes || "") + "</textarea></td>" +
+            "</tr>" +
+          "</tbody></table>" +
+          (cfHtml ? '<div class="crm-vt-cf-wrap"><div class="crm-form-grid">' + cfHtml + "</div></div>" : "") +
+        "</section>" +
       "</div></form>";
-    openCrmDrawer(isEdit ? "Edit lead" : "New lead", html);
-    setTimeout(() => document.querySelector('#crmLeadForm input[name="name"]')?.focus(), 120);
+
+    openCrmDrawer(isEdit ? "Edit Lead" : "Creating New Lead", html, { wide75: true, customHeader: true });
+    setTimeout(() => document.querySelector('#crmLeadForm input[name="first_name"]')?.focus(), 120);
     document.getElementById("crmModalCancel")?.addEventListener("click", closeCrmDrawer);
     document.getElementById("crmLeadForm")?.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const fd = new FormData(ev.target);
+      const firstName = String(fd.get("first_name") || "").trim();
+      const lastName = String(fd.get("last_name") || "").trim();
+      const fullName = [firstName, lastName].filter(Boolean).join(" ");
+      const cfOut = Object.assign(
+        {},
+        existingCf,
+        typeof window.jbCrmReadCustomFieldInputs === "function" ? window.jbCrmReadCustomFieldInputs(ev.target, cfDefs) : {},
+        {
+          salutation: String(fd.get("salutation") || "").trim(),
+          first_name: firstName,
+          last_name: lastName,
+          mobile_phone: String(fd.get("mobile_phone") || "").trim(),
+          fax: String(fd.get("fax") || "").trim(),
+          industry: String(fd.get("industry") || "").trim(),
+          website: String(fd.get("website") || "").trim(),
+          employees: fd.get("employees") ? Number(fd.get("employees")) : "",
+          secondary_email: String(fd.get("secondary_email") || "").trim(),
+          email_opt_out: fd.get("email_opt_out") === "on",
+          street: String(fd.get("street") || "").trim(),
+          po_box: String(fd.get("po_box") || "").trim(),
+          postal_code: String(fd.get("postal_code") || "").trim(),
+          city: String(fd.get("city") || "").trim(),
+          country: String(fd.get("country") || "").trim(),
+          state: String(fd.get("state") || "").trim(),
+        }
+      );
       try {
         await crmWrite("crm_save_lead", {
           client: client(),
           id: isEdit ? lead.id : undefined,
-          name: fd.get("name"),
+          name: fullName,
           company_name: fd.get("company_name"),
           job_title: fd.get("job_title"),
           email: fd.get("email"),
@@ -245,7 +386,7 @@
           currency: cur,
           owner_name: fd.get("owner_name"),
           notes: fd.get("notes"),
-          custom_fields: typeof window.jbCrmReadCustomFieldInputs === "function" ? window.jbCrmReadCustomFieldInputs(ev.target, cfDefs) : {},
+          custom_fields: cfOut,
         });
         closeCrmDrawer();
         notice(isEdit ? "Lead updated." : "Lead created.", true);
@@ -334,7 +475,7 @@
     drawer?.setAttribute("aria-hidden", "true");
     overlay?.classList.remove("open");
   }
-  function openCrmDrawer(title, contentHtml) {
+  function openCrmDrawer(title, contentHtml, opts = {}) {
     let overlay = document.getElementById("crmRightDrawerOverlay");
     let drawer = document.getElementById("crmRightDrawer");
     if (!drawer) {
@@ -354,6 +495,8 @@
         if (ev.key === "Escape" && drawer?.classList.contains("open")) closeCrmDrawer();
       });
     }
+    drawer.classList.toggle("is-wide-75", Boolean(opts.wide75));
+    drawer.classList.toggle("has-custom-head", Boolean(opts.customHeader));
     const titleEl = document.getElementById("crmRightDrawerTitle");
     const contentEl = document.getElementById("crmRightDrawerContent");
     if (titleEl) titleEl.textContent = title;
@@ -372,56 +515,134 @@
     const isEdit = Boolean(deal && deal.id);
     let contacts = [];
     let pipelines = [];
+    let products = [];
     try {
-      [contacts, pipelines] = await Promise.all([
+      [contacts, pipelines, products] = await Promise.all([
         crmApi("list_contacts", { client: client(), balances: false }),
         crmApi("crm_list_pipelines", { client: client() }),
+        crmApi("list_products", { client: client() }).catch(() => []),
       ]);
     } catch {}
+    if (!Array.isArray(products)) products = [];
     const pipeline = pipelines[0];
     const stages = pipeline?.stages || [];
     const cur = (deal && deal.currency) || currency();
     const defaultContactId = deal?.contact_id || opts.contact_id || "";
+    const defaultProductId = deal?.custom_fields?.product_id || opts.product_id || "";
     const defaultClose = deal?.expected_close_date || new Date(Date.now() + 30 * 86400 * 1000).toISOString().slice(0, 10);
 
     const html =
-      '<form id="crmDealForm" class="crm-drawer-form"><div class="crm-drawer-body">' +
-      '<div class="crm-drawer-card"><div class="crm-drawer-sec-h">Deal Details</div><div class="crm-form-grid">' +
-      '<div class="crm-form-field full"><label>Deal name *</label><input name="name" required value="' + esc(deal?.name || "") + '" placeholder="e.g. Annual Audit & Tax Advisory 2026"></div>' +
-      '<div class="crm-form-field"><label>Company / Contact</label><select name="contact_id"><option value="">— None —</option>' +
-      contacts.map((ct) => '<option value="' + ct.id + '"' + (String(defaultContactId) === String(ct.id) ? " selected" : "") + ">" + esc(ct.name) + "</option>").join("") +
-      "</select></div>" +
-      '<div class="crm-form-field"><label>Stage</label><select name="stage_id">' +
-      stages.map((st) => '<option value="' + st.id + '"' + (String(deal?.stage_id || opts.stage_id || stages[0]?.id) === String(st.id) ? " selected" : "") + ">" + esc(st.name) + " (" + st.probability + "%)</option>").join("") +
-      "</select></div>" +
-      '<div class="crm-form-field"><label>Amount (' + esc(cur) + ')</label><input name="amount" type="number" step="0.01" min="0" value="' + esc(deal?.amount ?? "") + '" placeholder="120000"></div>' +
-      '<div class="crm-form-field"><label>Expected close date</label><input name="expected_close_date" type="date" value="' + esc(defaultClose) + '"></div>' +
-      '</div></div>' +
-      '<div class="crm-drawer-card"><div class="crm-drawer-sec-h">Pipeline &amp; Ownership</div><div class="crm-form-grid">' +
-      '<div class="crm-form-field"><label>Forecast category</label><select name="forecast_category">' +
-      [["pipeline", "Pipeline"], ["best_case", "Best Case"], ["commit", "Commit"], ["closed", "Closed"]].map(([k, lbl]) =>
-        '<option value="' + k + '"' + ((deal?.forecast_category || "pipeline") === k ? " selected" : "") + ">" + esc(lbl) + "</option>"
-      ).join("") + "</select></div>" +
-      '<div class="crm-form-field"><label>Owner</label><input name="owner_name" value="' + esc(deal?.owner_name || "") + '" placeholder="e.g. Edwin"></div>' +
-      '<div class="crm-form-field"><label>Source</label><select name="source">' +
-      ["", "Website", "Referral", "WhatsApp", "LinkedIn", "Existing Client", "Partner"].map((s) =>
-        '<option value="' + esc(s) + '"' + ((deal?.source || "") === s ? " selected" : "") + ">" + (s || "— Select source —") + "</option>"
-      ).join("") + "</select></div>" +
-      '<div class="crm-form-field"><label>Next step</label><input name="next_step" value="' + esc(deal?.next_step || "") + '" placeholder="e.g. Send revised proposal"></div>' +
-      '</div></div>' +
-      '<div class="crm-drawer-card"><div class="crm-drawer-sec-h">Description</div><div class="crm-form-grid">' +
-      cfHtml + '<div class="crm-form-field full"><label>Description</label><textarea name="description" rows="3" placeholder="Scope, deliverables, key stakeholders...">' + esc(deal?.description || "") + "</textarea></div>" +
-      '</div></div></div>' +
-      '<div class="crm-drawer-foot">' +
-      '<button type="button" class="btn" id="crmModalCancel">Cancel</button>' +
-      '<button type="submit" class="btn primary">' + (isEdit ? "Save changes" : "Create deal") + "</button>" +
+      '<form id="crmDealForm" class="crm-drawer-form crm-vt-form">' +
+      '<div class="crm-vt-topbar">' +
+        '<h2>' + (isEdit ? "Edit Deal" : "Creating New Deal") + "</h2>" +
+        '<div class="crm-vt-top-actions">' +
+          '<button type="submit" class="crm-vt-save">Save</button>' +
+          '<button type="button" class="crm-vt-cancel" id="crmModalCancel">Cancel</button>' +
+        "</div>" +
+      "</div>" +
+      '<div class="crm-drawer-body crm-vt-body">' +
+        '<section class="crm-vt-sec">' +
+          '<div class="crm-vt-sec-h">Deal Details</div>' +
+          '<table class="crm-vt-table"><tbody>' +
+            '<tr>' +
+              '<td class="crm-vt-lbl"><span class="crm-vt-req">*</span> Deal Name</td>' +
+              '<td class="crm-vt-val"><input name="name" required value="' + esc(deal?.name || "") + '" placeholder="e.g. Annual Audit &amp; Tax Advisory 2026"></td>' +
+              '<td class="crm-vt-lbl">Product / Service</td>' +
+              '<td class="crm-vt-val"><select name="product_id" id="crmDealProductSel"><option value="">— None —</option>' +
+                products.map((p) => {
+                  const kindLbl = p.kind === "product" ? "Product" : "Service";
+                  const priceLbl = p.sales_price != null ? (" · " + cur + " " + Number(p.sales_price).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : "";
+                  return '<option value="' + p.id + '"' + (String(defaultProductId) === String(p.id) ? " selected" : "") + ">" + esc(p.name) + (p.code ? " [" + esc(p.code) + "]" : "") + " (" + kindLbl + priceLbl + ")</option>";
+                }).join("") +
+              "</select></td>" +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Company / Contact</td>' +
+              '<td class="crm-vt-val"><select name="contact_id"><option value="">— None —</option>' +
+                contacts.map((ct) => '<option value="' + ct.id + '"' + (String(defaultContactId) === String(ct.id) ? " selected" : "") + ">" + esc(ct.name) + "</option>").join("") +
+              "</select></td>" +
+              '<td class="crm-vt-lbl">Stage</td>' +
+              '<td class="crm-vt-val"><select name="stage_id">' +
+                stages.map((st) => '<option value="' + st.id + '"' + (String(deal?.stage_id || opts.stage_id || stages[0]?.id) === String(st.id) ? " selected" : "") + ">" + esc(st.name) + " (" + st.probability + "%)</option>").join("") +
+              "</select></td>" +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Amount</td>' +
+              '<td class="crm-vt-val"><div class="crm-vt-money-pair">' +
+                '<span class="crm-vt-cur">' + esc(cur === "HKD" ? "HK$" : cur) + "</span>" +
+                '<input name="amount" type="number" step="0.01" min="0" value="' + esc(deal?.amount ?? "") + '" placeholder="120000">' +
+              "</div></td>" +
+              '<td class="crm-vt-lbl">Expected Close Date</td>' +
+              '<td class="crm-vt-val"><input name="expected_close_date" type="date" value="' + esc(defaultClose) + '"></td>' +
+            "</tr>" +
+          "</tbody></table>" +
+        "</section>" +
+        '<section class="crm-vt-sec">' +
+          '<div class="crm-vt-sec-h">Pipeline &amp; Ownership</div>' +
+          '<table class="crm-vt-table"><tbody>' +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Forecast Category</td>' +
+              '<td class="crm-vt-val"><select name="forecast_category">' +
+                [["pipeline", "Pipeline"], ["best_case", "Best Case"], ["commit", "Commit"], ["closed", "Closed"]].map(([k, lbl]) =>
+                  '<option value="' + k + '"' + ((deal?.forecast_category || "pipeline") === k ? " selected" : "") + ">" + esc(lbl) + "</option>"
+                ).join("") +
+              "</select></td>" +
+              '<td class="crm-vt-lbl">Assigned To</td>' +
+              '<td class="crm-vt-val"><input name="owner_name" value="' + esc(deal?.owner_name || "") + '" placeholder="e.g. Edwin"></td>' +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Source</td>' +
+              '<td class="crm-vt-val"><select name="source">' +
+                ["", "Website", "Referral", "WhatsApp", "LinkedIn", "Existing Client", "Partner"].map((s) =>
+                  '<option value="' + esc(s) + '"' + ((deal?.source || "") === s ? " selected" : "") + ">" + (s || "— Select source —") + "</option>"
+                ).join("") +
+              "</select></td>" +
+              '<td class="crm-vt-lbl">Next Step</td>' +
+              '<td class="crm-vt-val"><input name="next_step" value="' + esc(deal?.next_step || "") + '" placeholder="e.g. Send revised proposal"></td>' +
+            "</tr>" +
+          "</tbody></table>" +
+        "</section>" +
+        '<section class="crm-vt-sec">' +
+          '<div class="crm-vt-sec-h">Description Details</div>' +
+          '<table class="crm-vt-table"><tbody>' +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Description</td>' +
+              '<td class="crm-vt-val" colspan="3"><textarea name="description" rows="3" placeholder="Scope, deliverables, key stakeholders...">' + esc(deal?.description || "") + "</textarea></td>" +
+            "</tr>" +
+          "</tbody></table>" +
+          (cfHtml ? '<div class="crm-vt-cf-wrap"><div class="crm-form-grid">' + cfHtml + "</div></div>" : "") +
+        "</section>" +
       "</div></form>";
-    openCrmDrawer(isEdit ? "Edit deal" : "New deal", html);
+    openCrmDrawer(isEdit ? "Edit Deal" : "Creating New Deal", html, { wide75: true, customHeader: true });
     setTimeout(() => document.querySelector('#crmDealForm input[name="name"]')?.focus(), 120);
     document.getElementById("crmModalCancel")?.addEventListener("click", closeCrmDrawer);
+    let lastAutoProductName = "";
+    document.getElementById("crmDealProductSel")?.addEventListener("change", (ev) => {
+      const pid = ev.target.value;
+      const p = products.find((x) => String(x.id) === String(pid));
+      if (!p) return;
+      const formEl = document.getElementById("crmDealForm");
+      const nameInput = formEl?.querySelector('input[name="name"]');
+      const amtInput = formEl?.querySelector('input[name="amount"]');
+      if (amtInput && p.sales_price != null) amtInput.value = Number(p.sales_price);
+      if (nameInput && (!nameInput.value.trim() || nameInput.value.trim() === lastAutoProductName)) {
+        nameInput.value = p.name;
+        lastAutoProductName = p.name;
+      }
+    });
     document.getElementById("crmDealForm")?.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const fd = new FormData(ev.target);
+      const cfValues = typeof window.jbCrmReadCustomFieldInputs === "function" ? window.jbCrmReadCustomFieldInputs(ev.target, cfDefs) : {};
+      const selProdId = fd.get("product_id");
+      const selProd = selProdId ? products.find((x) => String(x.id) === String(selProdId)) : null;
+      if (selProd) {
+        cfValues.product_id = selProd.id;
+        cfValues.product_name = selProd.name;
+      } else {
+        delete cfValues.product_id;
+        delete cfValues.product_name;
+      }
       try {
         await crmWrite("crm_save_deal", {
           client: client(),
@@ -438,7 +659,7 @@
           source: fd.get("source"),
           next_step: fd.get("next_step"),
           description: fd.get("description"),
-          custom_fields: typeof window.jbCrmReadCustomFieldInputs === "function" ? window.jbCrmReadCustomFieldInputs(ev.target, cfDefs) : {},
+          custom_fields: cfValues,
         });
         closeCrmDrawer();
         notice(isEdit ? "Deal updated." : "Deal created.", true);
@@ -453,54 +674,101 @@
     const isEdit = Boolean(company && company.id);
     const bill = company?.billing_address || {};
     const html =
-      '<form id="crmCompanyForm" class="crm-drawer-form"><div class="crm-drawer-body">' +
-      '<div class="crm-drawer-card"><div class="crm-drawer-sec-h">Company Profile</div>' +
-      '<div class="crm-form-grid">' +
-      '<div class="crm-form-field full"><label>Company name *</label><input name="name" required value="' + esc(company?.name || "") + '" placeholder="e.g. Harbour Logistics Ltd"></div>' +
-      '<div class="crm-form-field"><label>Relationship type</label><select name="type">' +
-      [["customer", "Customer"], ["supplier", "Supplier"], ["both", "Customer & Supplier"]].map(([k, lbl]) =>
-        '<option value="' + k + '"' + ((company?.type || "customer") === k ? " selected" : "") + ">" + esc(lbl) + "</option>"
-      ).join("") + "</select></div>" +
-      '<div class="crm-form-field"><label>Lifecycle stage</label><select name="lifecycle_stage">' +
-      Object.entries(LIFECYCLE_META).map(([k, v]) =>
-        '<option value="' + k + '"' + ((company?.lifecycle_stage || "lead") === k ? " selected" : "") + ">" + esc(v.label) + "</option>"
-      ).join("") + "</select></div>" +
-      '<div class="crm-form-field"><label>Industry</label><input name="industry" value="' + esc(company?.industry || "") + '" placeholder="e.g. Logistics, Retail, SaaS"></div>' +
-      '<div class="crm-form-field"><label>Owner</label><input name="owner_user_id" value="' + esc(company?.owner_user_id || "") + '" placeholder="e.g. Edwin"></div>' +
-      '<div class="crm-form-field"><label>Source</label><select name="source">' +
-      ["", "Website", "Referral", "WhatsApp", "LinkedIn", "Cold Outreach", "Event", "Partner"].map((s) =>
-        '<option value="' + esc(s) + '"' + ((company?.source || "") === s ? " selected" : "") + ">" + (s || "— Select source —") + "</option>"
-      ).join("") + "</select></div>" +
-      '<div class="crm-form-field"><label>Website</label><input name="website" value="' + esc(company?.website || "") + '" placeholder="https://company.hk"></div>' +
-      '<div class="crm-form-field full"><label>Business Registration No. (BRN)</label><input name="business_reg_number" value="' + esc(company?.business_reg_number || "") + '" placeholder="e.g. 12345678"></div>' +
-      '</div></div>' +
-
-      '<div class="crm-drawer-card"><div class="crm-drawer-sec-h">Primary Contact</div>' +
-      '<div class="crm-form-grid">' +
-      '<div class="crm-form-field"><label>First name</label><input name="primary_first" value="' + esc(company?.primary_first || "") + '" placeholder="e.g. Emily"></div>' +
-      '<div class="crm-form-field"><label>Last name</label><input name="primary_last" value="' + esc(company?.primary_last || "") + '" placeholder="e.g. Chan"></div>' +
-      '<div class="crm-form-field"><label>Email</label><input name="email" type="email" value="' + esc(company?.email || "") + '" placeholder="contact@company.hk"></div>' +
-      '<div class="crm-form-field"><label>Phone</label><input name="phone" value="' + esc(company?.phone || "") + '" placeholder="+852 2123 4567"></div>' +
-      '</div></div>' +
-
-      '<div class="crm-drawer-card"><div class="crm-drawer-sec-h">Billing Address</div>' +
-      '<div class="crm-form-grid">' +
-      '<div class="crm-form-field full"><label>Street address</label><input name="billing_street" value="' + esc(bill.street || "") + '" placeholder="Suite 1201, Central Plaza, Wan Chai"></div>' +
-      '<div class="crm-form-field"><label>City / District</label><input name="billing_city" value="' + esc(bill.city || "") + '" placeholder="Hong Kong"></div>' +
-      '<div class="crm-form-field"><label>Country / Region</label><input name="billing_country" value="' + esc(bill.country || "Hong Kong") + '" placeholder="Hong Kong"></div>' +
-      '</div></div>' +
-
-      '<div class="crm-drawer-card"><div class="crm-drawer-sec-h">Notes</div>' +
-      '<div class="crm-form-grid">' +
-      cfHtml +
-      '<div class="crm-form-field full"><label>Notes</label><textarea name="notes" rows="3" placeholder="Account background, key contacts, billing preferences...">' + esc(company?.notes || "") + '</textarea></div>' +
-      '</div></div></div>' +
-      '<div class="crm-drawer-foot">' +
-      '<button type="button" class="btn" id="crmModalCancel">Cancel</button>' +
-      '<button type="submit" class="btn primary">' + (isEdit ? "Save changes" : "Create company") + "</button>" +
+      '<form id="crmCompanyForm" class="crm-drawer-form crm-vt-form">' +
+      '<div class="crm-vt-topbar">' +
+        '<h2>' + (isEdit ? "Edit Company" : "Creating New Company") + "</h2>" +
+        '<div class="crm-vt-top-actions">' +
+          '<button type="submit" class="crm-vt-save">Save</button>' +
+          '<button type="button" class="crm-vt-cancel" id="crmModalCancel">Cancel</button>' +
+        "</div>" +
+      "</div>" +
+      '<div class="crm-drawer-body crm-vt-body">' +
+        '<section class="crm-vt-sec">' +
+          '<div class="crm-vt-sec-h">Company Profile</div>' +
+          '<table class="crm-vt-table"><tbody>' +
+            '<tr>' +
+              '<td class="crm-vt-lbl"><span class="crm-vt-req">*</span> Company Name</td>' +
+              '<td class="crm-vt-val"><input name="name" required value="' + esc(company?.name || "") + '" placeholder="e.g. Harbour Logistics Ltd"></td>' +
+              '<td class="crm-vt-lbl">Relationship Type</td>' +
+              '<td class="crm-vt-val"><select name="type">' +
+                [["customer", "Customer"], ["supplier", "Supplier"], ["both", "Customer & Supplier"]].map(([k, lbl]) =>
+                  '<option value="' + k + '"' + ((company?.type || "customer") === k ? " selected" : "") + ">" + esc(lbl) + "</option>"
+                ).join("") +
+              "</select></td>" +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Lifecycle Stage</td>' +
+              '<td class="crm-vt-val"><select name="lifecycle_stage">' +
+                Object.entries(LIFECYCLE_META).map(([k, v]) =>
+                  '<option value="' + k + '"' + ((company?.lifecycle_stage || "lead") === k ? " selected" : "") + ">" + esc(v.label) + "</option>"
+                ).join("") +
+              "</select></td>" +
+              '<td class="crm-vt-lbl">Industry</td>' +
+              '<td class="crm-vt-val"><input name="industry" value="' + esc(company?.industry || "") + '" placeholder="e.g. Logistics, Retail, SaaS"></td>' +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Assigned To</td>' +
+              '<td class="crm-vt-val"><input name="owner_user_id" value="' + esc(company?.owner_user_id || "") + '" placeholder="e.g. Edwin"></td>' +
+              '<td class="crm-vt-lbl">Source</td>' +
+              '<td class="crm-vt-val"><select name="source">' +
+                ["", "Website", "Referral", "WhatsApp", "LinkedIn", "Cold Outreach", "Event", "Partner"].map((s) =>
+                  '<option value="' + esc(s) + '"' + ((company?.source || "") === s ? " selected" : "") + ">" + (s || "— Select source —") + "</option>"
+                ).join("") +
+              "</select></td>" +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Website</td>' +
+              '<td class="crm-vt-val"><input name="website" value="' + esc(company?.website || "") + '" placeholder="https://company.hk"></td>' +
+              '<td class="crm-vt-lbl">Business Reg. No.</td>' +
+              '<td class="crm-vt-val"><input name="business_reg_number" value="' + esc(company?.business_reg_number || "") + '" placeholder="e.g. 12345678"></td>' +
+            "</tr>" +
+          "</tbody></table>" +
+        "</section>" +
+        '<section class="crm-vt-sec">' +
+          '<div class="crm-vt-sec-h">Primary Contact</div>' +
+          '<table class="crm-vt-table"><tbody>' +
+            '<tr>' +
+              '<td class="crm-vt-lbl">First Name</td>' +
+              '<td class="crm-vt-val"><input name="primary_first" value="' + esc(company?.primary_first || "") + '" placeholder="e.g. Emily"></td>' +
+              '<td class="crm-vt-lbl">Last Name</td>' +
+              '<td class="crm-vt-val"><input name="primary_last" value="' + esc(company?.primary_last || "") + '" placeholder="e.g. Chan"></td>' +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Email</td>' +
+              '<td class="crm-vt-val"><input name="email" type="email" value="' + esc(company?.email || "") + '" placeholder="contact@company.hk"></td>' +
+              '<td class="crm-vt-lbl">Phone</td>' +
+              '<td class="crm-vt-val"><input name="phone" value="' + esc(company?.phone || "") + '" placeholder="+852 2123 4567"></td>' +
+            "</tr>" +
+          "</tbody></table>" +
+        "</section>" +
+        '<section class="crm-vt-sec">' +
+          '<div class="crm-vt-sec-h">Address Details</div>' +
+          '<table class="crm-vt-table"><tbody>' +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Street Address</td>' +
+              '<td class="crm-vt-val" colspan="3"><input name="billing_street" value="' + esc(bill.street || "") + '" placeholder="Suite 1201, Central Plaza, Wan Chai"></td>' +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl">City / District</td>' +
+              '<td class="crm-vt-val"><input name="billing_city" value="' + esc(bill.city || "") + '" placeholder="Hong Kong"></td>' +
+              '<td class="crm-vt-lbl">Country / Region</td>' +
+              '<td class="crm-vt-val"><input name="billing_country" value="' + esc(bill.country || "Hong Kong") + '" placeholder="Hong Kong"></td>' +
+            "</tr>" +
+          "</tbody></table>" +
+        "</section>" +
+        '<section class="crm-vt-sec">' +
+          '<div class="crm-vt-sec-h">Description Details</div>' +
+          '<table class="crm-vt-table"><tbody>' +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Notes</td>' +
+              '<td class="crm-vt-val" colspan="3"><textarea name="notes" rows="3" placeholder="Account background, key contacts, billing preferences...">' + esc(company?.notes || "") + "</textarea></td>" +
+            "</tr>" +
+          "</tbody></table>" +
+          (cfHtml ? '<div class="crm-vt-cf-wrap"><div class="crm-form-grid">' + cfHtml + "</div></div>" : "") +
+        "</section>" +
       "</div></form>";
 
-    openCrmDrawer(isEdit ? "Edit company" : "New company", html);
+    openCrmDrawer(isEdit ? "Edit Company" : "Creating New Company", html, { wide75: true, customHeader: true });
     setTimeout(() => document.querySelector('#crmCompanyForm input[name="name"]')?.focus(), 120);
     document.getElementById("crmModalCancel")?.addEventListener("click", closeCrmDrawer);
     document.getElementById("crmCompanyForm")?.addEventListener("submit", async (ev) => {
@@ -562,41 +830,82 @@
         ]);
       } catch {}
     }
-    const assocCard = (!opts.lead_id && !opts.deal_id && !opts.contact_id)
-      ? '<div class="crm-drawer-card"><div class="crm-drawer-sec-h">Associations</div><div class="crm-form-grid">' +
-          '<div class="crm-form-field"><label>Company / Contact</label><select name="contact_id"><option value="">— None —</option>' +
-            contacts.map((ct) => '<option value="' + ct.id + '">' + esc(ct.name) + "</option>").join("") + "</select></div>" +
-          '<div class="crm-form-field"><label>Deal</label><select name="deal_id"><option value="">— None —</option>' +
-            deals.map((d) => '<option value="' + d.id + '">' + esc(d.name) + "</option>").join("") + "</select></div>" +
-          '<div class="crm-form-field full"><label>Lead</label><select name="lead_id"><option value="">— None —</option>' +
-            leads.map((l) => '<option value="' + l.id + '">' + esc(l.name) + (l.company_name ? " (" + esc(l.company_name) + ")" : "") + "</option>").join("") + "</select></div>" +
-        '</div></div>'
+    const actTitle = "Log " + (ACT_META[type]?.label || "Activity");
+    const assocSec = (!opts.lead_id && !opts.deal_id && !opts.contact_id)
+      ? '<section class="crm-vt-sec">' +
+          '<div class="crm-vt-sec-h">Associations</div>' +
+          '<table class="crm-vt-table"><tbody>' +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Company / Contact</td>' +
+              '<td class="crm-vt-val"><select name="contact_id"><option value="">— None —</option>' +
+                contacts.map((ct) => '<option value="' + ct.id + '">' + esc(ct.name) + "</option>").join("") + "</select></td>" +
+              '<td class="crm-vt-lbl">Deal</td>' +
+              '<td class="crm-vt-val"><select name="deal_id"><option value="">— None —</option>' +
+                deals.map((d) => '<option value="' + d.id + '">' + esc(d.name) + "</option>").join("") + "</select></td>" +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Lead</td>' +
+              '<td class="crm-vt-val" colspan="3"><select name="lead_id"><option value="">— None —</option>' +
+                leads.map((l) => '<option value="' + l.id + '">' + esc(l.name) + (l.company_name ? " (" + esc(l.company_name) + ")" : "") + "</option>").join("") + "</select></td>" +
+            "</tr>" +
+          "</tbody></table>" +
+        "</section>"
       : "";
     const html =
-      '<form id="crmActForm" class="crm-drawer-form"><div class="crm-drawer-body">' +
-      '<div class="crm-drawer-card"><div class="crm-drawer-sec-h">Activity Details</div><div class="crm-form-grid">' +
-      '<div class="crm-form-field"><label>Activity type</label><select name="type">' +
-      [["task", "Task"], ["note", "Note"], ["call", "Call"], ["email", "Email"], ["meeting", "Meeting"]].map(([k, lbl]) =>
-        '<option value="' + k + '"' + (type === k ? " selected" : "") + ">" + esc(lbl) + "</option>"
-      ).join("") + "</select></div>" +
-      '<div class="crm-form-field"><label>Priority</label><select name="priority">' +
-      [["low", "Low"], ["normal", "Normal"], ["high", "High"]].map(([k, lbl]) =>
-        '<option value="' + k + '"' + ((opts.priority || "normal") === k ? " selected" : "") + ">" + esc(lbl) + "</option>"
-      ).join("") + "</select></div>" +
-      '<div class="crm-form-field full"><label>Subject *</label><input name="subject" required value="' + esc(opts.subject || "") + '" placeholder="e.g. Follow up on Q4 audit proposal"></div>' +
-      '<div class="crm-form-field"><label>Due date</label><input name="due_at" type="date" value="' + esc(opts.due_at || (isTask ? today() : "")) + '"></div>' +
-      '<div class="crm-form-field"><label>Owner</label><input name="owner_name" value="' + esc(opts.owner_name || "") + '" placeholder="e.g. Edwin"></div>' +
-      '<div class="crm-form-field full"><label>Outcome (optional)</label><input name="outcome" value="' + esc(opts.outcome || "") + '" placeholder="e.g. Connected — requested quote"></div>' +
-      '</div></div>' +
-      assocCard +
-      '<div class="crm-drawer-card"><div class="crm-drawer-sec-h">Notes</div><div class="crm-form-grid">' +
-      '<div class="crm-form-field full"><label>Details</label><textarea name="body" rows="4" placeholder="Notes, agenda, summary...">' + esc(opts.body || "") + "</textarea></div>" +
-      '</div></div></div>' +
-      '<div class="crm-drawer-foot">' +
-      '<button type="button" class="btn" id="crmModalCancel">Cancel</button>' +
-      '<button type="submit" class="btn primary">Save activity</button>' +
+      '<form id="crmActForm" class="crm-drawer-form crm-vt-form">' +
+      '<div class="crm-vt-topbar">' +
+        '<h2>' + esc(actTitle) + "</h2>" +
+        '<div class="crm-vt-top-actions">' +
+          '<button type="submit" class="crm-vt-save">Save</button>' +
+          '<button type="button" class="crm-vt-cancel" id="crmModalCancel">Cancel</button>' +
+        "</div>" +
+      "</div>" +
+      '<div class="crm-drawer-body crm-vt-body">' +
+        '<section class="crm-vt-sec">' +
+          '<div class="crm-vt-sec-h">Activity Details</div>' +
+          '<table class="crm-vt-table"><tbody>' +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Activity Type</td>' +
+              '<td class="crm-vt-val"><select name="type">' +
+                [["task", "Task"], ["note", "Note"], ["call", "Call"], ["email", "Email"], ["meeting", "Meeting"]].map(([k, lbl]) =>
+                  '<option value="' + k + '"' + (type === k ? " selected" : "") + ">" + esc(lbl) + "</option>"
+                ).join("") +
+              "</select></td>" +
+              '<td class="crm-vt-lbl">Priority</td>' +
+              '<td class="crm-vt-val"><select name="priority">' +
+                [["low", "Low"], ["normal", "Normal"], ["high", "High"]].map(([k, lbl]) =>
+                  '<option value="' + k + '"' + ((opts.priority || "normal") === k ? " selected" : "") + ">" + esc(lbl) + "</option>"
+                ).join("") +
+              "</select></td>" +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl"><span class="crm-vt-req">*</span> Subject</td>' +
+              '<td class="crm-vt-val" colspan="3"><input name="subject" required value="' + esc(opts.subject || "") + '" placeholder="e.g. Follow up on Q4 audit proposal"></td>' +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Due Date</td>' +
+              '<td class="crm-vt-val"><input name="due_at" type="date" value="' + esc(opts.due_at || (isTask ? today() : "")) + '"></td>' +
+              '<td class="crm-vt-lbl">Assigned To</td>' +
+              '<td class="crm-vt-val"><input name="owner_name" value="' + esc(opts.owner_name || "") + '" placeholder="e.g. Edwin"></td>' +
+            "</tr>" +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Outcome</td>' +
+              '<td class="crm-vt-val" colspan="3"><input name="outcome" value="' + esc(opts.outcome || "") + '" placeholder="e.g. Connected — requested quote"></td>' +
+            "</tr>" +
+          "</tbody></table>" +
+        "</section>" +
+        assocSec +
+        '<section class="crm-vt-sec">' +
+          '<div class="crm-vt-sec-h">Description Details</div>' +
+          '<table class="crm-vt-table"><tbody>' +
+            '<tr>' +
+              '<td class="crm-vt-lbl">Details</td>' +
+              '<td class="crm-vt-val" colspan="3"><textarea name="body" rows="4" placeholder="Notes, agenda, summary...">' + esc(opts.body || "") + "</textarea></td>" +
+            "</tr>" +
+          "</tbody></table>" +
+        "</section>" +
       "</div></form>";
-    openCrmDrawer("Log " + (ACT_META[type]?.label || "Activity"), html);
+    openCrmDrawer(actTitle, html, { wide75: true, customHeader: true });
     setTimeout(() => document.querySelector('#crmActForm input[name="subject"]')?.focus(), 120);
     document.getElementById("crmModalCancel")?.addEventListener("click", closeCrmDrawer);
     document.getElementById("crmActForm")?.addEventListener("submit", async (ev) => {
@@ -742,18 +1051,30 @@
     const maxFcAmt = Math.max(1, ...(data.forecast_breakdown || []).map((f) => Number(f.amount || 0)));
     const maxSrcCnt = Math.max(1, ...(data.leads_by_source || []).map((s) => Number(s.count || 0)));
 
+    const hr = new Date().getHours();
+    const rawUser = (document.querySelector("#profileToggle .profile-name")?.textContent || "").trim();
+    const userName = rawUser && !/^(account|帳戶)$/i.test(rawUser) ? rawUser : "";
+    const greetWord = hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening";
+    const greetingTitle = userName ? (greetWord + ", " + userName) : greetWord;
+    const fmtCrmStatMoney = (val) => {
+      const n = Number(val || 0);
+      const abs = Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const sign = n < 0 ? "-" : "";
+      return '<span class="ov-stat-cur">' + esc(cur || "HKD") + "</span>" + sign + abs;
+    };
+
     const ovBodyHtml =
       // Task Reminders Strip
       remStripHtml +
-      // 6 KPI Cards
-      '<div class="crm-kpi-grid">' +
-      '<div class="crm-kpi-card"><span class="crm-kpi-label">Open Pipeline</span><strong class="crm-kpi-value">' + money(k.open_pipeline_total, cur) + '</strong><span class="crm-kpi-sub">' + (k.open_deals_count || 0) + ' open deals</span></div>' +
-      '<div class="crm-kpi-card"><span class="crm-kpi-label">Weighted Pipeline</span><strong class="crm-kpi-value">' + money(k.weighted_pipeline_total, cur) + '</strong><span class="crm-kpi-sub">Probability-adjusted</span></div>' +
-      '<div class="crm-kpi-card is-good"><span class="crm-kpi-label">Won Revenue</span><strong class="crm-kpi-value">' + money(k.won_revenue_total, cur) + '</strong><span class="crm-kpi-sub">' + (k.won_deals_count || 0) + ' closed won</span></div>' +
-      '<div class="crm-kpi-card"><span class="crm-kpi-label">Win Rate</span><strong class="crm-kpi-value">' + Number(k.win_rate_pct || 0).toFixed(1) + '%</strong><span class="crm-kpi-sub">Avg deal ' + money(k.avg_deal_size, cur) + '</span></div>' +
-      '<div class="crm-kpi-card"><span class="crm-kpi-label">Active Leads</span><strong class="crm-kpi-value">' + (k.active_leads || 0) + '</strong><span class="crm-kpi-sub">' + (k.new_leads || 0) + ' new · ' + (k.total_leads || 0) + ' total</span></div>' +
-      '<div class="crm-kpi-card' + ((k.overdue_tasks || 0) > 0 ? " is-warn" : "") + '"><span class="crm-kpi-label">Overdue Tasks</span><strong class="crm-kpi-value">' + (k.overdue_tasks || 0) + '</strong><span class="crm-kpi-sub">' + (k.due_today_tasks || 0) + ' due today</span></div>' +
-      "</div>" +
+      // Editorial Hero Header: Greeting (left) + 4 Inline KPIs (right)
+      '<div class="ov-hero-header">' +
+      '<div class="ov-hero-greet"><h1>' + esc(greetingTitle) + "</h1></div>" +
+      '<div class="ov-hero-stats">' +
+      '<button type="button" class="ov-hero-stat" data-jump="crm_deals"><span class="ov-hero-stat-val">' + fmtCrmStatMoney(k.open_pipeline_total) + '</span><span class="ov-hero-stat-lbl">Open Pipeline</span></button>' +
+      '<button type="button" class="ov-hero-stat" data-jump="crm_deals"><span class="ov-hero-stat-val">' + fmtCrmStatMoney(k.weighted_pipeline_total) + '</span><span class="ov-hero-stat-lbl">Weighted Pipeline</span></button>' +
+      '<button type="button" class="ov-hero-stat" data-jump="crm_leads"><span class="ov-hero-stat-val">' + Number(k.active_leads || 0).toLocaleString() + '</span><span class="ov-hero-stat-lbl">Active Leads</span></button>' +
+      '<button type="button" class="ov-hero-stat' + ((k.overdue_tasks || 0) > 0 ? " is-neg" : "") + '" data-jump="crm_activities"><span class="ov-hero-stat-val">' + Number(k.overdue_tasks || 0).toLocaleString() + '</span><span class="ov-hero-stat-lbl">Overdue Tasks</span></button>' +
+      "</div></div>" +
 
       // Row 1: Deals by Stage Funnel + Forecast Breakdown
       '<div class="crm-dash-grid">' +
@@ -818,11 +1139,16 @@
       "</section>" +
       "</div>";
 
-    document.getElementById("main").innerHTML =
-      '<div class="ios-sales ios-accounting">' +
-        '<div class="ios-title-row"><div><h1>CRM Overview</h1></div></div>' +
-        ovBodyHtml +
+    document.getElementById("main").innerHTML = '<div class="ios-sales ios-accounting">' +
+      (window.jbPdShell
+        ? window.jbPdShell.render({
+            parent: "CRM",
+            title: "Overview",
+            bodyHtml: ovBodyHtml,
+          })
+        : '<div class="ios-title-row"><div><h1>CRM Overview</h1></div></div>' + ovBodyHtml) +
       "</div>";
+    if (window.jbPdShell) window.jbPdShell.wire(() => render());
     if (typeof window.jbCrmBindReminderStripEvents === "function") window.jbCrmBindReminderStripEvents(document.getElementById("main"), cid, () => renderCrmOverview(cid));
     document.getElementById("crmOvNewLead")?.addEventListener("click", () => openLeadModal());
     document.getElementById("crmOvNewDeal")?.addEventListener("click", () => openDealModal());
